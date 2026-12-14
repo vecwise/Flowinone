@@ -158,8 +158,9 @@ def test_home_topics_follow_catalog_and_open_themed_navigator(client, topic_cata
     _database, ids = topic_catalog
     home = client.get("/")
     assert home.status_code == 302
-    assert home.headers["Location"] == "/navigator/?scope=all"
-    soup = BeautifulSoup(client.get("/", follow_redirects=True).data, "html.parser")
+    assert home.headers["Location"] == "/home/"
+    assert not BeautifulSoup(client.get('/', follow_redirects=True).data, 'html.parser').select('[data-navigator-item]')
+    soup = BeautifulSoup(client.get("/navigator/").data, "html.parser")
     cards = soup.select(".navigator-topic-card")
     assert [card["data-topic"] for card in cards] == ["Design", "photo", "code"]
     assert cards[0].select_one("header small").get_text() == "6 個項目"
@@ -314,6 +315,8 @@ def test_small_library_can_browse_with_or_without_a_topic(client, tagged):
             item_type="image", title="Only item", detail_uri="/image/one.jpg",
             tags=(("single-topic", "source"),) if tagged else (),
         )
+    # Fixture writes bypass the sync entry point that advances the cache revision.
+    CatalogService.mark_browse_data_changed(database)
     soup = BeautifulSoup(client.get("/navigator/?source=local").data, "html.parser")
     assert soup.select_one(".gallery-card") is not None
     assert bool(soup.select_one(".navigator-topic-recommendations")) is tagged

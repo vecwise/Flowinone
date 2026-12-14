@@ -90,7 +90,8 @@ def test_ui_does_not_change_catalog_query_or_api_and_survives_redirects(ui_app):
     for attribute in ("data-navigator-query", "data-navigator-query-payload"):
         assert baseline.main[attribute] == candidate.main[attribute]
     response = client.get("/?ui=workbench")
-    assert parse_qs(urlsplit(response.location).query) == {"scope": ["all"], "ui": ["workbench"]}
+    assert urlsplit(response.location).path == '/home/'
+    assert parse_qs(urlsplit(response.location).query) == {"ui": ["workbench"]}
     legacy = client.get("/slide/nested/folder/?src=internal&tag=A&tag=B&ui=curator")
     assert parse_qs(urlsplit(legacy.location).query) == {
         "src": ["internal"], "tag": ["A", "B"], "view": ["reader"], "ui": ["baseline"],
@@ -159,7 +160,8 @@ def test_retired_reader_ui_uses_baseline_without_changing_filters(ui_app):
     assert page.select_one('#navigator-q')["value"] == "design"
     assert {field["value"] for field in page.select('input[name="source"][checked]')} == {"local", "bookmarks"}
     response = client.get("/?ui=reader")
-    assert parse_qs(urlsplit(response.location).query) == {"scope": ["all"], "ui": ["baseline"]}
+    assert urlsplit(response.location).path == '/home/'
+    assert parse_qs(urlsplit(response.location).query) == {"ui": ["baseline"]}
     with ui_app.test_request_context("/navigator/?ui=reader"):
         nested = urlsplit(ui_href("/resources/?return_to=%2Fnavigator%2F%3Ftags%3DA%26tags%3DB%23item-a"))
         query = parse_qs(nested.query)

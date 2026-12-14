@@ -1,0 +1,323 @@
+"""Mutually exclusive modes stay consistent across sources and read surfaces."""
+import json
+import os
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from bs4 import BeautifulSoup
+import pytest
+from sqlalchemy import text
+
+from run import create_app
+from src.flowinone.catalog.browse import CatalogService
+from src.flowinone.catalog.classification import ClassificationService
+from src.flowinone.catalog.discovery import DiscoveryService
+from src.flowinone.catalog.modes import ModeService, DEFAULT_RULES
+from src.flowinone.catalog.query import CatalogQuery
+from src.flowinone.catalog.sync import CatalogSyncService
+from src.flowinone.resource_library.database import get_resource_database
+from src.flowinone.web.browse_modes import COOKIE_NAME
+
+
+@pytest.fixture
+def mode_library(tmp_path, monkeypatch):
+    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {'eagle': False, 'chrome': False, 'db': False})
+    monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: True)
+    app = create_app({'TESTING': True, 'FLOWINONE_CATALOG_SYNC_INLINE': False,
+        'FLOWINONE_RESOURCE_DB_PATH': str(tmp_path / 'modes.db'),
+        'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})
+    db = get_resource_database(tmp_path / 'modes.db', migrate=True)
+    sync, ids = CatalogSyncService(db), {}
+    with db.write_transaction() as conn:
+        for source in ('local', 'eagle', 'bookmarks', 'resources'):
+            for mode in ('non-h', 'h', 'music'):
+                key = f'{source}-{mode}'
+                cover = f'/static/collection_{"non_h" if mode == "non-h" else mode}.svg'
+                ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
+                    item_type='web_page', title=f'Resume {key}', description='Shared reference',
+                    original_url=f'https://example.test/{key}', detail_uri=f'https://example.test/{key}',
+                    thumbnail_ref=cover, tags=((mode, source), ('shared', source)),
+                    metadata={'folder_path': 'Reference'}, captured_at='2026-10-21')
+        ids['unknown'] = sync._upsert(conn, identity_key='unknown', source_kind='resources', source_key='unknown',
+            item_type='web_page', title='Unknown reference', detail_uri='https://example.test/unknown')
+        ids['overlap'] = sync._upsert(conn, identity_key='overlap', source_kind='resources', source_key='overlap',
+            item_type='web_page', title='Shared H music reference', detail_uri='https://example.test/overlap',
+            tags=(('h', 'resources'), ('music', 'resources')))
+    return app, app.test_client(), db, ids
+
+
+def page(client, path):
+    response = client.get(path, follow_redirects=True)
+    assert response.status_code == 200
+    return BeautifulSoup(response.data, 'html.parser')
+
+
+def ids_for(ids, mode):
+    return {ids[f'{source}-{mode}'] for source in ('local', 'eagle', 'bookmarks', 'resources')} | (
+        {ids['unknown']} if mode == 'non-h' else {ids['overlap']} if mode == 'h' else set())
+
+
+@pytest.mark.parametrize('mode', ['non-h', 'h', 'music'])
+def test_mode_partitions_all_sources_before_counts_paging_and_search(mode_library, mode):
+    _app, client, db, ids = mode_library
+    client.set_cookie(COOKIE_NAME, mode)
+    expected = ids_for(ids, mode)
+    service = CatalogService(db)
+    query = CatalogQuery.create(mode=mode, limit=1, sort='title')
+    found = []
+    while True:
+        result = service.list(query)
+        assert result['total_estimate'] == len(expected)
+        found.extend(item['id'] for item in result['items'])
+        if not result['next_cursor']:
+            break
+        query = CatalogQuery.create(**{**query.public_dict(), 'cursor': result['next_cursor']})
+    assert set(found) == expected and len(found) == len(expected)
+    assert service.matching_ids(query, list(ids.values())) == expected
+    api = client.get('/api/catalog/items')
+    assert api.status_code == 200 and {item['id'] for item in api.json['items']} == expected
+    for source in ('local', 'eagle', 'bookmarks', 'resources'):
+        client.set_cookie('flowinone_browse_sources', source)
+        response = client.get('/api/catalog/items?q=Resume')
+        assert [item['id'] for item in response.json['items']] == [ids[f'{source}-{mode}']]
+    client.delete_cookie('flowinone_browse_sources')
+    other = ids['local-music' if mode != 'music' else 'local-h']
+    assert client.get(f'/api/catalog/items/{other}').status_code == 404
+    same = ids[f'local-{mode}']
+    assert client.get(f'/api/catalog/items/{same}').status_code == 200
+    related = client.get(f'/api/catalog/items/{same}/related').json['items']
+    assert {item['id'] for item in related} <= expected
+    assert DiscoveryService(db).related_items(same, context=CatalogQuery.create(mode=mode))
+
+
+def test_preference_persists_and_stale_urls_saved_views_and_cursors_do_not_switch_mode(mode_library):
+    _app, client, db, ids = mode_library
+    home = client.get('/home/music/')
+    assert 'Max-Age=31536000' in home.headers['Set-Cookie'] and 'HttpOnly' in home.headers['Set-Cookie']
+    assert page(client, '/').select_one('h1').text == 'music'
+    assert page(client, '/home/').select_one('.collection-modes [aria-current]').text == 'music'
+    # An old tab loading the neutral entry cannot overwrite a newer selection.
+    assert not any(COOKIE_NAME in value for value in client.get('/home/').headers.getlist('Set-Cookie'))
+    assert client.get('/api/catalog/items?mode=h').json['query']['mode'] == 'music'
+    old = CatalogService(db).save_search('H reference', CatalogQuery.create(mode='h').public_dict())
+    result = page(client, '/navigator/views/' + old['id'] + '/')
+    assert {node['data-navigator-item'] for node in result.select('[data-navigator-item]')} == ids_for(ids, 'music')
+    old_page = CatalogService(db).list(CatalogQuery.create(mode='h', limit=1))
+    result = client.get('/api/catalog/items', query_string={'mode': 'h', 'cursor': old_page['next_cursor']})
+    assert result.status_code == 200 and result.json['query']['mode'] == 'music'
+    assert client.get('/api/catalog/items?mode=invalid').status_code == 400
+    assert client.get('/api/catalog/items?mode=h&mode=music').status_code == 400
+
+
+@pytest.mark.parametrize('mode', ['non-h', 'h', 'music'])
+def test_home_covers_counts_and_collections_obey_mode_and_sources(mode_library, mode):
+    _app, client, _db, _ids = mode_library
+    client.set_cookie('flowinone_browse_sources', 'local,bookmarks')
+    home = page(client, '/home/' + mode + '/')
+    assert not home.select('[data-navigator-item]')
+    assert home.select_one('h1').text == {'non-h': 'non-H', 'h': 'H', 'music': 'music'}[mode]
+    expected_cover = '/static/collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg'
+    for card in home.select('[data-collection]'):
+        # Site tiles are replaced by the Collection's neutral cover.
+        fallback = '/static/collection_career.svg' if card['data-collection'] == 'career' else expected_cover
+        assert card.select_one('.collection-cover img')['src'] in {expected_cover, fallback}
+    assert all('2 個項目' in node.text for node in home.select('.collection-card-copy small'))
+    for link in home.select('[data-collection]'):
+        result = page(client, link['href'])
+        payload = json.loads(result.select_one('[data-navigator-query-payload]')['data-navigator-query-payload'])
+        assert payload['mode'] == mode and payload['sources'] == ['local', 'bookmarks']
+    if mode != 'non-h':
+        assert page(client, '/collections/career/').select_one('h1').text == {'h': 'H', 'music': 'music'}[mode]
+
+
+def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_library):
+    _app, _client, db, ids = mode_library
+    service, modes = CatalogService(db), ModeService(db)
+    classification = ClassificationService(db)
+    classification.update(ids['overlap'], {'browse_mode': ['music']})
+    assert modes.matching_ids([ids['overlap']], 'music') == {ids['overlap']}
+    classification.update(ids['overlap'], {}, reset=['browse_mode'])
+    assert modes.matching_ids([ids['overlap']], 'h') == {ids['overlap']}
+    with db.write_transaction() as conn:
+        new = {}
+        for key, source, path, metadata in [
+            ('folder-h', 'bookmarks', '', {'folder_path': 'Work / H / More'}),
+            ('folder-music', 'local', 'Music/Set/track.mp4', {}),
+            ('audio', 'local', 'Recordings/track.flac', {}),
+            ('not-h', 'local', 'HTML/History/article.html', {}),
+            ('spoof', 'resources', '', {}),
+        ]:
+            new[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind=source, source_key=key,
+                source_path=path, metadata=metadata, title=key, item_type='file',
+                original_url='https://example.test/music.youtube.com/' if key == 'spoof' else '')
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:parent,:child)'),
+            {'parent': ids['local-non-h'], 'child': new['not-h']})
+    classification.update(ids['local-non-h'], {'browse_mode': ['H']})
+    assert modes.matching_ids(list(new.values()), 'h') == {new['folder-h'], new['not-h']}
+    assert modes.matching_ids(list(new.values()), 'music') == {new['folder-music'], new['audio']}
+    assert modes.matching_ids([new['spoof']], 'non-h') == {new['spoof']}
+    classification.update(new['not-h'], {'browse_mode': ['non-H']})
+    assert modes.matching_ids([new['not-h']], 'non-h') == {new['not-h']}
+    # A rule update invalidates a previously cached count, without touching origins.
+    original = service.list(CatalogQuery.create(mode='h'))['total_estimate']
+    rules = modes.rules()
+    rules['h']['tags'].append('non-h')
+    modes.save_rules(rules)
+    assert service.list(CatalogQuery.create(mode='h'))['total_estimate'] > original
+
+
+def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_library):
+    _app, client, _db, _ids = mode_library
+    client.set_cookie('flowinone_browse_sources', 'local,bookmarks')
+    home = page(client, '/collections/career/')
+    csrf = home.select_one('#browse-mode-form input[name=csrf_token]')['value']
+    assert client.post('/browse-mode/', data={'mode': 'h'}).status_code == 403
+    response = client.post('/browse-mode/', data={
+        'csrf_token': csrf, 'mode': 'h',
+        'return_to': '/navigator/?target=collection:career&source=local&source=bookmarks&mode=non-h&media=page&cursor=old&context=old',
+    })
+    assert response.status_code == 303
+    params = parse_qs(urlsplit(response.location).query)
+    assert params['mode'] == ['h'] and params['source'] == ['local', 'bookmarks']
+    assert not {'target', 'cursor', 'context', 'media'} & params.keys()
+    assert page(client, response.location).select_one('#browse-mode option[selected]')['value'] == 'h'
+    assert page(client, '/home/').select_one('h1').text == 'H'
+
+
+def test_source_pages_and_readable_resources_use_the_same_mode(mode_library, monkeypatch):
+    _app, client, _db, ids = mode_library
+    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {'chrome': True})
+    records = [{'id': key, 'name': 'Resume ' + key, 'media_type': 'bookmark', 'url': 'https://example.test/' + key}
+               for key in ('bookmarks-non-h', 'bookmarks-h', 'bookmarks-music')]
+    monkeypatch.setattr('src.flowinone.web.chrome.get_chrome_bookmarks', lambda *args, **kwargs: ({'name':'Source'}, records))
+    for mode in ('non-h', 'h', 'music'):
+        client.set_cookie(COOKIE_NAME, mode)
+        source = page(client, '/chrome/bookmark_bar/')
+        assert [card.select_one('h3').text for card in source.select('.gallery-card')] == ['Resume bookmarks-' + mode]
+    resource = client.post('/api/resources', json={'url':'https://example.test/actual-resource','title':'Resource','enqueue':False}).json['resource']
+    with _db.engine.connect() as conn:
+        item = conn.execute(text("SELECT catalog_item_id FROM catalog_origins WHERE source_kind='resources' AND source_key=:id"), {'id':resource['id']}).scalar()
+    ClassificationService(_db).update(item, {'browse_mode': ['H']})
+    client.set_cookie(COOKIE_NAME, 'non-h')
+    assert client.get(resource['detail_url']).status_code == 404
+    client.set_cookie(COOKIE_NAME, 'h')
+    assert client.get(resource['detail_url']).status_code == 200
+
+
+def test_eagle_folder_snapshot_is_library_bound_and_includes_descendants(mode_library):
+    _app, _client, db, _ids = mode_library
+    with db.write_transaction() as conn:
+        conn.execute(text("INSERT INTO catalog_sync_state(source_kind,source_signature,status,item_count,synced_at) VALUES('eagle','library-one','complete',1,'2026-10-21')"))
+        snapshot = {'library':'library-one','folders':{'root':{'name':'H','parent_id':None},'child':{'name':'More','parent_id':'root'}}}
+        conn.execute(text("INSERT INTO runtime_state(component,heartbeat_at,metadata_json) VALUES('eagle_mode_folders','now',:value)"), {'value': json.dumps(snapshot)})
+        item = CatalogSyncService(db)._upsert(conn, identity_key='nested-eagle', source_kind='eagle', source_key='nested-eagle',
+            item_type='image', title='Nested', metadata={'folders':['child']})
+    assert ModeService(db).matching_ids([item], 'h') == {item}
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_sync_state SET source_signature='other-library' WHERE source_kind='eagle'"))
+    assert ModeService(db).matching_ids([item], 'h') == set()
+
+
+def test_rules_settings_validate_preserve_inputs_and_legacy_resource_search_obeys_mode(mode_library):
+    _app, client, db, _ids = mode_library
+    settings = page(client, '/library/modes/')
+    csrf = settings.select_one('.mode-rules-form input[name=csrf_token]')['value']
+    rules = {f'{mode}_{kind}': '\n'.join(values) for mode, group in DEFAULT_RULES.items() for kind, values in group.items()}
+    invalid = {**rules, 'h_domains': 'https://invalid.example/path', 'csrf_token': csrf}
+    error = client.post('/library/modes/', data=invalid)
+    assert error.status_code == 400
+    assert BeautifulSoup(error.data, 'html.parser').select_one('#h-domains').text == invalid['h_domains']
+    assert client.post('/library/modes/', data={**rules, 'csrf_token': csrf}).status_code == 302
+    resources = {}
+    for mode, label in [('h', 'H'), ('music', 'music'), ('non-h', 'non-H')]:
+        resource = client.post('/api/resources', json={
+            'url': f'https://example.test/legacy-{mode}', 'title': 'Legacy reference ' + mode, 'enqueue': False,
+        }).json['resource']
+        with db.engine.connect() as conn:
+            item = conn.execute(text("SELECT catalog_item_id FROM catalog_origins WHERE source_kind='resources' AND source_key=:key"), {'key': resource['id']}).scalar()
+        ClassificationService(db).update(item, {'browse_mode': [label]})
+        resources[mode] = resource['id']
+    for mode in resources:
+        client.set_cookie(COOKIE_NAME, mode)
+        search = client.post('/api/search', json={'q':'Legacy', 'per_page':1}).json
+        assert search['total'] == 1 and [item['id'] for item in search['items']] == [resources[mode]]
+        other = resources['h' if mode != 'h' else 'music']
+        assert client.get(f'/api/resources/{other}/similar').status_code == 404
+    client.set_cookie('flowinone_browse_sources', 'local')
+    assert client.post('/api/search', json={'q':'Legacy'}).json == {'items': [], 'total': 0}
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+@pytest.mark.parametrize('ui', ['baseline', 'workbench'])
+def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_library, width, ui):
+    from threading import Thread
+    from werkzeug.serving import make_server
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, _client, _db, ids = mode_library
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    capture = Path(os.environ['FLOWINONE_REVIEW_DIR']) if os.environ.get('FLOWINONE_REVIEW_DIR') else None
+    if capture:
+        capture.mkdir(parents=True, exist_ok=True)
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            context = browser.new_context(viewport={'width':width,'height':900})
+            page = context.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            base = f'http://127.0.0.1:{server.server_port}'
+            for mode, label in [('music','music'),('h','H'),('non-h','non-H')]:
+                page.goto(base + '/home/' + mode + '/?ui=' + ui, wait_until='networkidle')
+                assert page.locator('h1').inner_text() == label
+                assert urlsplit(page.url).path == '/home/'
+                assert page.locator('.collection-modes [aria-current]').inner_text() == label
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                if capture:
+                    page.screenshot(path=str(capture / f'home-{mode}-{ui}-{width}.png'), full_page=True)
+                page.locator('[data-collection$="-all"]').click()
+                page.wait_for_load_state('networkidle')
+                assert page.locator('#browse-mode').input_value() == mode
+                assert {node for node in page.locator('[data-navigator-item]').evaluate_all('(nodes)=>nodes.map(n=>n.dataset.navigatorItem)')} == ids_for(ids, mode)
+                page.locator('#navigator-q').fill('Resume')
+                page.locator('#navigator-q').press('Enter')
+                page.wait_for_load_state('networkidle')
+                assert page.locator('[data-navigator-item]').count() == 4
+                page.locator('[data-gallery-detail-open]').first.click()
+                page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
+                page.locator('[data-gallery-detail-related] button').first.wait_for()
+                assert page.locator('[data-gallery-detail-related] button').count() == 3
+                page.keyboard.press('Escape')
+                if capture:
+                    page.screenshot(path=str(capture / f'search-{mode}-{ui}-{width}.png'), full_page=True)
+                page.reload(wait_until='networkidle')
+                assert page.locator('#browse-mode').input_value() == mode
+            # A second tab sees the same remembered selection and old pages update on focus.
+            second = context.new_page()
+            second.goto(base + '/home/music/?ui=' + ui, wait_until='networkidle')
+            page.bring_to_front()
+            page.wait_for_function('document.body.dataset.browseMode === "music"')
+            assert page.locator('#browse-mode').input_value() == 'music'
+            with page.expect_navigation(wait_until='networkidle'):
+                page.locator('#browse-mode').select_option('h')
+            assert page.locator('#browse-mode').input_value() == 'h'
+            # Reloading an independent context from persisted cookies keeps the last mode.
+            restored = browser.new_context(storage_state=context.storage_state(), viewport={'width':width,'height':900})
+            restored_page = restored.new_page()
+            restored_page.goto(base + '/home/?ui=' + ui, wait_until='networkidle')
+            assert restored_page.locator('h1').inner_text() == 'H'
+            restored.close()
+            page.goto(base + '/library/modes/?ui=' + ui, wait_until='networkidle')
+            assert page.locator('#browse-mode').input_value() == 'h'
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if capture:
+                page.screenshot(path=str(capture / f'settings-{ui}-{width}.png'), full_page=True)
+            page.get_by_role('button', name='儲存模式規則', exact=True).click()
+            page.wait_for_load_state('networkidle')
+            assert page.locator('[role="status"]').filter(has_text='模式規則已儲存').is_visible()
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)

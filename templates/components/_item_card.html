@@ -24,16 +24,18 @@
     <div class="gallery-card-source" title="{{ item.launch_source_label }}{% if item.site_domain %} · {{ item.site_domain }}{% endif %}">{% if item.site_domain %}<span class="gallery-site-domain">{{ item.site_domain }}</span>{% endif %}<span class="gallery-card-source-label">{{ item.launch_source_label }}</span></div>
     <h3><a href="{{ item.launch_uri or '#' }}" title="{{ item.title }}" {% if item.catalog_item and not item.is_eagle_album %}data-gallery-detail-open{% endif %} {% if item.target_blank %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.title }}</a></h3>
     {% if item.is_eagle_album %}<p class="gallery-album-count">{{ item.image_count }} 張圖片</p>{% endif %}
+    {% if item.member_tag_matches %}<p class="gallery-album-count">成員包含：{% for tag in item.member_tag_matches %}{{ tag.name }} {{ tag.count }}／{{ tag.total }}{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}
     {% if item.collection_label %}<p class="gallery-card-location" title="{{ item.collection_path }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3Z"/></svg><span>{{ item.collection_label }}</span></p>{% endif %}
   </div>
   <div class="gallery-card-actions">
+    {% if collection and item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}
     {% if item.catalog_item %}
     <button class="navigator-favorite gallery-icon-button" type="button" data-favorite="{{ 1 if item.favorite else 0 }}" aria-pressed="{{ 'true' if item.favorite else 'false' }}" aria-label="{{ '移出我的最愛：' if item.favorite else '加入我的最愛：' }}{{ item.title }}" title="{{ '移出最愛' if item.favorite else '加入最愛' }}">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 20.5 3.7 12.3a5.2 5.2 0 0 1 7.4-7.4L12 6l.9-1.1a5.2 5.2 0 0 1 7.4 7.4Z"/></svg>
       <span class="sr-only" data-favorite-label>{{ '移出最愛' if item.favorite else '加入最愛' }}</span>
     </button>
     {% endif %}
-    {% if item.original_uri %}<a class="gallery-icon-button gallery-original-link" href="{{ item.original_uri }}" target="_blank" rel="noopener noreferrer" aria-label="開啟原站：{{ item.title }}" title="開啟原站"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14M10 3H3v18h18v-7"/></svg></a>{% endif %}
+    {% if item.original_uri %}<a class="{{ 'action-button' if collection else 'gallery-icon-button' }} gallery-original-link" href="{{ item.original_uri }}" target="_blank" rel="noopener noreferrer" aria-label="開啟原站：{{ item.title }}" title="開啟原站">{% if collection %}開原站{% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14M10 3H3v18h18v-7"/></svg>{% endif %}</a>{% endif %}
     <details class="gallery-card-more" name="gallery-card-more">
       <summary class="gallery-icon-button" aria-label="項目資訊與操作：{{ item.title }}" title="更多資訊與操作"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="sr-only">更多</span></summary>
       <div class="gallery-card-more-actions">
@@ -44,6 +46,7 @@
         {% if item.collection_label %}<p class="gallery-card-context" title="{{ item.collection_path }}">資料夾：<span class="gallery-card-collection">{{ item.collection_label }}</span></p>{% endif %}
         {% if item.card_tags %}<div class="gallery-tags" aria-label="Tags">{% for tag in item.card_tags %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
         <div class="action-row">
+          {% if item.catalog_item %}<a class="action-button" href="{{ url_for('local.inventory_detail', item_id=item.id) }}">分類與標籤</a>{% endif %}
           {% if item.catalog_item and item.has_bookmark_origin %}<button type="button" class="action-button workbench-only" data-bookmark-archive="{{ item.id }}" data-bookmark-archived="{{ 1 if item.bookmark_archived else 0 }}" aria-label="{{ '還原書籤來源' if item.bookmark_archived else '封存書籤來源' }}">{{ '還原書籤來源' if item.bookmark_archived else '封存書籤來源' }}</button>{% endif %}
           {% if 'resources' in item.sources and item.resource_detail_uri and item.launch_uri != item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}
           {% if item.original_uri %}<a class="action-button gallery-card-open" href="{{ item.original_uri }}" target="_blank" rel="noopener noreferrer">開原站 ↗</a>{% endif %}

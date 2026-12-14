@@ -74,10 +74,14 @@ class Host:
 
     @staticmethod
     def web_ready() -> bool:
-        connection = http.client.HTTPConnection("127.0.0.1", 5894, timeout=1)
+        connection = http.client.HTTPConnection("127.0.0.1", 5894, timeout=5)
         try:
-            connection.request("GET", "/static/css/main_styles.css")
-            return connection.getresponse().status == 200
+            # A static asset can succeed while templates or database-backed
+            # routes fail. Only report ready after rendering management.
+            connection.request("GET", "/library/")
+            response = connection.getresponse()
+            response.read()
+            return response.status == 200
         except (OSError, http.client.HTTPException):
             return False
         finally:

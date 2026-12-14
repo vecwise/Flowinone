@@ -141,7 +141,18 @@
   // Keep appended batches across a detail round trip, without storing media or HTML.
   const identity = new URL(global.location.href);
   ['view', 'shape', 'names', 'ui', 'resume_scroll', 'return_to'].forEach((key) => identity.searchParams.delete(key));
-  const storageKey = `flowinone-gallery-batches:${identity.pathname}${identity.search}`;
+  // Catalog links are normalized on the server: an HTML form can include
+  // empty fields and a different parameter order than a detail return link.
+  // Use the validated query identity so both URLs replay the same batches.
+  const catalogPage = root.querySelector('[data-navigator-query]');
+  let positionIdentity = `${identity.pathname}${identity.search}`;
+  if (catalogPage) {
+    try {
+      const query = JSON.parse(catalogPage.dataset.navigatorQueryPayload);
+      positionIdentity = `catalog:${catalogPage.dataset.navigatorQuery}:${query.limit}:${query.cursor || ''}`;
+    } catch (_) { /* Source pages and malformed payloads keep their URL identity. */ }
+  }
+  const storageKey = `flowinone-gallery-batches:${positionIdentity}`;
   let savedPosition;
   try {
     savedPosition = JSON.parse(global.sessionStorage.getItem(storageKey) || 'null');
@@ -177,6 +188,17 @@
       if (!batch) throw new Error('batch missing');
       const ids = new Set([...gallery.children].map((card) => card.id));
       const cards = [...batch.children].filter((card) => card.matches('.gallery-card') && !ids.has(card.id));
+      // A fetched batch carries its cursor in server-rendered return links.
+      // Reading an appended card must return to the owning page so its stored
+      // batch chain can be replayed, rather than opening only that later batch.
+      const owner = new URL(global.location.href);
+      owner.searchParams.delete('resume_scroll');
+      cards.forEach((card) => card.querySelectorAll('a[href]').forEach((link) => {
+        const destination = new URL(link.href, owner);
+        if (destination.origin !== owner.origin || !destination.searchParams.has('return_to')) return;
+        destination.searchParams.set('return_to', owner.pathname + owner.search + owner.hash);
+        link.href = destination.pathname + destination.search + destination.hash;
+      }));
       gallery.append(...cards);
       loadedPages.push(url.href);
       const following = page.querySelector('[data-browse-next]');

@@ -42,6 +42,10 @@ def browse_media_content(source: str, media_kind: str, key: str):
     """Direct-source browsing uses the same contained media loaders as details."""
     if source not in {"local", "eagle"} or media_kind not in {"image", "video"}:
         abort(404)
+    from .browse_modes import current_mode
+    from .database import request_database
+    from src.flowinone.catalog.modes import ModeService
+    ModeService(request_database()).require_origin(source, key, current_mode(), {'source_path': key})
     try:
         if source == "eagle":
             from .common import get_feature_flags

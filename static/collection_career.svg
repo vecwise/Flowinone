@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="432" viewBox="0 0 720 432">
+  <rect width="720" height="432" fill="#e3e9e0"/>
+  <rect x="410" y="62" width="216" height="308" rx="8" fill="#fffefa"/>
+  <rect x="438" y="92" width="58" height="58" rx="4" fill="#d4ddd1"/>
+  <path d="M518 106h80m-80 22h58M438 180h160m-160 18h130m-130 40h160m-160 18h148m-148 40h160m-160 18h116" fill="none" stroke="#73816e" stroke-width="5"/>
+  <text x="52" y="176" font-family="-apple-system,BlinkMacSystemFont,'PingFang TC',sans-serif" font-size="48" font-weight="700" fill="#253d2a">履歷</text>
+  <text x="52" y="240" font-family="-apple-system,BlinkMacSystemFont,'PingFang TC',sans-serif" font-size="48" font-weight="700" fill="#253d2a">與求職</text>
+  <path d="M54 290h232" stroke="#73816e" stroke-width="2"/>
+  <text x="54" y="326" font-family="-apple-system,BlinkMacSystemFont,sans-serif" font-size="19" fill="#43543e">RESUME · CAREER</text>
+</svg>

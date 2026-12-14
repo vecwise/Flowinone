@@ -130,6 +130,10 @@ def build_route_guide(database):
     ]
     browse[0]["links"] = [{"label": label, "url": url_for("catalog.navigator_page", scope="all", view=view)}
                            for label, view in (("視覺模式", "grid"), ("閱讀模式", "list"))]
+    browse.extend([
+        entry('catalog.collection_home', 'Collection 首頁', 'collection_home.html'),
+        entry('catalog.collection_entry', '履歷與求職 Collection', '→ browse.html', values={'collection_key': 'career'}),
+    ])
     detail = [
         entry("media.view_image", "本機圖片詳情", "detail.html", sample="local_image"),
         entry("media.view_video", "本機影片詳情", "detail.html", sample="local_video"),
@@ -144,6 +148,10 @@ def build_route_guide(database):
         entry("local.inventory_detail", "收藏來源紀錄", "manage.html", values=None,
               sample="inventory_item"),
         entry("local.source_management", "來源與同步", "manage.html"),
+        entry('catalog.classification_settings', '分類欄位與網站對應', 'manage.html'),
+        entry('catalog.mode_settings', '瀏覽模式與規則', 'manage.html'),
+        entry('catalog.collection_settings', '自訂智慧 Collections', 'manage.html'),
+        entry('catalog.collection_editor', '建立智慧 Collection', 'manage.html'),
         entry("resource_library.resource_index", "新增與匯入", "manage.html"),
         entry("local.view_item_db", "本機索引", "manage.html", feature="db"),
         entry("local.route_guide", "頁面測試導覽（本頁）", "manage.html"),
@@ -151,7 +159,7 @@ def build_route_guide(database):
         entry("catalog.duplicate_review_page", "重複圖片檢閱", "manage.html"),
     ]
     legacy = [
-        entry("local.index", "首頁轉址", "→ browse.html", note="轉到 /navigator/?scope=all。"),
+        entry("local.index", "首頁轉址", "→ collection_home.html", note="轉到 /home/，只列 Collection 入口。"),
         entry("chrome.view_chrome_root", "Chrome 根入口", "→ browse.html", feature="chrome", note="轉到 Chrome 書籤列。"),
         entry("local.view_grid", "舊 Grid 入口", "→ browse.html", sample="local_folder", note="轉到 /both/，使用視覺模式。"),
         entry("local.view_slide", "舊 Slide 入口", "→ browse.html", sample="local_folder", note="轉到 /both/，使用閱讀模式。"),

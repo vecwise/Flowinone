@@ -76,6 +76,11 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
     from src.flowinone.catalog.browse import CatalogService
     from src.flowinone.catalog.workbench import sidebar_context
     source = request.blueprint or "local"
+    from .browse_modes import current_mode
+    from src.flowinone.catalog.modes import ModeService
+    original_count = len(data)
+    data = ModeService(request_database()).filter_records(data, 'bookmarks' if source == 'chrome' else source, current_mode())
+    mode_filtered = len(data) != original_count
     if source == 'chrome':
         from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
         from src.flowinone.resource_library.canonical import normalize_resource_url
@@ -91,6 +96,7 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
     categories = {item["media_category"] for item in cards}
     media_scope = next(iter(categories)) if len(categories) == 1 and not any(item["item_type"] in {"folder", "tag"} for item in cards) else ""
     pagination = metadata.get("pagination") or {}
+    current_batch = mode_filtered or bool(pagination)
     links = [{"label": "返回收藏", "url": url_for("catalog.navigator_page", scope="all")}]
     if source == "eagle" and get_feature_flags().get("eagle"):
         links.extend({"label": label, "url": url_for(endpoint)} for label, endpoint in (
@@ -101,11 +107,12 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
         "browse.html", title=metadata.get("name", "來源瀏覽"), metadata=metadata,
         browse={"kind": "source", "heading": metadata.get("name", "來源瀏覽"),
                 "description": "瀏覽來源中的資料夾與項目。", "links": links,
-                "items": cards, "total": 0 if excluded else pagination.get("total", len(data)),
+                "items": cards, "total": 0 if excluded else len(data) if current_batch else pagination.get("total", len(data)),
                 "previous_url": None if excluded else pagination.get("previous_url"), "next_url": None if excluded else pagination.get("next_url"),
-                "error": metadata.get("error"), "batch_only": metadata.get("category") == "stream"},
+                "error": metadata.get("error"), "batch_only": current_batch or metadata.get("category") == "stream"},
         view=browse_view(), item_type_labels=ITEM_TYPE_LABELS, media_scope=media_scope,
         **sidebar_context(request_database(), CatalogQuery.create(sources=current_sources(),
+            mode=current_mode(),
             favorite=request.args.get('favorite'), unviewed=request.args.get('unviewed')),
             eagle_allowed=bool(get_feature_flags().get('eagle')) and CatalogService(request_database())._eagle_allowed()),
     ), metadata.get("status_code", 200)
@@ -131,6 +138,13 @@ def render_catalog_browse(**context):
 def render_media_detail(**context):
     media, metadata = context["media"], context["metadata"]
     origin = context.pop("catalog_origin", None)
+    if origin:
+        from .database import request_database
+        from .browse_modes import current_mode
+        from src.flowinone.catalog.modes import ModeService
+        modes = ModeService(request_database())
+        modes.require_origin(*origin, current_mode(), {**media, **metadata, 'relative_path': origin[1]})
+        context['related_items'] = modes.filter_records(context.get('related_items') or [], origin[0], current_mode())
     targets = detail_browse_targets(*origin) if origin else []
     context.setdefault("title", f"{metadata.get('name') or media.get('name') or '項目詳情'} · Flowinone")
     return render_template("detail.html", detail={
@@ -168,6 +182,10 @@ def safe_browse_return(value):
 
 def render_resource_detail(**context):
     resource = context["resource"]
+    from .database import request_database
+    from .browse_modes import current_mode
+    from src.flowinone.catalog.modes import ModeService
+    ModeService(request_database()).require_origin('resources', resource['id'], current_mode(), resource)
     current_context = context.get("current_context") or {}
     from .common import catalog_related_for_origin
 

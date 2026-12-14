@@ -20,7 +20,8 @@
           media.querySelector('select').setAttribute('form', 'navigator-query');
           mediaSlot.appendChild(media);
         }
-        search.placeholder = query.folder ? `搜尋資料夾：${query.folder.split(' / ').pop()}`
+        search.placeholder = query.target?.startsWith('collection:') ? placeholder
+          : query.folder ? `搜尋資料夾：${query.folder.split(' / ').pop()}`
           : query.archive === 'archived' ? '搜尋已封存的書籤…' : '搜尋目前來源的收藏…';
       } else {
         if (home && form.parentNode !== home) home.appendChild(form);

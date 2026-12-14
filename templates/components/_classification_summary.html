@@ -1,0 +1,14 @@
+{% set info = item.classification %}
+<section class="classification-summary" aria-label="分類資訊">
+  <h3>分類資訊</h3>
+  <dl>{% for key, field in info.fields.items() %}
+    <dt>{{ field.label }}{% if key in info.inherited %} · 繼承自 album{% elif key in info.common and key not in info.own %} · 全體共同{% elif field.user_override %} · 人工覆寫{% else %} · 來源資料{% endif %}</dt>
+    <dd>{% if field.conflict %}混合／來源衝突：{% endif %}{% for value in field['values'] %}<a href="{{ url_for('catalog.navigator_page', attribute=key+'='+value) }}">{{ value }}</a>{{ '、' if not loop.last else '' }}{% else %}{{ '已手動清空' if field.user_override else '未知' }}{% endfor %}</dd>
+  {% else %}<dd>尚無分類資料；未提供的欄位維持未知。</dd>{% endfor %}</dl>
+  {% if info.albums %}<p class="inventory-detail-note">所屬 album：{% for parent in info.albums %}<a href="{{ url_for('local.inventory_detail', item_id=parent.id) }}">{{ parent.title }}</a>{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}
+  {% if item.item_type == 'album' %}
+    <h3>Album 標籤</h3><dl><dt>自身標籤</dt><dd>{{ info.tags.own|join('、') or '無' }}</dd><dt>全體共同標籤</dt><dd>{{ info.tags.common|join('、') or '無' }}</dd><dt>成員包含的標籤</dt><dd>{% for tag in info.tags.members %}<span class="inventory-badge">{{ tag.name }} · {{ tag.count }}／{{ tag.total }}</span>{% else %}無{% endfor %}</dd></dl>
+    <p class="inventory-detail-note">以直接包含的 {{ info.member_count }} 個圖片／影片計算，包含缺值成員；子資料夾另計。</p>
+    {% if info.member_fields %}<details><summary>成員分類分布</summary><dl>{% for key, field in info.member_fields.items() %}<dt>{{ field.label }}{% if field.mixed %} · 混合{% endif %}</dt><dd>{% for value, count in field.counts.items() %}{{ value }} {{ count }}／{{ field.total }}{{ '、' if not loop.last else '' }}{% endfor %}{% if field.missing %} · 未知 {{ field.missing }}／{{ field.total }}{% endif %}</dd>{% endfor %}</dl></details>{% endif %}
+  {% endif %}
+</section>

@@ -203,6 +203,9 @@ class EagleLibraryService:
                         "SELECT tag_id FROM catalog_item_tags WHERE catalog_item_id=:id"
                     ), {"id": item}).scalars())
                     conn.execute(text("DELETE FROM catalog_origins WHERE id=:id"), {"id": row["id"]})
+                    conn.execute(text("DELETE FROM catalog_field_values WHERE catalog_item_id=:id AND source=:source"), {'id': item, 'source': 'eagle:' + row['source_key']})
+                    conn.execute(text("DELETE FROM catalog_metadata_inputs WHERE catalog_item_id=:id AND source=:source"), {'id': item, 'source': 'eagle:' + row['source_key']})
+                    conn.execute(text('DELETE FROM catalog_album_members WHERE album_id=:id OR member_id=:id'), {'id': item})
                     conn.execute(text("DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source IN ('eagle','eagle_folder_member')"), {"id": item})
                     if not conn.execute(text("SELECT 1 FROM catalog_origins WHERE catalog_item_id=:id LIMIT 1"), {"id": item}).scalar():
                         conn.execute(text("DELETE FROM catalog_fts WHERE catalog_item_id=:id"), {"id": item})

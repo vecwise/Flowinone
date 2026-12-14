@@ -158,7 +158,7 @@ def test_navigation_exposes_all_enabled_source_views(ui_client, monkeypatch):
         "eagle": True, "chrome": True, "youtube": True, "db": True,
     })
     page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
-    assert [link.get_text(strip=True) for link in page.select('.nav-links a')] == ["我的收藏", "管理收藏"]
+    assert [link.get_text(strip=True) for link in page.select('.nav-links a')] == ["首頁", "我的收藏", "管理收藏"]
     assert page.select_one('.app-settings a[href="/route-guide/"]')
     assert page.select_one('.app-settings a[data-ui-lab-entry]')
     assert page.select_one('.nav-links a[aria-current="page"]')["href"] == "/library/"

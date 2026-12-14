@@ -28,7 +28,7 @@ class BrowseTarget:
     @classmethod
     def parse(cls, value: str) -> "BrowseTarget":
         kind, separator, reference = str(value).partition(":")
-        if not separator or kind not in {"tag", "person", "eagle_folder", "eagle_tree", "local_folder"} or not reference:
+        if not separator or kind not in {"collection", "tag", "person", "eagle_folder", "eagle_tree", "local_folder"} or not reference:
             raise ValueError("不支援的瀏覽入口。")
         if len(value) > 1000 or any(ord(char) < 32 for char in value):
             raise ValueError("瀏覽入口格式不正確。")
@@ -98,6 +98,12 @@ class BrowseTargetService:
 
     def describe(self, value: str) -> dict:
         target = BrowseTarget.parse(value)
+        if target.kind == 'collection':
+            from .collections import get_collection
+            collection = get_collection(target.reference, self.database)
+            return {'kind': target.kind, 'target': target.key, 'label': collection.label,
+                    'prefix': 'Collection', 'mode': collection.mode,
+                    'description': collection.description, 'terms': collection.terms, 'rules': collection.rules}
         if target.kind == 'local_folder':
             from .folders import local_reference, local_root
             root, path = local_reference(target.reference)
@@ -129,8 +135,12 @@ class BrowseTargetService:
         return {"kind": target.kind, "target": target.key,
                 "label": row["label"] or "未命名人物", "prefix": prefix}
 
-    def predicate(self, value: str, *, sources, eagle_allowed: bool) -> tuple[str, dict]:
+    def predicate(self, value: str, *, sources, eagle_allowed: bool, archive="active") -> tuple[str, dict]:
         target = BrowseTarget.parse(value)
+        if target.kind == 'collection':
+            from .collections import collection_predicate
+            return collection_predicate(target.reference, sources=sources,
+                                        eagle_allowed=eagle_allowed, archive=archive, database=self.database)
         params = {"target_id": target.reference}
         if target.kind == 'local_folder':
             from .folders import local_reference, local_root

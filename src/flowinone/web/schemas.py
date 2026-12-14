@@ -19,6 +19,12 @@ def _validate_browse_target(value):
     return value
 
 
+def _validate_attributes(value):
+    from src.flowinone.catalog.classification import parse_attributes
+    parse_attributes(value)
+    return value
+
+
 class EmptyRequest(ApiInput):
     pass
 
@@ -105,6 +111,7 @@ class BookmarkArchiveRequest(ApiInput):
 
 
 class CatalogQueryInput(ApiInput):
+    mode: Literal['', 'music', 'h', 'non-h'] = ''
     archive: Literal["active", "archived"] = "active"
     target: StrictStr | None = Field(default=None, max_length=1000)
     _valid_target = field_validator("target")(_validate_browse_target)
@@ -116,6 +123,9 @@ class CatalogQueryInput(ApiInput):
     item_type: StrictStr | None = Field(default=None, max_length=40)
     folder: StrictStr | None = Field(default=None, max_length=500)
     tags: list[StrictStr] = []
+    attribute: list[StrictStr] = Field(default=[], max_length=20)
+    attribute_scope: Literal['effective', 'members'] = 'effective'
+    _valid_attributes = field_validator('attribute')(_validate_attributes)
     tag_mode: Literal["any", "all"] = "any"
     favorite: StrictBool = False
     unviewed: StrictBool = False
@@ -225,6 +235,7 @@ class SavedSearchLimitQuery(ApiQuery):
 
 
 class CatalogListQuery(ApiQuery):
+    mode: Literal['', 'music', 'h', 'non-h'] = ''
     archive: Literal["active", "archived"] = "active"
     target: str = Field(default="", max_length=1000)
     _valid_target = field_validator("target")(_validate_browse_target)
@@ -235,6 +246,9 @@ class CatalogListQuery(ApiQuery):
     type: str = Field(default="", max_length=40)
     folder: str = Field(default="", max_length=500)
     tags: list[str] = []
+    attribute: list[str] = Field(default=[], max_length=20)
+    attribute_scope: Literal['effective', 'members'] = 'effective'
+    _valid_attributes = field_validator('attribute')(_validate_attributes)
     tag_mode: Literal["any", "all"] = "any"
     favorite: bool = False
     unviewed: bool = False

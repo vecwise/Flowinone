@@ -1,0 +1,19 @@
+<section class="resource-surface mode-settings" aria-labelledby="mode-rules-title">
+  <h2 id="mode-rules-title">三個模式，同一套分類</h2>
+  <p>人工指定優先，其次是來源的明確模式欄位；自動規則同時命中時，H 優先於 music。其餘內容歸 non-H。</p>
+  <p>在收藏總覽開啟項目的「分類與標籤」，可用「瀏覽模式」人工指定或還原。管理收藏始終保留全部模式，方便整理。</p>
+  {% for message in get_flashed_messages(category_filter=['classification']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if mode_error %}<p class="resource-alert is-error" role="alert">{{ mode_error }}</p>{% endif %}
+  <form method="post" class="mode-rules-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for key, label in [('h','H'), ('music','music')] %}
+    <fieldset><legend>{{ label }} 收錄規則</legend><p>每行一筆。標籤精確比對；資料夾填一層完整名稱，包含子資料夾；網站只填完整網域。</p>
+      <div class="mode-rule-fields">
+      {% for kind, name in [('tags','標籤'),('folders','資料夾名稱'),('domains','網站網域')] %}<label for="{{ key }}-{{ kind }}">{{ name }}<textarea id="{{ key }}-{{ kind }}" name="{{ key }}_{{ kind }}" rows="7">{{ mode_rules[key][kind]|join('\n') }}</textarea></label>{% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+    <p>有明確有碼／無碼分類的內容會歸 H；音訊檔與明確音樂來源會歸 music。規則僅影響 Flowinone，不修改原始資料。</p>
+    <button class="action-button primary" type="submit">儲存模式規則</button>
+  </form>
+</section>

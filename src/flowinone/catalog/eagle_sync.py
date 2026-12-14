@@ -18,7 +18,7 @@ from .eagle_library import EagleLibraryService
 from .albums import sync_albums
 
 EAGLE_SYNC_CURSOR_VERSION = 1
-EAGLE_SYNC_FINGERPRINT_VERSION = 1
+EAGLE_SYNC_FINGERPRINT_VERSION = 3
 EAGLE_SYNC_PAGE_SIZE = 500
 
 
@@ -172,6 +172,11 @@ class EagleSyncMixin:
         folder_library, folders = get_eagle_catalog_folders(detailed=True)
         if folder_library != source_signature:
             raise RuntimeError("Eagle folder metadata belongs to a different library")
+        with self.database.write_transaction() as conn:
+            conn.execute(text('''INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
+                VALUES('eagle_mode_folders',:now,:snapshot) ON CONFLICT(component) DO UPDATE SET
+                heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json'''),
+                {'now': utc_now_text(), 'snapshot': json.dumps({'library': source_signature, 'folders': folders}, ensure_ascii=False)})
         with self.database.engine.connect() as conn:
             durable = conn.execute(
                 text(

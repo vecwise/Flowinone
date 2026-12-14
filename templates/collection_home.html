@@ -1,0 +1,27 @@
+{% extends 'base_template.html' %}
+{% block surface_style %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}">
+{% endblock %}
+{% block page_content %}
+<main id="main-content" class="container collection-home">
+  <div class="collection-home-heading">
+    <h1>{{ mode_label }}</h1>
+    <p>選一個主題，接著瀏覽。會記住這次選擇的模式。</p>
+  </div>
+  <nav class="collection-modes" aria-label="使用模式">
+    {% for key, label in browse_modes %}<a href="{{ url_for('catalog.collection_home', mode=key) }}" {% if mode == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    <span>目前來源：{% for source in browse_selected_sources %}{{ {'local':'本機','eagle':'Eagle','bookmarks':'書籤','resources':'新增網址'}[source] }}{{ '、' if not loop.last }}{% endfor %}</span>
+  </nav>
+  <section aria-labelledby="collections-heading">
+    <div class="collection-section-heading"><h2 id="collections-heading">{{ mode_label }} Collections</h2><span>{{ collections|length }} 個主題</span><a class="action-button" href="{{ url_for('catalog.collection_editor', mode=mode) }}">建立 Collection</a><a href="{{ url_for('catalog.collection_settings') }}">管理集合</a></div>
+    <div class="collection-grid">
+      {% for entry in collections %}
+      <a class="collection-card" href="{{ url_for('catalog.collection_entry', collection_key=entry.key) }}" data-collection="{{ entry.key }}">
+        <div class="collection-cover"><img src="{{ entry.cover }}" alt="" width="720" height="432"></div>
+        <div class="collection-card-copy"><div><h3>{{ entry.label }}</h3><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></div><p>{{ entry.description }}</p><small>{{ mode_label }} · {{ entry.count }} 個項目</small></div>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+</main>
+{% endblock %}

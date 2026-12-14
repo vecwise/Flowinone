@@ -130,6 +130,8 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             tag for tag in item.get("tags") or []
             if source != "bookmarks" or tag.casefold() not in folder_tags
         ][:2]
+        item['member_tag_matches'] = [tag for tag in item.get('classification', {}).get('tags', {}).get('members', [])
+            if item.get('is_eagle_album') and tag['name'].casefold() in query.tags and tag['count'] < tag['total']]
         visible_items.append(item)
     if bookmark_thumbnails:
         statuses = {status['id']: status for status in get_thumbnail_store().get_statuses(

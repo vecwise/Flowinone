@@ -39,6 +39,7 @@ def _fts_query(query: str) -> str:
 @dataclass(frozen=True)
 class CatalogQuery:
     q: str = ""
+    mode: str = ""
     scope: str = "all"
     sources: tuple[str, ...] = CATALOG_SOURCES
     item_type: str = ""
@@ -46,6 +47,8 @@ class CatalogQuery:
     folder: str = ""
     target: str = ""
     tags: tuple[str, ...] = ()
+    attribute: tuple[str, ...] = ()
+    attribute_scope: str = 'effective'
     tag_mode: str = "any"
     favorite: bool = False
     unviewed: bool = False
@@ -61,6 +64,10 @@ class CatalogQuery:
 
     @classmethod
     def create(cls, **values: Any) -> "CatalogQuery":
+        mode = str(values.get('mode') or '')
+        if mode:
+            from .modes import normalize_mode
+            mode = normalize_mode(mode)
         target = str(values.get("target") or "")
         if target:
             from .targets import BrowseTarget
@@ -105,9 +112,11 @@ class CatalogQuery:
                 return None
 
         scope = str(values.get("scope") or "all").strip().lower()
+        from .classification import parse_attributes
         media = str(values.get("media") or "").strip().lower()
         return cls(
             q=str(values.get("q") or "").strip()[:300],
+            mode=mode,
             scope=scope if scope in {"all", "gallery", "resources"} else "all",
             sources=sources,
             item_type=str(values.get("item_type") or values.get("type") or "").strip().lower()[:40],
@@ -115,6 +124,8 @@ class CatalogQuery:
             folder=str(values.get("folder") or "").strip()[:500],
             target=target,
             tags=tags,
+            attribute=parse_attributes(values.get('attribute')),
+            attribute_scope='members' if values.get('attribute_scope') == 'members' else 'effective',
             tag_mode="all" if str(values.get("tag_mode") or "any").lower() == "all" else "any",
             favorite=bool(values.get("favorite") in (True, 1, "1", "true", "yes")),
             unviewed=bool(values.get("unviewed") in (True, 1, "1", "true", "yes")),
@@ -153,6 +164,7 @@ class CatalogQuery:
     def public_dict(self) -> dict[str, Any]:
         return {
             "q": self.q,
+            **({'mode': self.mode} if self.mode else {}),
             "scope": self.scope,
             "sources": list(self.sources),
             "type": self.item_type or None,
@@ -160,6 +172,8 @@ class CatalogQuery:
             "folder": self.folder or None,
             **({"target": self.target} if self.target else {}),
             "tags": list(self.tags),
+            **({'attribute': list(self.attribute), 'attribute_scope': self.attribute_scope}
+               if self.attribute or self.attribute_scope != 'effective' else {}),
             "tag_mode": self.tag_mode,
             "favorite": self.favorite,
             "unviewed": self.unviewed,

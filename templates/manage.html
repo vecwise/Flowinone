@@ -2,9 +2,10 @@
 {% block custom_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/resource_library.css') }}">
-{% if management in ['overview', 'inventory-detail'] %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collection_inventory.css') }}">{% endif %}
+{% if management in ['overview', 'inventory-detail', 'classification'] %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collection_inventory.css') }}">{% endif %}
 {% if management == 'duplicates' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/duplicate_review.css') }}">{% endif %}
 {% endblock %}
+{% block surface_style %}{% if management in ['collections','collection-editor'] %}<link rel="stylesheet" href="{{ url_for('static', filename='css/smart_collections.css') }}">{% endif %}{% endblock %}
 {% block page_content %}
 <main id="main-content" class="container gallery-page manage-page{% if management == 'duplicates' %} duplicate-review-page{% endif %}" data-page-family="manage" {% if management == 'duplicates' %}data-duplicate-review{% endif %}>
   {% set management_heading = {'routes': '頁面測試導覽', 'lab': '同一份收藏，兩種桌面介面。', 'duplicates': '重複圖片檢閱'}.get(management, '管理收藏') %}
@@ -18,12 +19,19 @@
   <nav class="mode-tabs" aria-label="管理功能">
     <a class="mode-pill {% if management in ['overview', 'inventory-detail'] %}is-active{% endif %}" href="{{ url_for('local.content_library') }}" {% if management in ['overview', 'inventory-detail'] %}aria-current="page"{% endif %}>收藏總覽</a>
     <a class="mode-pill {% if management == 'sources' %}is-active{% endif %}" href="{{ url_for('local.source_management') }}" {% if management == 'sources' %}aria-current="page"{% endif %}>來源與同步</a>
+    <a class="mode-pill {% if management == 'classification' %}is-active{% endif %}" href="{{ url_for('catalog.classification_settings') }}" {% if management == 'classification' %}aria-current="page"{% endif %}>分類欄位</a>
+    <a class="mode-pill {% if management in ['collections','collection-editor'] %}is-active{% endif %}" href="{{ url_for('catalog.collection_settings') }}" {% if management in ['collections','collection-editor'] %}aria-current="page"{% endif %}>智慧集合</a>
+    <a class="mode-pill {% if management == 'modes' %}is-active{% endif %}" href="{{ url_for('catalog.mode_settings') }}" {% if management == 'modes' %}aria-current="page"{% endif %}>瀏覽模式</a>
     <a class="mode-pill {% if management == 'resources' %}is-active{% endif %}" href="{{ url_for('resource_library.resource_index') }}" {% if management == 'resources' %}aria-current="page"{% endif %}>新增與匯入</a>
     {% if feature_flags.db %}<a class="mode-pill {{ 'is-active' if management in ['index', 'result'] else '' }}" href="{{ url_for('local.view_item_db') }}" {% if management in ['index', 'result'] %}aria-current="page"{% endif %}>本機索引</a>{% endif %}
     <a class="mode-pill{% if management == 'duplicates' %} is-active{% endif %}" href="{{ url_for('catalog.duplicate_review_page') }}" {% if management == 'duplicates' %}aria-current="page"{% endif %}>重複圖片</a>
   </nav>
   {% if management == 'inventory-detail' %}<p><a href="{{ url_for('local.content_library') }}">返回收藏總覽</a></p>{% include 'components/_inventory_detail.html' %}
   {% elif management == 'overview' %}{% include 'components/_collection_overview.html' %}
+  {% elif management == 'classification' %}{% include 'components/_classification_settings.html' %}
+  {% elif management == 'collections' %}{% include 'components/_smart_collections.html' %}
+  {% elif management == 'collection-editor' %}{% include 'components/_smart_collection_editor.html' %}
+  {% elif management == 'modes' %}{% include 'components/_mode_settings.html' %}
   {% elif management == 'duplicates' %}{% include 'components/_duplicate_comparison.html' %}
   {% elif management == 'resources' %}{% include 'components/_resource_management.html' %}
   {% elif management == 'index' %}{% include 'components/_local_index.html' %}
@@ -53,6 +61,7 @@
   {% endif %}
   {% endif %}
 </main>
+{% if management == 'collection-editor' %}<script src="{{ url_for('static', filename='js/smart_collections.js') }}"></script>{% endif %}
 {% if management == 'sources' %}
 <script src="{{ url_for('static', filename='js/navigator_sync.js') }}"></script>
 <script src="{{ url_for('static', filename='js/eagle_library.js') }}"></script>
@@ -61,4 +70,5 @@
 {% endif %}
 {% if management == 'duplicates' %}<script src="{{ url_for('static', filename='js/duplicate_review.js') }}"></script>{% endif %}
 {% if management == 'overview' %}<script src="{{ url_for('static', filename='js/collection_inventory.js') }}"></script>{% endif %}
+{% if management in ['overview', 'inventory-detail'] %}<script src="{{ url_for('static', filename='js/classification_editor.js') }}"></script>{% endif %}
 {% endblock %}

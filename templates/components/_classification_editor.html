@@ -1,0 +1,22 @@
+{% for message in get_flashed_messages(category_filter=['classification']) %}<p role="status">{{ message }}</p>{% endfor %}
+{% if classification_error %}<p role="alert" class="resource-alert">{{ classification_error }}</p>{% endif %}
+<details class="classification-editor" {% if classification_error %}open{% endif %}>
+  <summary>編輯分類與個人標籤</summary>
+  <p class="inventory-detail-note">「人工覆寫」優先於來源與 album；留空可明確清空。「還原來源值」會移除人工覆寫。多選欄位與標籤每行一個。</p>
+  <form method="post" action="{{ url_for('catalog.classification_edit', item_id=item.id) }}" class="classification-form" data-classification-editor>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% for field in fields %}{% set own = item.classification.own.get(field.key) %}
+    <fieldset><legend>{{ field.label }}</legend>
+      {% set mode = submitted.get('mode_'+field.key) if submitted is defined else 'user' if own and own.user_override else 'source' %}
+      <label>資料來源<select name="mode_{{ field.key }}"><option value="source" {% if mode == 'source' %}selected{% endif %}>還原來源值／使用 album</option><option value="user" {% if mode == 'user' %}selected{% endif %}>人工覆寫</option></select></label>
+      {% set value = submitted.get('value_'+field.key, '') if submitted is defined else own['values']|join('\n') if own and own.user_override else '' %}
+      {% if field.kind == 'select' %}<label>覆寫值<select name="value_{{ field.key }}"><option value="">清空</option>{% for option in field.options %}<option {% if value == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
+      {% else %}<label>覆寫值<textarea name="value_{{ field.key }}" rows="{{ 2 if field.kind == 'multi' else 1 }}" placeholder="{{ '每行一個值' if field.kind == 'multi' else '輸入一個值' }}">{{ value }}</textarea></label>{% endif %}
+      {% set current = item.classification.fields.get(field.key) %}<small>目前：{% if field.key == 'browse_mode' %}{{ item.resolved_browse_mode }}{% else %}{{ current['values']|join('、') if current and current['values'] else '未知／未設定' }}{% endif %}</small>
+    </fieldset>{% endfor %}
+    <label>個人標籤<textarea name="personal_tags" rows="3">{{ submitted.get('personal_tags','') if submitted is defined else item.classification.user_tags|join('\n') }}</textarea></label>
+    <small>個人標籤可補充分類；來源標籤保留。</small>
+    <button type="submit" class="action-button primary">儲存分類</button>
+    <p data-classification-save-status role="status" aria-live="polite"></p>
+  </form>
+</details>

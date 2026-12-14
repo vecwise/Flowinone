@@ -158,7 +158,7 @@ def api_item(item_id: str):
         service = CatalogService(_database())
         item = service.get(item_id)
         context = _preview_query()
-        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive)
+        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive, mode=context.mode)
         if item_id not in service.matching_ids(visibility, [item_id]):
             return api_error("Catalog item is outside selected sources", 404)
         visible = visible_items(service, {"items": [item]}, context)
@@ -172,6 +172,8 @@ def api_item(item_id: str):
         )
     except LookupError:
         return api_error("Catalog item not found", 404)
+    except ValueError as exc:
+        return api_error(str(exc), 400)
 
 
 @bp.get("/catalog/items/<item_id>/video")
@@ -196,6 +198,10 @@ def _catalog_media_content(item_id: str, kind: str):
     except LookupError:
         abort(404)
     if item["item_type"] != kind:
+        abort(404)
+    from src.flowinone.web.browse_modes import current_mode
+    from .modes import ModeService
+    if item_id not in ModeService(_database()).matching_ids([item_id], current_mode()):
         abort(404)
     origin = service.get_origin(item_id, source)
     if not origin:
@@ -228,7 +234,7 @@ def api_facets():
 
 
 def _validated_api_query() -> CatalogQuery:
-    query = parse_query(CatalogListQuery, list_fields=("source", "tags"))
+    query = parse_query(CatalogListQuery, list_fields=("source", "tags", "attribute"))
     return _catalog_query_from_params(query)
 
 
@@ -261,7 +267,7 @@ def api_event(item_id: str):
 
 @bp.get("/api/catalog/items/<item_id>/related")
 def api_related(item_id: str):
-    query = parse_query(RelatedLimitQuery, list_fields=("source", "tags"))
+    query = parse_query(RelatedLimitQuery, list_fields=("source", "tags", "attribute"))
     context = _catalog_query_from_params(query)
     service = CatalogService(_database())
     try:
@@ -282,7 +288,8 @@ def api_related(item_id: str):
 
 def _preview_query() -> CatalogQuery:
     requested = tuple(source for source in request.args.getlist("source") if source in CATALOG_SOURCES)
-    return apply_source_preference(CatalogQuery.create(scope="all", sources=requested or CATALOG_SOURCES, folder=request.args.get("folder"), archive=request.args.get("archive")))
+    return apply_source_preference(CatalogQuery.create(scope="all", sources=requested or CATALOG_SOURCES,
+        mode=request.args.get('mode'), folder=request.args.get("folder"), archive=request.args.get("archive")))
 
 
 @bp.get("/api/catalog/items/<item_id>/similar-images")
@@ -296,7 +303,7 @@ def api_similar_images(item_id: str):
     except LookupError:
         return api_error("Catalog item not found", 404)
     context = apply_source_preference(CatalogQuery.create(scope="all", sources=CATALOG_SOURCES))
-    if source_preference():
+    if source_preference() or context.mode:
         matching = service.matching_ids(context, [item["id"] for item in payload["items"]])
         payload["items"] = [item for item in payload["items"] if item["id"] in matching]
     payload["items"] = visible_items(

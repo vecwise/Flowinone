@@ -320,6 +320,7 @@ class ResourceRepository:
         source_types: Sequence[str] = (),
         tag: str = "",
         domain: str = "",
+        catalog_mode: str = "",
         page: int = 1,
         per_page: int = 30,
     ) -> ResourcePage:
@@ -341,6 +342,14 @@ class ResourceRepository:
                     )
                 )
 
+            if catalog_mode:
+                from src.flowinone.catalog.modes import ModeService
+                mode_clause, mode_params = ModeService(self.database).predicate(catalog_mode, alias='ci')
+                conditions.append(text(f'''(EXISTS(SELECT 1 FROM catalog_origins cm JOIN catalog_items ci ON ci.id=cm.catalog_item_id
+                    WHERE cm.source_kind='resources' AND cm.source_key=resources.id AND cm.stale=0 AND ci.is_deleted=0
+                    AND {mode_clause}) OR (:resource_browse_mode='non-h' AND NOT EXISTS(
+                    SELECT 1 FROM catalog_origins cm WHERE cm.source_kind='resources' AND cm.source_key=resources.id)))''').bindparams(
+                    **mode_params, resource_browse_mode=catalog_mode))
             ranked_ids: list[str] = []
             if query.strip():
                 fts_value = _fts_query(query)

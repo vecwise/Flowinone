@@ -244,3 +244,36 @@ def test_chrome_check_reads_configured_file(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(chrome_bookmarks, "CHROME_BOOKMARK_PATH", str(bookmarks))
     report_chrome_bookmarks()
     assert "Chrome 書籤讀取成功（1 筆）" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('management_status, expected', [(200, True), (500, False), (404, False), (302, False)])
+def test_web_ready_requires_a_rendered_management_page(monkeypatch, management_status, expected):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    requested_paths = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requested_paths.append(self.path)
+            # Static files remain available even when the application is broken.
+            self.send_response(management_status if self.path == '/library/' else 200)
+            self.end_headers()
+            self.wfile.write(b'rendered page or server error')
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    original_connection = flowinone_host.http.client.HTTPConnection
+    monkeypatch.setattr(flowinone_host.http.client, 'HTTPConnection',
+                        lambda _host, _port, **kwargs: original_connection('127.0.0.1', server.server_port, **kwargs))
+    thread.start()
+    try:
+        assert Host.web_ready() is expected
+        assert requested_paths == ['/library/']
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

@@ -213,6 +213,11 @@ class CatalogSyncService(EagleSyncMixin):
             merged_text = f"{existing_fts}\n{extracted_text}"
         search_index.replace(item_id, title=stored["title"], description=stored["description"],
                              tags=tag_text, extracted_text=merged_text[:500_000])
+        if source_kind == 'eagle':
+            from .classification import import_metadata
+            import_metadata(conn, item_id, source='eagle:' + source_key,
+                            description=description or '', url=original_url or '',
+                            tags=[tag for tag, tag_source in tags if tag_source == 'eagle'])
         return item_id
 
     def _sync_resources(self, conn, resource_id: str | None = None) -> int:

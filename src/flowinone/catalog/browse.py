@@ -283,26 +283,56 @@ class CatalogService:
             result["match_reason"] = match_reason
         return result
 
-    def list(
-        self,
-        query: CatalogQuery,
-        *,
-        candidate_ids: tuple[str, ...] | None = None,
-        include_facets: bool = True,
-        include_items: bool = True,
-    ) -> dict[str, Any]:
-        """Read a page, or only its cached exact total for topic chips."""
-        if candidate_ids is not None and not candidate_ids:
-            return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "facets": self.facets(query) if include_facets else {}}
-        cursor = self._decode_cursor(query)
+    def membership_query(self, query: CatalogQuery, *, topic_search=False):
+        """Compile an unpaged item set with the same filters as Navigator."""
+        joins, conditions, params, _rank, _match, prefix, _eagle = self._selection_plan(query, topic_search=topic_search)
+        return f"{prefix} SELECT DISTINCT i.id FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}", params
+
+    @staticmethod
+    def keyword_membership_query(keywords):
+        """Union topic searches with one FTS pass and one Chinese text pass.
+
+        Match the Collection search semantics without ranking/snippets or
+        repeating a whole-library tag aggregation once per keyword.
+        Visibility, mode and other filters are applied by the enclosing set.
+        """
+        terms = [_fts_query(value) for value in keywords]
+        groups = [re.findall(r'[\w\u3400-\u9fff-]+', value.lower())[:24]
+                  for value in keywords if re.search(r'[\u3400-\u9fff]', value)]
+        params = {'keyword_fts': ' OR '.join('(' + term + ')' for term in terms if term),
+                  'keyword_chinese': json.dumps(groups, ensure_ascii=False)}
+        fts = 'SELECT catalog_item_id AS id FROM catalog_fts WHERE catalog_fts MATCH :keyword_fts'
+        if not groups:
+            return fts, params
+        return '''WITH topic_text AS MATERIALIZED (
+            SELECT a.id,lower(COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' ||
+                COALESCE((SELECT group_concat(ct.name,' ') FROM catalog_item_tags cit
+                    JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=a.id),'')) AS body
+            FROM catalog_items a)
+            ''' + fts + ''' UNION SELECT t.id FROM topic_text t WHERE EXISTS (
+                SELECT 1 FROM json_each(:keyword_chinese) phrase WHERE NOT EXISTS (
+                    SELECT 1 FROM json_each(phrase.value) word WHERE instr(t.body,word.value)=0))''', params
+
+    def _selection_plan(self, query, candidate_ids=None, *, topic_search=False):
         params: dict[str, Any] = {"limit": query.limit + 1, "seed": query.seed or 1}
         joins = ["LEFT JOIN item_user_state us ON us.catalog_item_id=i.id"]
         conditions = ["i.is_deleted=0", "COALESCE(us.hidden,0)=0"]
+        if query.mode:
+            from .modes import ModeService
+            modes = ModeService(self.database)
+            if candidate_ids is not None:
+                mode_expression, mode_params = modes.expression()
+                conditions.append(f'({mode_expression})=:active_mode')
+                params.update(mode_params, active_mode=query.mode)
+            else:
+                mode_clause, mode_params = modes.predicate(query.mode)
+                conditions.append(mode_clause)
+                params.update(mode_params)
         eagle_allowed = self._eagle_allowed()
         conditions.append(self._visibility_sql())
         if query.target:
             condition, target_params = BrowseTargetService(self.database).predicate(
-                query.target, sources=query.sources, eagle_allowed=eagle_allowed,
+                query.target, sources=query.sources, eagle_allowed=eagle_allowed, archive=query.archive,
             )
             conditions.append(condition)
             params.update(target_params)
@@ -382,6 +412,11 @@ class CatalogService:
                     f"JOIN catalog_item_tags cit ON cit.tag_id=ct.id "
                     f"WHERE ct.normalized_name IN ({','.join(tag_placeholders)}))"
                 )
+        if query.attribute:
+            from .classification import filter_sql
+            clause, bindings = filter_sql(query.attribute, query.attribute_scope)
+            conditions.append(clause)
+            params.update(bindings)
         rank_expression = "0.0"
         match_select = """
             NULL AS fts_matched_title,
@@ -390,19 +425,25 @@ class CatalogService:
             NULL AS fts_matched_content,
         """
         search_prefix = ""
-        if query.q:
+        if query.q and not _fts_query(query.q):
+            conditions.append("0=1")
+        if query.q and _fts_query(query.q):
             fts = _fts_query(query.q)
-            if not fts:
-                return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "facets": self.facets(query) if include_facets else {}}
             params["fts"] = fts
             if re.search(r"[\u3400-\u9fff]", query.q):
-                # unicode61 treats uninterrupted Chinese as one token. Add
-                # substring candidates only from album titles, not image text.
+                # unicode61 treats uninterrupted Chinese as one token. Keep
+                # album substring matching, and allow topic resources to find
+                # Chinese phrases inside longer titles/descriptions/tags.
                 words = re.findall(r"[\w\u3400-\u9fff-]+", query.q.lower())[:24]
                 title_conditions = []
                 for number, word in enumerate(words):
                     params[f"album_word_{number}"] = word
-                    title_conditions.append(f"instr(lower(a.title),:album_word_{number})>0")
+                    searchable = ("COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' || "
+                                  "COALESCE((SELECT group_concat(ct.name,' ') FROM catalog_item_tags cit "
+                                  "JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=a.id),'')"
+                                  if (topic_search or query.target.startswith('collection:')) else "a.title")
+                    title_conditions.append(f"instr(lower({searchable}),:album_word_{number})>0")
+                substring_scope = "1=1" if (topic_search or query.target.startswith('collection:')) else "a.item_type='album'"
                 search_prefix = """
                     WITH search_matches AS MATERIALIZED (
                         SELECT catalog_item_id,bm25(catalog_fts) AS rank,
@@ -414,7 +455,7 @@ class CatalogService:
                     ), search_ids AS (
                         SELECT catalog_item_id FROM search_matches
                         UNION SELECT a.id FROM catalog_items a
-                        WHERE a.item_type='album' AND """ + " AND ".join(title_conditions) + ") "
+                        WHERE """ + substring_scope + " AND " + " AND ".join(title_conditions) + ") "
                 joins.extend([
                     "JOIN search_ids si ON si.catalog_item_id=i.id",
                     "LEFT JOIN search_matches sm ON sm.catalog_item_id=i.id",
@@ -436,6 +477,22 @@ class CatalogService:
                     highlight(catalog_fts, 3, char(1), char(2)) AS fts_matched_tags,
                     snippet(catalog_fts, 4, char(1), char(2), '…', 20) AS fts_matched_content,
                 """
+
+        return joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed
+
+    def list(
+        self,
+        query: CatalogQuery,
+        *,
+        candidate_ids: tuple[str, ...] | None = None,
+        include_facets: bool = True,
+        include_items: bool = True,
+    ) -> dict[str, Any]:
+        """Read a page, or only its cached exact total for topic chips."""
+        if candidate_ids is not None and not candidate_ids:
+            return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "facets": self.facets(query) if include_facets else {}}
+        cursor = self._decode_cursor(query)
+        joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(query, candidate_ids)
 
         if query.sort == "page_order":
             sort_expression, direction = "flowinone_natural_key(i.title)", "ASC"
@@ -494,7 +551,10 @@ class CatalogService:
         has_more = len(rows) > query.limit
         rows = rows[: query.limit]
         next_cursor = self._encode_cursor(query, rows[-1]["sort_value"], rows[-1]["id"]) if has_more and rows else None
-        return {"items": [self._row(row) for row in rows], "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(), "facets": self.facets(query, cache_context=cache_context) if include_facets else {}}
+        from .classification import decorate_items
+        with self.database.engine.connect() as conn:
+            items = decorate_items(conn, [self._row(row) for row in rows])
+        return {"items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(), "facets": self.facets(query, cache_context=cache_context) if include_facets else {}}
 
     def matching_ids(self, query: CatalogQuery, candidate_ids: list[str]) -> set[str]:
         """Apply the same Navigator filters to a bounded related-item pool."""
@@ -520,6 +580,11 @@ class CatalogService:
         archive_clause = origin_archive_sql('catalog_origins', query.archive)
         visibility = (self._visibility_sql() + " AND EXISTS (SELECT 1 FROM catalog_origins "
                       "WHERE catalog_item_id=i.id AND stale=0 AND " + origin_visibility + " AND " + archive_clause + ")")
+        mode_clause, mode_params = '1=1', {}
+        if query.mode:
+            from .modes import ModeService
+            mode_clause, mode_params = ModeService(self.database).predicate(query.mode)
+            visibility += f' AND {mode_clause}'
         cached = self._browse_cache.get_facets(cache_key, cache_revision)
         if cached is None:
             with self.database.engine.connect() as conn:
@@ -528,8 +593,9 @@ class CatalogService:
                     for source, count in conn.execute(
                         text(
                             "SELECT source_kind,COUNT(DISTINCT catalog_item_id) "
-                            f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} AND {archive_clause} GROUP BY source_kind"
-                        )
+                            f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} AND {archive_clause} "
+                            f"AND catalog_item_id IN (SELECT i.id FROM catalog_items i WHERE {mode_clause}) GROUP BY source_kind"
+                        ), mode_params
                     ).all()
                 )
                 types = tuple(
@@ -538,7 +604,7 @@ class CatalogService:
                         text(
                             "SELECT item_type,COUNT(*) FROM catalog_items i "
                             f"WHERE is_deleted=0 AND {visibility} GROUP BY item_type"
-                        )
+                        ), mode_params
                     ).all()
                 )
                 tags = tuple(
@@ -549,7 +615,7 @@ class CatalogService:
                             "FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id "
                             f"JOIN catalog_items i ON i.id=it.catalog_item_id WHERE {visibility} "
                             "GROUP BY t.id ORDER BY count DESC,t.name LIMIT 100"
-                        )
+                        ), mode_params
                     ).mappings()
                 )
             cached = _CachedFacets(sources=sources, types=types, tags=tags)
@@ -621,6 +687,8 @@ class CatalogService:
             result = self._row(row)
             result["origins"] = [dict(origin) for origin in conn.execute(text(f"SELECT source_kind,source_key,detail_uri,original_url,metadata_json,stale FROM catalog_origins WHERE catalog_item_id=:id {eagle_clause}"), {"id": item_id}).mappings()]
             result["tags"] = list(conn.execute(text("SELECT DISTINCT t.name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=:id ORDER BY t.name"), {"id": item_id}).scalars())
+            from .classification import decorate_items
+            decorate_items(conn, [result])
             return result
 
     def text_excerpts_for_items(self, item_ids: list[str], *, length: int = 440) -> dict[str, str]:

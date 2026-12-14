@@ -49,6 +49,8 @@
 .inventory-empty { padding: 24px; text-align: center; }
 .inventory-result-count { margin: 10px 0; }
 #inventory-items { scroll-margin-top: 18px; }
+#inventory-items { min-width: 0; max-width: 100%; }
+.inventory-items-wrap { min-width: 0; max-width: 100%; width: 100%; }
 .inventory-detail-dialog { position: fixed; inset: 0 0 0 auto; margin: 0; width: 480px; max-width: 75vw; height: 100dvh; max-height: 100dvh; padding: 0; border: 0; border-inline-start: 1px solid var(--fo-border); background: var(--fo-surface); color: var(--fo-text); box-shadow: var(--fo-shadow-md); }
 .inventory-detail-dialog::backdrop { background: rgb(0 0 0 / 28%); }
 .inventory-dialog-toolbar { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 20px; background: var(--fo-surface); border-bottom: 1px solid var(--fo-border); z-index: 2; }
@@ -68,4 +70,28 @@
 .inventory-column-options label { cursor: pointer; }
 .inventory-batch-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px; margin-bottom: 10px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-surface); }
 .inventory-batch-toolbar small { flex: 1 0 100%; color: var(--fo-muted-text); }
+.inventory-items-table { min-width: 1560px; }
+.inventory-items-table th[data-inventory-column="title"] { width: 260px; }
+.inventory-items-table th[data-inventory-column="type"] { width: 100px; }
+.inventory-items-table th[data-inventory-column="sources"] { width: 160px; }
+.inventory-items-table th[data-inventory-column="location"] { width: 220px; }
+.inventory-items-table th[data-inventory-column="status"] { width: 180px; }
+.inventory-items-table th[data-inventory-column="indexed"] { width: 170px; }
+.inventory-items-table th[data-inventory-column^="field_"] { width: 150px; }
+.inventory-items-table td[data-inventory-column^="field_"] { overflow-wrap: anywhere; }
+.inventory-items-table td small { display: block; color: var(--fo-muted-text); }
+.classification-form { display: grid; gap: 14px; }
+.classification-form label { display: grid; gap: 6px; font-size: 14px; }
+.classification-form input, .classification-form textarea, .classification-form select { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; border: 1px solid var(--fo-border); border-radius: 5px; background: var(--fo-surface); color: var(--fo-text); font: inherit; }
+.classification-form textarea { resize: vertical; }
+.classification-form fieldset { display: grid; gap: 10px; min-width: 0; margin: 0; border: 1px solid var(--fo-border); border-radius: 6px; padding: 12px; }
+.classification-form small { color: var(--fo-muted-text); }
+.classification-form .action-button { justify-self: start; }
+.classification-settings-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 32px; margin: 24px 0; }
+.classification-settings { width: 100%; min-width: 0; box-sizing: border-box; }
+.classification-settings details, .classification-editor { margin: 20px 0; }
+.classification-settings summary, .classification-editor summary { cursor: pointer; padding: 8px 0; }
+.classification-summary a { overflow-wrap: anywhere; }
+.inventory-detail pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.classification-settings :focus-visible, .classification-editor :focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 2px; }
 .inventory-batch-toolbar .action-button { min-height: 32px; padding: 5px 9px; font-size: 13px; }

@@ -4,7 +4,7 @@
     <strong>{{ current_context.label }}</strong>
     <small>{{ current_context.summary }}</small>
   </div>
-  {% if current_context.return_url %}<a class="action-button" href="{{ current_context.return_url }}">返回收藏</a>{% endif %}
+  {% if current_context.return_url %}<a class="action-button" href="{{ current_context.return_url }}">{{ current_context.return_label or '返回收藏' }}</a>{% endif %}
   <details class="current-context-options">
     <summary>更多操作</summary>
     <div class="current-context-controls">

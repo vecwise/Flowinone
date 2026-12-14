@@ -89,6 +89,9 @@ class InventoryService:
                    "type": str(values.get("type") or "")[:40],
                    "status": values.get("status") if values.get("status") in self.states else "",
                    "sort": values.get("sort") if values.get("sort") in SORTS else "updated"}
+        from .classification import parse_attributes, filter_sql, field_choices
+        filters['attribute'] = parse_attributes(values.getlist('attribute') if hasattr(values, 'getlist') else values.get('attribute'))
+        filters['attribute_scope'] = 'members' if values.get('attribute_scope') == 'members' else 'effective'
         try:
             page = max(1, min(int(values.get("page", 1)), 1_000_000))
         except (TypeError, ValueError):
@@ -106,6 +109,10 @@ class InventoryService:
             params["type"] = filters["type"]
         if filters["status"]:
             clauses.append(self.states[filters["status"]])
+        if filters['attribute']:
+            clause, bindings = filter_sql(filters['attribute'], filters['attribute_scope'])
+            clauses.append(clause)
+            params.update(bindings)
         where = " AND ".join(clauses)
         with self.database.engine.connect() as conn:
             # One read transaction gives totals, facets and rows the same snapshot.
@@ -120,13 +127,16 @@ class InventoryService:
             page = min(page, pages)
             rows = conn.execute(text(BASE + f"SELECT i.* FROM inventory i WHERE {where} ORDER BY {SORTS[filters['sort']]} LIMIT 50 OFFSET :offset"), {**params, "offset": (page - 1) * 50}).mappings().all()
             items = self._decorate(conn, rows)
+            from .classification import decorate_items
+            decorate_items(conn, items)
+            fields = field_choices(conn)
         sync = CatalogService(self.database).sync_status()
         sources = [{"key": key, "label": label, "count": source_counts.get(key, 0),
                     "sync": sync.get(key, {}), "synced_display": display_time(sync.get(key, {}).get("synced_at")),
                     "unavailable": key in self.unavailable_sources,
                     "complete": sync.get(key, {}).get("status") == "complete"}
                    for key, label in SOURCE_LABELS.items()]
-        return {"counts": counts, "sources": sources, "types": types, "items": items,
+        return {"counts": counts, "sources": sources, "types": types, "items": items, "fields": fields,
                 "filters": filters, "total": total, "page": page, "pages": pages,
                 "start": (page - 1) * 50 + 1 if total else 0, "end": min(page * 50, total),
                 "status_labels": STATUS_LABELS, "source_labels": SOURCE_LABELS}
@@ -173,4 +183,10 @@ class InventoryService:
                 raise LookupError(item_id)
             item = self._decorate(conn, [row])[0]
             item["tags"] = list(conn.execute(text("SELECT DISTINCT t.name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=:id ORDER BY t.name"), {"id": item_id}).scalars())
+            from .classification import decorate_items
+            decorate_items(conn, [item])
+            item['metadata_inputs'] = [{**dict(row), 'unrecognized': metadata(row['unrecognized_json'])} for row in conn.execute(
+                text('SELECT * FROM catalog_metadata_inputs WHERE catalog_item_id=:id ORDER BY source'), {'id': item_id}).mappings()]
+            from .modes import ModeService
+            item['resolved_browse_mode'] = ModeService(self.database).resolved(item_id)
             return item

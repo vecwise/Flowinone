@@ -1,0 +1,25 @@
+.smart-heading, .smart-actions { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.smart-heading { margin-bottom: 24px; }
+.smart-heading h2 { margin: 0 0 8px; }
+.smart-heading p, .smart-editor p, .smart-editor small { color: var(--fo-muted-text); line-height: 1.7; max-width: 75ch; }
+.smart-collection-form { display: grid; gap: 24px; }
+.smart-collection-form label { display: grid; gap: 8px; }
+.smart-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.smart-fields > div { display: grid; gap: 16px; }
+.smart-collection-form input:not([type=checkbox]), .smart-collection-form textarea, .smart-collection-form select { width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); font: inherit; }
+.smart-collection-form textarea { resize: vertical; line-height: 1.6; }
+.smart-collection-form fieldset { min-width: 0; padding: 20px; margin: 0; border: 1px solid var(--fo-border); border-radius: 12px; }
+.smart-collection-form legend { padding: 0 8px; font-weight: 700; }
+.smart-folder-picker { display: grid; gap: 12px; margin-top: 24px; }
+.smart-folder-picker > button { justify-self: start; }
+.smart-source-options { display: flex; flex-wrap: wrap; gap: 20px; margin: 12px 0; }
+.smart-source-options label { display: flex; align-items: center; gap: 8px; }
+.smart-extra-filters summary, .smart-delete summary { cursor: pointer; width: fit-content; text-underline-offset: 4px; }
+.smart-extra-filters > .smart-fields { margin-top: 20px; }
+.smart-actions { justify-content: flex-start; flex-wrap: wrap; padding-top: 8px; }
+.smart-delete { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--fo-border); }
+.smart-collection-table { width: 100%; border-collapse: collapse; text-align: left; }
+.smart-collection-table td, .smart-collection-table th { padding: 16px 12px; border-bottom: 1px solid var(--fo-border); }
+.smart-collection-table td p { color: var(--fo-muted-text); max-width: 60ch; overflow-wrap: anywhere; }
+.smart-collection-table td a { display: inline-block; margin-right: 20px; }
+.smart-collection-table td strong { overflow-wrap: anywhere; }

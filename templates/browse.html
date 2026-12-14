@@ -3,13 +3,21 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 {% endblock %}
+{% block surface_style %}{% if collection %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}">{% endif %}{% endblock %}
 {% block page_content %}
-<main id="main-content" class="container gallery-page browse-page workbench-browse{% if browse.kind == 'catalog' %} navigator-page{% endif %}" data-page-family="browse"
+<main id="main-content" class="container gallery-page browse-page workbench-browse{% if browse.kind == 'catalog' %} navigator-page{% endif %}{% if collection %} collection-browse{% endif %}" data-page-family="browse"
 {% if browse.kind == 'catalog' %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
-  {% include 'components/_workbench_sidebar.html' %}
+  {% if not collection %}{% include 'components/_workbench_sidebar.html' %}{% endif %}
   {% if request.args.get('folder_reset') == '1' %}<p class="workbench-folder-reset" role="status">已取消該資料夾來源，保留其他收藏條件。</p>{% endif %}
   {% if browse.kind != 'catalog' %}{% with page_heading=browse.heading, page_description=browse.description, page_links=browse.links %}{% include 'components/_page_header.html' %}{% endwith %}{% endif %}
   <div class="browse-controls">
+  {% if collection %}
+    <div class="collection-intro" data-collection-context>
+      <nav class="collection-breadcrumbs" aria-label="主題階層"><a href="{{ url_for('catalog.collection_home') }}">首頁</a><span aria-hidden="true">/</span><a href="{{ url_for('catalog.collection_home', mode=browse_mode) }}">{{ browse_mode_label }}</a><span aria-hidden="true">/</span><span aria-current="page">{{ collection.label }}</span></nav>
+      <p>{{ collection.description }} 搜尋會保留在這個 Collection 內。</p>
+      <details class="collection-rules"><summary>這個 Collection 收錄什麼？</summary><p>{% if collection.rules %}這是智慧集合，依保存的關鍵字、標籤、資料夾與搜尋篩選自動更新。模式與目前來源仍會限制範圍。 <a href="{{ url_for('catalog.collection_editor', key=collection.target.partition(':')[2]) }}">查看與編輯集合條件</a>{% elif collection.terms %}依標題、說明、標籤及所選來源的資料夾路徑，納入包含「{{ collection.terms|join('、') }}」的資源；不只搜尋 CV 單字。新符合的資源會自動加入。{% else %}收錄所選來源中，歸屬 {{ browse_mode_label }} 模式的全部項目。{% endif %} <a href="{{ url_for('catalog.mode_settings') }}">查看與調整模式規則</a></p></details>
+    </div>
+  {% endif %}
   {% if browse.error %}
     <section class="gallery-empty" role="alert"><h2>無法載入來源</h2><p>{{ browse.error }}</p><a class="action-button primary" href="{{ request.full_path.rstrip('?') }}">重試載入</a><a class="action-button" href="{{ url_for('local.source_management') }}">檢查來源與同步</a></section>
   {% elif browse.kind == 'catalog' %}
@@ -68,6 +76,7 @@
       <p>目前來源未包含 EAGLE，請在篩選面板加入 EAGLE 來源，或清除資料夾條件。</p>
       {% elif browse.kind == 'catalog' and browse_target and browse_target.kind in ['eagle_folder','eagle_tree'] and not eagle_available %}
       <p>EAGLE 來源目前無法使用，請開啟對應的資源庫並檢查來源與同步。</p>
+      {% elif collection %}<p>{% if query.q %}「{{ query.q }}」在這個 Collection 與目前來源中沒有符合的資源。{% else %}目前來源還沒有符合「{{ collection.label }}」收錄條件的資源。{% endif %}可清除頁內篩選、在篩選面板調整來源，或新增相關網址。</p><a class="action-button" href="{{ url_for('resource_library.resource_index') }}">新增相關網址</a>
       {% else %}<p>可調整篩選，或在篩選面板變更來源。</p>{% endif %}
       {% if reset_url %}<a class="action-button" href="{{ reset_url }}">清除頁內篩選</a>{% endif %}
     </section>{% endif %}

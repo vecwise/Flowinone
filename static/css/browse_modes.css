@@ -1,0 +1,12 @@
+.browse-mode-picker { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin: 0; }
+.browse-mode-picker label { color: var(--fo-muted-text); font-size: .8rem; }
+.browse-mode-picker select { max-width: 100px; min-height: 38px; padding: 6px 8px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); }
+.mode-settings > p, .mode-rules-form > p { max-width: 75ch; color: var(--fo-muted-text); line-height: 1.7; }
+.mode-rules-form { display: grid; gap: 24px; }
+.mode-rules-form fieldset { margin: 0; padding: 20px; border: 1px solid var(--fo-border); border-radius: 12px; }
+.mode-rules-form legend { padding: 0 8px; font-weight: 700; }
+.mode-rules-form fieldset > p { color: var(--fo-muted-text); }
+.mode-rule-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.mode-rule-fields label { display: grid; gap: 8px; }
+.mode-rule-fields textarea { width: 100%; resize: vertical; padding: 10px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); line-height: 1.6; }
+.mode-rules-form > button { justify-self: start; }

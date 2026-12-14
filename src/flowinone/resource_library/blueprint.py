@@ -64,8 +64,17 @@ def _resource_current_context(resource_id: str) -> dict | None:
         share_pairs = [(key, value) for key, value in parse_qsl(target.query) if key not in {"cursor", "resume_scroll", "context"}]
         share_url = url_for("catalog.navigator_page", _external=True) + "?" + urlencode(share_pairs)
     keyword = params.get("q", [""])[0]
+    collection_label = ''
+    collection_target = params.get('target', [''])[0]
+    if collection_target.startswith('collection:'):
+        from src.flowinone.catalog.targets import BrowseTargetService
+        try:
+            collection_label = BrowseTargetService(_database()).describe(collection_target)['label']
+        except (ValueError, LookupError):
+            pass
     return {
-        "label": saved["label"] if saved else "目前條件",
+        "label": saved["label"] if saved else collection_label or "目前條件",
+        "return_label": f'返回{collection_label}' if collection_label else '返回收藏',
         "named": bool(saved),
         "summary": f"搜尋「{keyword}」" if keyword else "接續收藏瀏覽",
         "share_url": share_url,
@@ -149,7 +158,8 @@ def resource_import_chrome():
         result = service.import_file_if_changed(
             path,
             format_hint="json",
-            enqueue=request.form.get("enqueue", "1") != "0",
+            # Browsers omit an unchecked checkbox entirely.
+            enqueue=request.form.get("enqueue") == "1",
         )
         message = (
             "Chrome 書籤沒有變更"

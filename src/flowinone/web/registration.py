@@ -15,6 +15,7 @@ from src.flowinone.web.common import get_feature_flags
 from src.flowinone.web.security import register_request_security
 from src.flowinone.web.ui_variants import register_ui_variants
 from src.flowinone.web.browse_sources import register_browse_sources
+from src.flowinone.web.browse_modes import register_browse_modes
 
 
 debug_bp = Blueprint("debug", __name__)
@@ -46,6 +47,7 @@ def register_routes(app: Flask) -> None:
     register_request_security(app)
     register_ui_variants(app)
     register_browse_sources(app)
+    register_browse_modes(app)
 
     @app.context_processor
     def inject_feature_flags():

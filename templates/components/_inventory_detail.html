@@ -3,12 +3,16 @@
   <p>{% for status in item.statuses %}<span class="inventory-badge">{{ status_labels[status] }}</span>{% endfor %}</p>
   <dl>
     <dt>類型</dt><dd>{{ item_type_labels.get(item.item_type, item.item_type) }}</dd>
+    <dt>瀏覽模式</dt><dd>{{ item.resolved_browse_mode }} · <a href="{{ url_for('catalog.mode_settings') }}">模式規則</a></dd>
     <dt>說明</dt><dd>{{ item.description or '未記錄說明' }}</dd>
     <dt>標籤</dt><dd>{{ item.tags|join('、') or '無標籤' }}</dd>
     <dt>最近索引</dt><dd>{{ item.indexed_display }}</dd>
     <dt>來源更新時間</dt><dd>{{ item.updated_display if item.source_updated_at else '來源未提供' }}</dd>
     <dt>收藏識別碼</dt><dd><code>{{ item.id }}</code></dd>
   </dl>
+  {% include 'components/_classification_summary.html' %}
+  {% include 'components/_classification_editor.html' %}
+  {% if item.metadata_inputs %}<details><summary>解析來源與未對應欄位</summary>{% for input in item.metadata_inputs %}<section><h4>{{ input.source }}</h4><p>{{ input.original_url or '未提供網站網址，使用通用對應' }} · 解析版本 {{ input.parser_version }}</p>{% if input.unrecognized %}<p>未對應或無法解析：{% for key in input.unrecognized %}{{ key }}{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}<pre>{{ input.raw_description }}</pre></section>{% endfor %}</details>{% endif %}
   <h3>全部來源與位置</h3>
   <p class="inventory-detail-note">以下為上次同步保留的紀錄。開啟原始內容可能需要來源連線。</p>
   {% for origin in item.origins %}<section class="inventory-origin">

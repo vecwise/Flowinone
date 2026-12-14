@@ -14,6 +14,8 @@
     <p class="navigator-detail-source" data-gallery-detail-source></p>
     <a class="navigator-detail-folder" data-gallery-detail-folder hidden href="#"></a>
     <h2 id="navigator-detail-title" data-gallery-detail-title></h2>
+    <section data-gallery-detail-classification aria-label="分類資訊"></section>
+    <a data-gallery-classification-edit class="action-button">編輯分類與查看 album 標籤</a>
     {% endif %}
     {% if preview or detail.kind != 'resource' %}<p class="navigator-detail-description" {% if preview %}data-gallery-detail-description{% endif %}>{{ detail.description or '目前沒有額外說明。' }}</p>{% endif %}
     {% if not preview and detail.browse_targets %}

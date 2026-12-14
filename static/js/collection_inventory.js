@@ -10,9 +10,10 @@
   const columnKey = 'flowinone.inventory.columns.v1';
   const toggles = [...root.querySelectorAll('[data-inventory-column-toggle]')];
   const columns = new Set(toggles.map((node) => node.dataset.inventoryColumnToggle));
-  let hidden = [];
+  const defaultHidden = toggles.filter((node) => !node.checked).map((node) => node.dataset.inventoryColumnToggle);
+  let hidden = [...defaultHidden];
   try {
-    const saved = JSON.parse(localStorage.getItem(columnKey) || '[]');
+    const saved = JSON.parse(localStorage.getItem(columnKey) || JSON.stringify(defaultHidden));
     if (Array.isArray(saved)) hidden = saved.filter((key) => columns.has(key));
   } catch (_) { /* Storage is optional. */ }
   const applyColumns = () => {
@@ -28,7 +29,7 @@
     applyColumns();
   });
   root.querySelector('[data-inventory-columns-reset]')?.addEventListener('click', () => {
-    hidden = [];
+    hidden = [...defaultHidden];
     try { localStorage.removeItem(columnKey); } catch (_) { /* Storage is optional. */ }
     applyColumns();
   });
@@ -65,10 +66,20 @@
     updateSelection();
   });
   updateSelection();
+  let submitting = false;
   root.querySelector('#inventory-batch').addEventListener('submit', (event) => {
-    if (!selections.some((node) => node.checked) || !event.submitter) { event.preventDefault(); return; }
+    if (submitting || !selections.some((node) => node.checked) || !event.submitter) { event.preventDefault(); return; }
+    submitting = true;
+    event.currentTarget.setAttribute('aria-busy', 'true');
+    // Keep the clicked button enabled so its action remains in the POST body.
     for (const button of toolbar.querySelectorAll('button')) if (button !== event.submitter) button.disabled = true;
     event.submitter.textContent = '正在套用…';
+  });
+  window.addEventListener('pageshow', (event) => {
+    // Cached snapshots have old eligibility data and may retain a submit lock.
+    if (event.persisted) { window.location.reload(); return; }
+    // History restores form controls after the initial script has run.
+    setTimeout(() => { applyColumns(); updateSelection(); }, 0);
   });
   const content = dialog.querySelector('[data-inventory-detail-content]');
   const close = dialog.querySelector('[data-inventory-close]');
@@ -85,7 +96,9 @@
     restorePosition();
   };
   const closePanel = () => { dialog.close(); stop(); };
-  dialog.addEventListener('close', stop);
+  // A queued close event can arrive after keyboard users reopen the panel.
+  // It must not cancel the new request or move focus out of the open dialog.
+  dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePanel(); });
   close.addEventListener('click', closePanel);
   dialog.addEventListener('click', (event) => {

@@ -12,6 +12,7 @@
 
     const query = JSON.parse(page.dataset.navigatorQueryPayload || '{}');
     const params = new URLSearchParams();
+    if (query.mode) params.set('mode', query.mode);
     (query.sources || []).forEach((source) => params.append('source', source));
     if (query.folder) params.set('folder', query.folder);
     if (query.archive === 'archived') params.set('archive', 'archived');
@@ -23,6 +24,8 @@
       }
     });
     (query.tags || []).forEach((tag) => relatedParams.append('tags', tag));
+    (query.attribute || []).forEach((value) => relatedParams.append('attribute', value));
+    if (query.attribute_scope) relatedParams.set('attribute_scope', query.attribute_scope);
     if (query.favorite) relatedParams.set('favorite', '1');
     if (query.unviewed) relatedParams.set('unviewed', '1');
     const relatedSuffix = relatedParams.toString() ? `?${relatedParams}` : '';
@@ -34,6 +37,8 @@
     const folder = dialog.querySelector('[data-gallery-detail-folder]');
     const title = dialog.querySelector('[data-gallery-detail-title]');
     const description = dialog.querySelector('[data-gallery-detail-description]');
+    const classification = dialog.querySelector('[data-gallery-detail-classification]');
+    const classificationEdit = dialog.querySelector('[data-gallery-classification-edit]');
     const tags = dialog.querySelector('[data-gallery-detail-tags]');
     const people = dialog.querySelector('[data-gallery-detail-people]');
     const peopleGroup = dialog.querySelector('[data-gallery-detail-people-group]');
@@ -145,6 +150,22 @@
       }
       title.textContent = item.title;
       description.textContent = item.description || '這個項目目前沒有描述。';
+      if (classificationEdit) classificationEdit.href = `/library/items/${encodeURIComponent(item.id)}/`;
+      if (classification) {
+        classification.replaceChildren();
+        const info = item.classification || {};
+        Object.entries(info.fields || {}).forEach(([key, field]) => {
+          const paragraph = root.createElement('p');
+          const origin = info.inherited?.[key] ? '繼承自 album' : info.own?.[key] ? (field.user_override ? '人工覆寫' : '來源資料') : '全體共同';
+          paragraph.textContent = `${field.label} · ${origin}：${field.conflict ? '混合／來源衝突：' : ''}${field.values.join('、') || '未設定'}`;
+          classification.append(paragraph);
+        });
+        if (item.item_type === 'album') {
+          const paragraph = root.createElement('p');
+          paragraph.textContent = `共同標籤：${(info.tags?.common || []).join('、') || '無'}；成員標籤：${(info.tags?.members || []).map((tag) => `${tag.name} ${tag.count}／${tag.total}`).join('、') || '無'}`;
+          classification.append(paragraph);
+        }
+      }
       tags.replaceChildren();
       (item.tags || []).slice(0, 12).forEach((tag) => {
         const chip = root.createElement('a');
@@ -153,7 +174,7 @@
         tags.append(chip);
       });
       const targets = item.browse_targets || [];
-      if (item.browse_targets) renderTargets(tags, targets.filter((entry) => entry.kind === 'tag'));
+      if (item.browse_targets) renderTargets(tags, targets.filter((entry) => entry.kind === 'tag' && (item.item_type !== 'album' || (item.tags || []).includes(entry.label))));
       const personTargets = targets.filter((entry) => entry.kind === 'person');
       const folderTargets = targets.filter((entry) => entry.kind === 'eagle_folder');
       renderTargets(people, personTargets);

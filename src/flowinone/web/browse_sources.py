@@ -33,11 +33,12 @@ def current_sources() -> tuple[str, ...]:
 
 
 def apply_source_preference(query: CatalogQuery) -> CatalogQuery:
+    from .browse_modes import apply_mode_preference
     preferred = source_preference()
     if not preferred:
-        return query
+        return apply_mode_preference(query)
     changed = query.sources != preferred or query.scope != "all"
-    return replace(query, sources=preferred, scope="all", cursor="" if changed else query.cursor)
+    return apply_mode_preference(replace(query, sources=preferred, scope="all", cursor="" if changed else query.cursor))
 
 
 def source_return_url(value: str, sources: tuple[str, ...]) -> str:

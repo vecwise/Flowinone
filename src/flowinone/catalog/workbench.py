@@ -12,11 +12,21 @@ def local_load_url(query, root, path):
         [*_navigator_query_pairs(query), ('root',root), ('path',path)])
 
 
-def library_counts(database, sources, *, eagle_allowed=True):
+def _mode_sql(database, mode):
+    if not mode:
+        return '1=1', {}
+    from .modes import ModeService
+    return ModeService(database).predicate(mode)
+
+
+def library_counts(database, sources, *, eagle_allowed=True, mode=''):
     selected = [source for source in sources if source != 'eagle' or eagle_allowed]
     if not selected:
         return dict(all=0, favorites=0, unviewed=0, archived=0)
     params = {f'source_{index}': source for index, source in enumerate(selected)}
+    source_marks = ','.join(':'+key for key in params)
+    mode_clause, mode_params = _mode_sql(database, mode)
+    params.update(mode_params)
     active = origin_archive_sql('o')
     with database.engine.connect() as conn:
         row = conn.execute(text(f"""
@@ -27,12 +37,13 @@ def library_counts(database, sources, *, eagle_allowed=True):
             FROM catalog_items i JOIN catalog_origins o ON o.catalog_item_id=i.id
             LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
             WHERE i.is_deleted=0 AND o.stale=0 AND COALESCE(us.hidden,0)=0
-              AND o.source_kind IN ({','.join(':'+key for key in params)})
+              AND o.source_kind IN ({source_marks}) AND {mode_clause}
         """), params).mappings().one()
     return {'all': row['total'], 'favorites': row['favorites'], 'unviewed': row['unviewed'], 'archived': row['archived']}
 
 
-def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False):
+def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False, mode=''):
+    mode_clause, mode_params = _mode_sql(database, mode)
     with database.engine.connect() as conn:
         rows = conn.execute(text(f"""
             WITH RECURSIVE paths AS (
@@ -44,6 +55,7 @@ def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed
                   AND COALESCE(us.hidden,0)=0 AND json_valid(o.metadata_json)
                   AND (:favorite=0 OR us.favorite=1) AND (:unviewed=0 OR COALESCE(us.open_count,0)=0)
                   AND {origin_archive_sql('o', archive)}
+                  AND {mode_clause}
             ), prefixes(item_id,path,rest) AS (
                 SELECT item_id,'',path||' / ' FROM paths WHERE path!=''
                 UNION ALL
@@ -55,7 +67,7 @@ def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed
             )
             SELECT path,COUNT(DISTINCT item_id) AS count FROM prefixes
             WHERE path!='' GROUP BY path ORDER BY path COLLATE NOCASE
-        """), {'favorite': favorite, 'unviewed': unviewed}).mappings().all()
+        """), {'favorite': favorite, 'unviewed': unviewed, **mode_params}).mappings().all()
     nodes = {row['path']: {'path': row['path'], 'name': row['path'].rsplit(' / ',1)[-1],
                           'count': row['count'], 'children': []} for row in rows}
     roots = []
@@ -77,9 +89,10 @@ def source_folder_trees(database, query, *, eagle_allowed):
     from src.file_handler.eagle_integration import _extract_folder_ids
     selected = [s for s in ('local', 'eagle') if s in query.sources and (s != 'eagle' or eagle_allowed)]
     rows = []
+    mode_clause, mode_params = _mode_sql(database, query.mode)
     if selected and query.archive != 'archived':
         with database.engine.connect() as conn:
-            rows = conn.execute(text("""SELECT o.catalog_item_id,o.source_kind,o.source_path,o.detail_uri,o.metadata_json
+            rows = conn.execute(text(f"""SELECT o.catalog_item_id,o.source_kind,o.source_path,o.detail_uri,o.metadata_json
                 FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
                 LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
                 WHERE o.stale=0 AND i.is_deleted=0 AND COALESCE(us.hidden,0)=0
@@ -87,8 +100,9 @@ def source_folder_trees(database, query, *, eagle_allowed):
                   AND ((:local=1 AND o.source_kind='local' AND o.source_path IS NOT NULL AND o.source_path!='')
                        OR (:eagle=1 AND o.source_kind='eagle'))
                   AND (:favorite=0 OR us.favorite=1) AND (:unviewed=0 OR COALESCE(us.open_count,0)=0)
+                  AND {mode_clause}
             """), {'favorite': query.favorite, 'unviewed': query.unviewed,
-                       'local':'local' in selected,'eagle':'eagle' in selected}).mappings().all()
+                       'local':'local' in selected,'eagle':'eagle' in selected, **mode_params}).mappings().all()
     local, eagle = {}, {}
     library, folders = eagle_folders(database) if 'eagle' in selected else ('', {})
     for key, value in folders.items():
@@ -135,6 +149,8 @@ def source_folder_trees(database, query, *, eagle_allowed):
         parents = {key: node['parent'] for key, node in nodes.items()}
         for key, node in nodes.items():
             node['count'] = len(node.pop('members'))
+            if query.mode and node['count'] == 0 and (node.get('root') is None or query.mode != 'non-h'):
+                continue
             parent = node.pop('parent')
             # Break malformed source cycles without recursively rendering them.
             seen = {key}
@@ -158,15 +174,15 @@ def sidebar_context(database, query, *, eagle_allowed):
     from flask import request
     from .blueprint import _navigator_url
     from .query import CatalogQuery
-    counts = library_counts(database, query.sources, eagle_allowed=eagle_allowed)
+    counts = library_counts(database, query.sources, eagle_allowed=eagle_allowed, mode=query.mode)
     ranges = []
     selected = ('archived' if query.archive == 'archived' else 'favorites' if query.favorite else 'unviewed' if query.unviewed else 'all')
     for key, label, flags in [('all','全部收藏',{}), ('favorites','我的最愛',{'favorite':True}),
                               ('unviewed','尚未瀏覽',{'unviewed':True}), ('archived','已封存書籤',{'archive':'archived'})]:
-        destination = CatalogQuery.create(sources=query.sources, limit=query.limit, **flags)
+        destination = CatalogQuery.create(sources=query.sources, mode=query.mode, limit=query.limit, **flags)
         ranges.append({'key':key, 'label':label, 'count':counts[key], 'url':_navigator_url(destination),
                        'active': request.endpoint == 'catalog.navigator_page' and selected == key and not query.folder and not query.target})
-    bookmarks = bookmark_folder_tree(database, archive=query.archive, favorite=query.favorite, unviewed=query.unviewed) if 'bookmarks' in query.sources else []
+    bookmarks = bookmark_folder_tree(database, archive=query.archive, favorite=query.favorite, unviewed=query.unviewed, mode=query.mode) if 'bookmarks' in query.sources else []
     local, eagle, eagle_ready = source_folder_trees(database, query, eagle_allowed=eagle_allowed)
     def decorate(nodes, source, ancestors=()):
         for node in nodes:

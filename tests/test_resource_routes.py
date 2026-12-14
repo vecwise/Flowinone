@@ -161,7 +161,7 @@ def test_named_view_is_shareable_and_visible_in_resource_detail(resource_app):
 
 def test_renderer_root_and_removed_workflow_routes(resource_app):
     client = resource_app.test_client()
-    assert client.get("/").headers["Location"].endswith("/navigator/?scope=all")
+    assert client.get("/").headers["Location"].endswith("/home/")
     for path in (
         "/build/",
         "/think/",
@@ -227,3 +227,25 @@ def test_bookmark_upload_pages_share_import_and_cleanup(resource_app, monkeypatc
     )
     assert invalid.status_code == 400
     assert list(tmp_path.glob("flowinone-bookmarks-*")) == []
+
+
+@pytest.mark.parametrize('checked', [False, True])
+def test_chrome_import_respects_preview_and_content_checkbox(resource_app, checked):
+    import json
+    bookmarks = Path(resource_app.config['CHROME_BOOKMARK_PATH'])
+    bookmarks.write_text(json.dumps({'roots': {'bookmark_bar': {'type': 'folder', 'children': [
+        {'type': 'url', 'name': 'Checkbox import', 'url': 'https://example.com/checkbox-import'}
+    ]}}}), encoding='utf-8')
+    client = resource_app.test_client()
+    page = BeautifulSoup(client.get('/resources/').data, 'html.parser')
+    form = page.select_one('form[action="/resources/import/chrome"]')
+    data = {'csrf_token': form.select_one('[name="csrf_token"]')['value']}
+    if checked:
+        data['enqueue'] = '1'
+    response = client.post(form['action'], data=data, follow_redirects=True)
+    assert response.status_code == 200
+    assert '同步完成：新增 1' in response.get_data(as_text=True)
+    database = get_resource_database(Path(resource_app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    with database.engine.connect() as conn:
+        jobs = conn.exec_driver_sql('SELECT job_type FROM processing_jobs').scalars().all()
+    assert set(jobs) == ({'fetch_metadata', 'download_thumbnail', 'extract_content'} if checked else set())

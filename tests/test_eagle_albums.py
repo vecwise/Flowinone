@@ -80,6 +80,111 @@ def album(catalog, **query):
     return page["items"][0]
 
 
+def test_classification_common_tags_counts_overrides_and_inheritance(albums):
+    from src.flowinone.catalog.classification import ClassificationService
+    _app, _client, db, sync, catalog, _source, folders, items, *_rest = albums
+    for row in items:
+        if 'work' in row.get('folders', []):
+            row['tags'] = ['共同', *row.get('tags', [])]
+            row['description'] = '國家：日本\n有無碼：有碼'
+            if row['id'] == 'page-2':
+                row['description'] += '\n出演者：'
+            row['original_url'] = 'https://example.com/work'
+    folders['work']['description'] = '出演者：整本人物'
+    sync.sync(['eagle'])
+    work = album(catalog)
+    assert work['tags'] == ['共同']
+    info = work['classification']
+    assert info['member_count'] == 101  # 100 images plus the directly contained video.
+    assert info['tags']['members'] == [{'name': 'nature', 'count': 1, 'total': 101}, {'name': '共同', 'count': 101, 'total': 101}]
+    assert info['common']['country']['values'] == ['日本']
+    assert info['own']['people']['values'] == ['整本人物']
+    with db.engine.connect() as conn:
+        child_id = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:page-2'")).scalar_one()
+    child = catalog.get(child_id)
+    assert child['classification']['inherited']['people']['values'] == ['整本人物']
+    service = ClassificationService(db)
+    service.update(child_id, {'censorship': ['無碼'], 'people': []})
+    service.replace_tags(work['id'], ['整本標籤'])
+    changed = catalog.get(work['id'])['classification']
+    assert 'censorship' not in changed['common']
+    assert changed['member_fields']['censorship']['mixed']
+    assert changed['tags']['own'] == ['整本標籤']
+    assert catalog.get(child_id)['classification']['inherited'] == {}
+    assert catalog.get(child_id)['classification']['fields']['people']['values'] == []
+    sync.sync(['eagle'])
+    assert catalog.get(child_id)['classification']['own']['censorship']['values'] == ['無碼']
+
+
+def test_missing_member_metadata_is_not_common_and_membership_refreshes(albums):
+    from src.flowinone.catalog.classification import ClassificationService
+    _app, _client, db, sync, catalog, _source, _folders, items, *_rest = albums
+    work = album(catalog)
+    with db.engine.connect() as conn:
+        child_id = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:page-2'")).scalar_one()
+    ClassificationService(db).update(child_id, {'country': ['日本']})
+    info = catalog.get(work['id'])['classification']
+    assert info['member_fields']['country']['missing'] == 100
+    assert 'country' not in info['common']
+    items[:] = [row for row in items if row['id'] != 'page-2']
+    sync.sync(['eagle'])
+    info = catalog.get(work['id'])['classification']
+    assert info['member_count'] == 100
+    assert not info['tags']['members']
+    assert 'country' not in info['member_fields']
+
+
+def test_tag_rules_sync_common_fields_and_retract_changed_tags(albums):
+    _app, _client, db, sync, catalog, _source, _folders, items, *_rest = albums
+    for row in items:
+        if 'work' in row.get('folders', []):
+            row['tags'] = ['日本', 'uncensored']
+    sync.sync(['eagle'])
+    work = album(catalog)
+    assert work['classification']['own'] == {}
+    assert work['classification']['common']['country']['values'] == ['日本']
+    assert work['classification']['common']['censorship']['values'] == ['無碼']
+    assert catalog.list(CatalogQuery.create(media='album', q=TITLE,
+        attribute=['country=日本', 'censorship=無碼']))['total_estimate'] == 1
+    next(row for row in items if row['id'] == 'page-2')['tags'] = ['Japanese']
+    sync.sync(['eagle'])
+    work = album(catalog)
+    assert work['classification']['own'] == {}
+    assert 'country' not in work['classification']['common']
+    assert work['classification']['member_fields']['country']['missing'] == 1
+    with db.engine.connect() as conn:
+        child_id = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:page-2'")).scalar_one()
+    assert catalog.get(child_id)['classification']['own'] == {}
+
+
+def test_classification_filters_respect_common_inherited_empty_and_member_scope(albums):
+    from src.flowinone.catalog.classification import ClassificationService
+    from src.flowinone.catalog.inventory import InventoryService
+    _app, client, db, sync, catalog, _source, folders, items, *_rest = albums
+    for row in items:
+        if 'work' in row.get('folders', []):
+            row['description'] = '國家：日本\n有無碼：有碼'
+    folders['work']['description'] = '人物：整本人物'
+    sync.sync(['eagle'])
+    work = album(catalog)
+    service = ClassificationService(db)
+    query = dict(media='album', q=TITLE, attribute=['country=日本', 'censorship=有碼'])
+    assert catalog.list(CatalogQuery.create(**query))['total_estimate'] == 1
+    assert InventoryService(db).overview({'type': 'album', 'attribute': query['attribute']})['total'] == 1
+    assert client.get('/api/catalog/items', query_string=[('media', 'album'), ('attribute', 'country=日本'), ('attribute', 'censorship=有碼')]).json['total_estimate'] == 1
+    with db.engine.connect() as conn:
+        child = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:page-2'")).scalar_one()
+    service.update(child, {'country': ['台灣'], 'people': []})
+    assert catalog.list(CatalogQuery.create(**query))['total_estimate'] == 0
+    assert catalog.list(CatalogQuery.create(**query, attribute_scope='members'))['total_estimate'] == 1
+    assert child not in {i['id'] for i in catalog.list(CatalogQuery.create(attribute=['people=整本人物'], limit=100))['items']}
+    service.update(work['id'], {'country': ['美國']})
+    assert catalog.list(CatalogQuery.create(media='album', attribute=['country=美國']))['total_estimate'] == 1
+    assert catalog.list(CatalogQuery.create(media='album', attribute=['country=日本']))['total_estimate'] == 0
+    service.update(work['id'], {'country': []})
+    assert catalog.list(CatalogQuery.create(media='album', attribute=['country=美國']))['total_estimate'] == 0
+
+
 def test_direct_image_folders_are_albums_with_stable_covers_and_no_copied_members(albums):
     _app, _client, db, _sync, catalog, _source, _folders, _items, _sig, calls = albums
     assert calls == [True, True, True]
@@ -117,6 +222,8 @@ def test_album_card_opens_images_and_videos_without_outer_filters_and_returns_to
     soup = BeautifulSoup(response.data, "html.parser")
     assert len(soup.select('[data-navigator-item]')) == 1
     card = soup.select_one('[data-card-type="album"]')
+    assert '成員包含：nature 1／101' in card.get_text(' ', strip=True)
+    assert card.select_one('a[href^="/library/items/"]') is not None
     assert card.select_one('[data-gallery-detail-open]') is None
     assert card.select_one('.gallery-album-count').get_text(strip=True) == "100 張圖片"
     target = card.select_one('.gallery-card-media')["href"]

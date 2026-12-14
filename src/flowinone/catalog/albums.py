@@ -32,23 +32,24 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
     """
     groups = {}
     rows = conn.execute(text("""
-        SELECT i.id,i.title,i.thumbnail_ref,i.captured_at,o.source_key,o.metadata_json,
+        SELECT i.id,i.item_type,i.title,i.thumbnail_ref,i.captured_at,o.source_key,o.metadata_json,
                (SELECT GROUP_CONCAT(name,char(31)) FROM (
                    SELECT DISTINCT t.name FROM catalog_tags t JOIN catalog_item_tags it
                    ON it.tag_id=t.id WHERE it.catalog_item_id=i.id ORDER BY t.name
                )) AS tags
         FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
-        WHERE o.source_kind='eagle' AND o.last_seen_at=:scan AND o.stale=0 AND i.item_type='image'
+        WHERE o.source_kind='eagle' AND o.last_seen_at=:scan AND o.stale=0 AND i.item_type IN ('image','video')
     """), {"scan": scan_id}).mappings()
     for row in rows:
         metadata = _json(row["metadata_json"], {})
         for folder_id in _extract_folder_ids(metadata.get("folders")):
             if folder_id not in folders:
                 continue
-            group = groups.setdefault(folder_id, {"count": 0, "cover": row, "tags": set(), "captured": row["captured_at"]})
-            group["count"] += 1
+            group = groups.setdefault(folder_id, {"count": 0, "cover": None, "tags": set(), "captured": row["captured_at"], "members": []})
+            group['members'].append(row['id'])
+            group["count"] += row['item_type'] == 'image'
             group["tags"].update(filter(None, str(row["tags"] or "").split("\x1f")))
-            if (natural_sort_key(row["title"]), row["source_key"]) < (natural_sort_key(group["cover"]["title"]), group["cover"]["source_key"]):
+            if row['item_type'] == 'image' and (group['cover'] is None or (natural_sort_key(row["title"]), row["source_key"]) < (natural_sort_key(group["cover"]["title"]), group["cover"]["source_key"])):
                 group["cover"] = row
             group["captured"] = min(group["captured"] or "", row["captured_at"] or "")
 
@@ -58,6 +59,8 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
     )).mappings()}
     index = None
     for folder_id, group in groups.items():
+        if not group['count']:
+            continue
         folder, cover = folders[folder_id], group["cover"]
         title = str(folder.get("name") or folder_id)
         description = str(folder.get("description") or "")
@@ -66,6 +69,7 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
             "source_object": "folder", "library_signature": library, "folder_id": folder_id,
             "parent_id": folder.get("parent_id"), "image_count": group["count"],
             "cover_item_id": cover["id"], "thumbnail_ref": thumbnail,
+            "classification_version": 2,
         }
         fingerprint = hashlib.sha256(json.dumps(
             [title, description, metadata, sorted(group["tags"])], ensure_ascii=False, sort_keys=True,
@@ -76,12 +80,13 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
         if not full_rescan and previous and _json(previous["metadata_json"], {}).get("source_fingerprint") == fingerprint:
             conn.execute(text("UPDATE catalog_origins SET stale=0,last_seen_at=:scan WHERE source_kind='eagle' AND source_key=:key"), {"scan": scan_id, "key": source_key})
             conn.execute(text("UPDATE catalog_items SET is_deleted=0,availability='available' WHERE id=:id"), {"id": previous["catalog_item_id"]})
+            _members(conn, previous['catalog_item_id'], group['members'])
             continue
         if previous:
             conn.execute(text("DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source='eagle_folder_member'"), {"id": previous["catalog_item_id"]})
         if index is None:
             index = CatalogSearchIndex(conn)
-        sync._upsert(
+        album_id = sync._upsert(
             conn, identity_key=f"eagle-folder:{library}:{folder_id}", source_kind="eagle",
             source_key=source_key, item_type="album", title=title, description=description,
             thumbnail_ref=thumbnail, detail_uri=album_content_uri(library, folder_id),
@@ -89,4 +94,16 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
             captured_at=group["captured"], metadata=metadata, prefer=True,
             seen_at=scan_id, content_fingerprint=fingerprint, search_index=index,
         )
-    return len(groups)
+        _members(conn, album_id, group['members'])
+    # A completed snapshot may have removed every image from a former album.
+    conn.execute(text("""DELETE FROM catalog_album_members WHERE album_id IN (
+        SELECT catalog_item_id FROM catalog_origins WHERE source_kind='eagle'
+        AND source_key LIKE 'folder:%' AND last_seen_at<>:scan)"""), {'scan': scan_id})
+    return sum(bool(group['count']) for group in groups.values())
+
+
+def _members(conn, album_id, members):
+    conn.execute(text('DELETE FROM catalog_album_members WHERE album_id=:id'), {'id': album_id})
+    if members:
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:album,:member)'),
+                     [{'album': album_id, 'member': item_id} for item_id in members])

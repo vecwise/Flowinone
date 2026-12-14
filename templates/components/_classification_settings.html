@@ -1,0 +1,37 @@
+<section class="resource-surface classification-settings" aria-labelledby="classification-title">
+  <h2 id="classification-title">分類欄位與網站對應</h2>
+  <p>同一套欄位可用於單一項目與 album。網站對應會從保存的說明解析資料；人工覆寫優先。</p>
+  {% if classification_error %}<p role="alert" class="resource-alert">{{ classification_error }}</p>{% endif %}
+  {% for message in get_flashed_messages(category_filter=['classification']) %}<p role="status" class="resource-alert is-success">{{ message }}</p>{% endfor %}
+  <div class="classification-settings-grid">
+    <section aria-labelledby="classification-fields-title">
+      <h3 id="classification-fields-title">新增或重新命名欄位</h3>
+      <form method="post" class="classification-form" action="{{ url_for('catalog.classification_settings_update') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="field">
+        <label>欄位代號<input name="key" required pattern="[a-z][a-z0-9_]{0,63}" maxlength="64" placeholder="例如 series" value="{{ request.form.get('key','') }}"></label>
+        <label>顯示名稱<input name="label" required maxlength="80" placeholder="例如 系列" value="{{ request.form.get('label','') }}"></label>
+        <label>類型<select name="kind"><option value="multi">多選文字</option><option value="text" {% if request.form.get('kind') == 'text' %}selected{% endif %}>單一文字</option><option value="select" {% if request.form.get('kind') == 'select' %}selected{% endif %}>固定單選</option></select></label>
+        <label>單選選項（每行一個）<textarea name="options" rows="3">{{ request.form.get('options','') }}</textarea></label>
+        <p class="inventory-detail-note">重新命名請填相同代號、類型與選項。既有類型與選項固定，避免改變已存資料的意義。</p>
+        <button type="submit" class="action-button primary">儲存欄位</button>
+      </form>
+    </section>
+    <section aria-labelledby="classification-mapping-title">
+      <h3 id="classification-mapping-title">新增網站欄位對應</h3>
+      <form method="post" class="classification-form" action="{{ url_for('catalog.classification_settings_update') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="mapping">
+        <label>網站網域<input name="domain" required placeholder="example.com 或 *" value="{{ request.form.get('domain','') }}"></label>
+        <label>網站原始欄位名稱<input name="source_label" required maxlength="80" placeholder="例如 出演者、metadata.actors" value="{{ request.form.get('source_label','') }}"></label>
+        <label>對應分類<select name="field_key">{% for field in classification.fields %}<option value="{{ field.key }}" {% if request.form.get('field_key') == field.key %}selected{% endif %}>{{ field.label }}</option>{% endfor %}</select></label>
+        <p class="inventory-detail-note">* 適用所有網站；指定網域優先。同名欄位有不同意義時，可對應不同分類。變更會立即重新解析已保存的原文。</p>
+        <button type="submit" class="action-button primary">儲存網站對應</button>
+      </form>
+    </section>
+  </div>
+  <h3>目前欄位</h3>
+  <div class="data-table-wrap"><table class="data-table"><thead><tr><th>代號</th><th>名稱</th><th>類型</th><th>選項</th></tr></thead><tbody>{% for field in classification.fields %}<tr><td><code>{{ field.key }}</code></td><td>{{ field.label }}</td><td>{{ {'multi':'多選文字','text':'單一文字','select':'固定單選'}[field.kind] }}</td><td>{{ field.options|join('、') or '自由填寫' }}</td></tr>{% endfor %}</tbody></table></div>
+  <details><summary>網站對應（{{ classification.mappings|length }} 筆）</summary>
+    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>網域</th><th>來源名稱</th><th>分類代號</th><th>操作</th></tr></thead><tbody>{% for mapping in classification.mappings %}<tr><td>{{ mapping.domain }}</td><td>{{ mapping.source_label }}</td><td>{{ mapping.field_key }}</td><td><form method="post" action="{{ url_for('catalog.classification_settings_update') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="delete_mapping"><input type="hidden" name="domain" value="{{ mapping.domain }}"><input type="hidden" name="source_label" value="{{ mapping.source_label }}"><button class="action-button" type="submit" aria-label="移除 {{ mapping.domain }} 的 {{ mapping.source_label }} 對應">移除對應</button></form></td></tr>{% endfor %}</tbody></table></div>
+  </details>
+  <form method="post" action="{{ url_for('catalog.classification_settings_update') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reparse"><p>首次升級後，可從既有 Eagle 索引建立分類；不需要連線 Eagle。下次同步也會解析更新的項目。</p><button class="action-button" type="submit">從保存原文重新解析</button></form>
+</section>

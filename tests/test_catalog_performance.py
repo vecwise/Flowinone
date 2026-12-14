@@ -106,6 +106,30 @@ def test_navigator_home_100k_topics_query_contract(tmp_path, monkeypatch):
 
 
 @pytest.mark.performance
+def test_smart_collection_100k_keyword_union_and_warm_membership(tmp_path):
+    from src.flowinone.catalog.smart_collections import SmartCollectionService, empty_rules
+    from sqlalchemy import text
+    database = _catalog_100k(tmp_path)
+    with database.write_transaction() as conn:
+        conn.execute(text('UPDATE catalog_items SET title=:title WHERE id=:id'),
+                     {'title':'開始水彩閱讀','id':f'{0:032x}'})
+        conn.exec_driver_sql("INSERT INTO catalog_tags VALUES('sketch','watercolors','watercolors','now')")
+        conn.exec_driver_sql("INSERT INTO catalog_item_tags(catalog_item_id,tag_id,source,created_at) VALUES(?,?,?,?)", (f'{1:032x}','sketch','source','now'))
+        conn.exec_driver_sql('INSERT INTO catalog_fts(catalog_item_id,title) VALUES(?,?)', (f'{2:032x}','Watercolor reference'))
+    entry = SmartCollectionService(database).save('水彩', 'non-h', '',
+        {**empty_rules(), 'keywords':['水彩','調色','寫生','watercolor','watercolors'], 'tags':['watercolors']})
+    query = CatalogQuery.create(mode='non-h',target='collection:'+entry.key,limit=2)
+    service, timings = CatalogService(database), []
+    for _ in range(2):
+        started = time.perf_counter()
+        result = service.list(query, include_facets=False)
+        timings.append(time.perf_counter()-started)
+        assert result['total_estimate'] == 3 and len(result['items']) == 2 and result['next_cursor']
+    print(f'smart_collection_100k cold={timings[0]:.3f}s warm={timings[1]:.3f}s')
+    assert timings[0] < 3.5 and timings[1] < .75
+
+
+@pytest.mark.performance
 def test_bookmark_projection_1000_item_baseline(monkeypatch, tmp_path):
     database = get_resource_database(tmp_path / "bookmarks-1000.db")
     with database.write_transaction() as conn:

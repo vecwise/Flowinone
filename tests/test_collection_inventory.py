@@ -101,7 +101,8 @@ def test_detail_includes_hidden_stale_and_all_origins_without_unsafe_links(inven
     assert page.select('a[href^="javascript:"]') == []
     assert client.get(f"/library/items/{ids['hidden']}/").status_code == 200
     stale = BeautifulSoup(client.get(f"/library/items/{ids['stale']}/?panel=1").data, 'html.parser')
-    assert not stale.select('a')
+    assert not stale.select('.inventory-origin a')
+    assert stale.select_one('a[href="/library/modes/"]')
     assert client.get('/library/items/missing/').status_code == 404
 
 
@@ -121,7 +122,7 @@ def test_management_home_is_inventory_and_offline_sources_retain_counts(inventor
     paused = BeautifulSoup(client.get('/library/?status=unavailable').data, 'html.parser')
     assert {row['data-inventory-item'] for row in paused.select('[data-inventory-item]')} == {ids['shared'], ids['hidden']}
     panel = BeautifulSoup(client.get(f"/library/items/{ids['hidden']}/?panel=1").data, 'html.parser')
-    assert '來源暫停' in panel.get_text() and not panel.select('a')
+    assert '來源暫停' in panel.get_text() and not panel.select('.inventory-origin a')
 
 
 @pytest.mark.parametrize('width', [1280, 1440])
@@ -177,6 +178,13 @@ def test_inventory_desktop_detail_preserves_position(inventory_library, width, u
             assert page.locator('html').get_attribute('data-ui') == ui
             assert page.locator('.resource-alert').is_visible()
             assert page.locator('[data-inventory-select][data-favorite="1"]').count() == 2
+            page.go_back(wait_until='networkidle')
+            assert page.locator('[data-inventory-select]:checked').count() == 2
+            assert page.locator('[data-inventory-batch-toolbar]').is_visible()
+            assert page.locator('[data-inventory-selected-count]').inner_text() == '已選取 2 筆'
+            with page.expect_navigation(wait_until='networkidle'):
+                page.locator('[data-inventory-action="unfavorite"]').click()
+            assert page.locator('[data-inventory-select][data-favorite="0"]').count() == 2
             assert not errors
             browser.close()
     finally:
@@ -209,6 +217,58 @@ def test_inventory_batch_is_atomic_and_source_owned_content_is_unchanged(invento
     for selection, action in [([], 'favorite'), ([ids['local']]*51, 'hide'), ([ids['local']], 'delete')]:
         with pytest.raises(ValueError):
             apply_inventory_action(db, selection, action)
+
+
+def test_inventory_slow_batch_response_does_not_submit_twice(inventory_library):
+    from threading import Thread
+    from urllib.parse import parse_qs
+    from werkzeug.serving import make_server
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, db, ids = inventory_library
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p:
+            try:
+                browser = p.chromium.launch(channel='chrome', headless=True)
+            except playwright.Error as exc:
+                pytest.skip(f'Chrome required for desktop checks: {exc}')
+            page = browser.new_page(viewport={'width': 1280, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}/library/?source=local&ui=workbench', wait_until='networkidle')
+            page.locator(f'[data-inventory-select][value="{ids["local"]}"]').check()
+            pending = []
+
+            def delay_response(route):
+                # Execute the real POST; hold only its response to reproduce a
+                # second click while the first operation is already committed.
+                pending.append((route, route.fetch(max_redirects=0)))
+
+            page.route('**/library/batch/', delay_response)
+            button = page.locator('[data-inventory-action="favorite"]')
+            button.scroll_into_view_if_needed()
+            bounds = button.bounding_box()
+            x, y = bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2
+            page.mouse.click(x, y)
+            page.wait_for_timeout(200)
+            page.mouse.click(x, y)
+            page.wait_for_timeout(200)
+            assert len(pending) == 1
+            payload = parse_qs(pending[0][0].request.post_data)
+            assert payload['action'] == ['favorite']
+            assert payload['item_id'] == [ids['local']]
+            with db.engine.connect() as conn:
+                assert conn.execute(text("SELECT COUNT(*) FROM catalog_events WHERE catalog_item_id=:id AND event_type='favorite'"),
+                                    {'id': ids['local']}).scalar() == 1
+            with page.expect_navigation(wait_until='networkidle'):
+                pending[0][0].fulfill(response=pending[0][1])
+            assert page.locator('.resource-alert.is-success').is_visible()
+            assert page.locator(f'[data-inventory-select][value="{ids["local"]}"]').get_attribute('data-favorite') == '1'
+            assert page.locator('html').get_attribute('data-ui') == 'workbench'
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
 
 
 def test_batch_form_csrf_context_and_safe_redirect(inventory_library):
@@ -244,5 +304,5 @@ def test_wrong_eagle_library_keeps_inventory_but_blocks_launch(inventory_library
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {'db': True, 'chrome': True, 'eagle': True})
     monkeypatch.setattr('src.flowinone.catalog.eagle_library.EagleLibraryService.visibility', lambda self: {'allowed': False, 'state': 'different'})
     page = BeautifulSoup(app.test_client().get(f"/library/items/{ids['hidden']}/?panel=1").data, 'html.parser')
-    assert '來源暫停' in page.get_text() and not page.select('a')
+    assert '來源暫停' in page.get_text() and not page.select('.inventory-origin a')
     assert len(BeautifulSoup(app.test_client().get('/library/').data, 'html.parser').select('[data-inventory-item]')) == 4

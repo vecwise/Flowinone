@@ -2,6 +2,8 @@
   <div class="workbench-search-home" data-workbench-search-home></div>
   <form id="navigator-query" class="gallery-query navigator-query" method="get" role="search" aria-label="收藏搜尋與篩選">
     <input type="hidden" name="scope" value="{{ query.scope }}">
+    {% if query.mode %}<input type="hidden" name="mode" value="{{ query.mode }}">{% endif %}
+    <input type="hidden" name="resume_scroll" value="0">
     {% if query.archive == 'archived' %}<input type="hidden" name="archive" value="archived">{% endif %}
     {% for source in query.sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}
     <input type="hidden" name="view" value="{{ 'list' if view == 'list' else '' }}">
@@ -17,8 +19,8 @@
     {% if query.seed %}<input type="hidden" name="seed" value="{{ query.seed }}">{% endif %}
     <div class="gallery-search-field">
       <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-      <label class="sr-only" for="navigator-q">搜尋目前收藏</label>
-      <input id="navigator-q" type="search" name="q" value="{{ query.q }}" placeholder="搜尋標題、標籤或收藏內容" autocomplete="off">
+      <label class="sr-only" for="navigator-q">{{ '搜尋' ~ collection.label if collection else '搜尋目前收藏' }}</label>
+      <input id="navigator-q" type="search" name="q" value="{{ query.q }}" placeholder="{{ '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋標題、標籤或收藏內容' }}" autocomplete="off">
     </div>
     <button class="action-button primary" type="submit">搜尋</button>
     <div class="gallery-select-field catalog-media-select">
@@ -29,6 +31,7 @@
     </div>
   </form>
   <div class="workbench-media-slot" data-workbench-media-slot></div>
+  {% if not collection and capture_collection_url %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
     <details class="navigator-advanced">
       <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}{% if source_summary != '全部來源' %}<small>{{ source_summary }}</small>{% endif %}</summary>
       <div class="compact-menu-panel catalog-filter-panel">
@@ -37,6 +40,8 @@
         {% include 'components/_browse_sources.html' %}
       </details>
       <div class="navigator-advanced-grid">
+        {% for field in classification_fields %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="navigator-query" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endfor %}
+        <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="navigator-query" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
         <div class="gallery-select-field">
           <label for="navigator-type">精確類型</label>
           <select form="navigator-query" id="navigator-type" name="type">

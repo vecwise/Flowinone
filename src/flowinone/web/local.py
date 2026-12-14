@@ -75,7 +75,7 @@ def _render_media_view(folder_path: str, source: str | None = None):
 
 @bp.get("/")
 def index():
-    return redirect(url_for("catalog.navigator_page", scope="all"))
+    return redirect(url_for("catalog.collection_home"))
 
 
 @bp.get("/library/sources/")
@@ -138,7 +138,10 @@ def collection_overview():
     from src.flowinone.config import CHROME_BOOKMARK_PATH
     from .ui import ITEM_TYPE_LABELS
 
-    inventory = _inventory_service().overview(request.args)
+    try:
+        inventory = _inventory_service().overview(request.args)
+    except ValueError as exc:
+        abort(400, description=str(exc))
     primary = EagleLibraryService(request_database()).primary() or {}
     scopes = {
         "local": "；".join(dict.fromkeys(filter(None, (DB_route_external, DB_route_internal)))) or "尚未設定本機資料夾",
@@ -166,6 +169,8 @@ def inventory_detail(item_id):
         abort(404)
     context = {"item": item, "source_labels": SOURCE_LABELS, "status_labels": STATUS_LABELS,
                "item_type_labels": ITEM_TYPE_LABELS}
+    from src.flowinone.catalog.classification import ClassificationService
+    context['fields'] = ClassificationService(request_database()).settings()['fields']
     if request.args.get("panel") == "1":
         return render_template("components/_inventory_detail.html", **context)
     return render_template("manage.html", management="inventory-detail", title=f"{item['title']} · 收藏紀錄", **context)

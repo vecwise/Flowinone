@@ -16,6 +16,12 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-classification-reparse')
+    def catalog_classification_reparse():
+        """Reparse saved Eagle descriptions and tags, preserving user overrides."""
+        from .classification import ClassificationService
+        click.echo({'reparsed': ClassificationService(_database()).reparse()})
+
     @app.cli.command("catalog-sync")
     @click.option("--source", "sources", multiple=True, type=click.Choice((*CATALOG_SOURCES, "all")), default=("all",))
     @click.option(

@@ -1,0 +1,7 @@
+<section class="resource-surface smart-collections" aria-labelledby="smart-collections-title">
+  <div class="smart-heading"><div><h2 id="smart-collections-title">自訂 Collections</h2><p>保存條件，自動收錄符合的新資源；每個集合放在指定模式的首頁。</p></div><a class="action-button primary" href="{{ url_for('catalog.collection_editor') }}">建立 Collection</a></div>
+  {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if custom_collections %}<table class="smart-collection-table"><thead><tr><th scope="col">集合</th><th scope="col">首頁模式</th><th scope="col">操作</th></tr></thead><tbody>
+    {% for entry in custom_collections %}<tr data-custom-collection="{{ entry.key }}"><td><strong>{{ entry.label }}</strong><p>{{ entry.description }}</p></td><td>{{ mode_labels[entry.mode] }}</td><td><a href="{{ url_for('catalog.collection_editor', key=entry.key) }}">編輯 {{ entry.label }}</a><a href="{{ url_for('catalog.collection_home', mode=entry.mode) }}">開啟 {{ mode_labels[entry.mode] }} 首頁</a></td></tr>{% endfor %}
+  </tbody></table>{% else %}<p>還沒有自訂集合。先建立「水彩」，用關鍵字、標籤或資料夾收攏相關資源。</p>{% endif %}
+</section>

@@ -22,6 +22,8 @@ UI_ENDPOINTS = frozenset({
     "local.view_item_db", "media.view_image", "media.view_video",
     "chrome.view_chrome_root", "chrome.view_chrome_folder", "chrome.view_chrome_youtube",
     "catalog.navigator_page", "catalog.navigator_saved_view", "catalog.duplicate_review_page",
+    "catalog.collection_home", "catalog.collection_entry",
+    "catalog.mode_settings", "catalog.collection_settings", "catalog.collection_editor",
     "resource_library.resource_index", "resource_library.resource_detail", "resource_library.resource_versions",
     "eagle.list_all_eagle_folder", "eagle.view_eagle_folder", "eagle.list_eagle_tags",
     "eagle.view_images_by_tag", "eagle.list_eagle_smart_folders", "eagle.view_eagle_smart_folder",

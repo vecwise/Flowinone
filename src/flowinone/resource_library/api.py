@@ -175,6 +175,11 @@ def api_resource_retry(resource_id: str):
 @bp.get("/api/resources/<resource_id>/similar")
 def api_resource_similar(resource_id: str):
     query = parse_query(LimitQuery)
+    from src.flowinone.web.browse_modes import current_mode
+    from src.flowinone.web.browse_sources import current_sources
+    from src.flowinone.catalog.modes import ModeService
+    modes = ModeService(_database())
+    modes.require_origin('resources', resource_id, current_mode())
     try:
         items = _service().repository.find_similar(
             resource_id,
@@ -182,15 +187,18 @@ def api_resource_similar(resource_id: str):
         )
     except ResourceNotFound:
         return api_error("not_found", 404)
-    return validated_json(
-        {"items": [decorate_resource(item) for item in items]}, ResourceItemsOutput
-    )
+    items = modes.filter_records(items, 'resources', current_mode()) if 'resources' in current_sources() else []
+    return validated_json({"items": [decorate_resource(item) for item in items]}, ResourceItemsOutput)
 
 
 @bp.post("/api/search")
 def api_search():
     payload = parse_json(ResourceSearchRequest)
-    page = _service().repository.list(**_list_params(payload.model_dump()))
+    from src.flowinone.web.browse_modes import current_mode
+    from src.flowinone.web.browse_sources import current_sources
+    if 'resources' not in current_sources():
+        return validated_json({'items': [], 'total': 0}, ResourceListOutput)
+    page = _service().repository.list(**_list_params(payload.model_dump()), catalog_mode=current_mode())
     return validated_json(
         {"items": [decorate_resource(item) for item in page.items], "total": page.total},
         ResourceListOutput,
