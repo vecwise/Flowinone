@@ -9,6 +9,11 @@ data/**
 data-backups/
 *.db
 config.json
+providers.json
+*.flowinone.json
+*.sqlite3-journal
+*.sqlite-journal
+*.db-journal
 .env
 .env.*
 !.env.example

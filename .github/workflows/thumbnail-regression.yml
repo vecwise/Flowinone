@@ -60,6 +60,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: ${{ matrix.suite == 'core' && '0' || '1' }}
       - uses: actions/setup-node@v6
         if: matrix.chrome
         with:
@@ -69,6 +70,9 @@ jobs:
           activate-environment: py3.11
           python-version: '3.11'
           miniforge-version: latest
+      - name: Check publication history for private files and paths
+        if: matrix.suite == 'core'
+        run: conda run --no-capture-output -n py3.11 python scripts/check_privacy.py
       - name: Install test dependencies
         run: conda run -n py3.11 python -m pip install -e '${{ matrix.chrome && '.[dev,face-groups]' || '.[dev]' }}'
       - name: Install desktop and media dependencies

@@ -4,6 +4,12 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 發布前隱私檢查
+
+Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda run -n py3.11 python scripts/check_privacy.py`。本機提交後、推送前可先執行相同指令。掃描範圍為 HEAD 可達的提交與檔案，包含先前提交後刪除的版本，排除未提交檔案及其他本機分支。CI 在資料已傳送到 GitHub 後才執行。
+
+[隱私回歸測試](../tests/test_publication_privacy.py) 在隔離倉庫提交合成的私人設定、改名的資料庫、個人路徑及資源庫分類敘述，還原後仍須攔截，日誌只列物件 ID 和原因。可用 `git log --all --find-object=<物件ID> --oneline` 在本機定位檔案版本。規則只能辨識特定路徑和文字格式，公開前仍需人工檢查文件、壓縮檔與截圖。
+
 ## 過去的回報
 
 同一原因的多次回報合併為一列。表內檔名均相對於 [tests](../tests/)，連結和檔案使用合成資料。
