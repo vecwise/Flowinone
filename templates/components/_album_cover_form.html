@@ -1,0 +1,9 @@
+{% set selected = cover_album.metadata.manual_cover_item_id|default('') %}
+{% set current = cover_member == selected %}
+<form method="post" action="{{ url_for('catalog.album_cover', item_id=cover_album.id, mode=query.mode, source='eagle') }}" data-album-cover-form="{{ cover_member }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="cover_item_id" value="{{ cover_member }}">
+  <input type="hidden" name="album_url" value="{{ g.album_reader_url }}">
+  <button type="submit" class="action-button" aria-disabled="{{ 'true' if current else 'false' }}">{{ ('目前封面' if current else '設為圖集封面') if cover_member else '恢復自動封面' }}</button>
+  <p role="status" data-album-cover-status></p>
+</form>

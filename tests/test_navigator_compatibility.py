@@ -110,7 +110,7 @@ def test_quick_ranges_keep_search_sources_and_presentation_and_can_combine(clien
 @pytest.mark.parametrize("query,heading", [("favorite=1", "我的最愛"), ("unviewed=1", "尚未瀏覽"), ("favorite=1&unviewed=1", "尚未瀏覽的最愛")])
 def test_quick_range_heading_matches_the_applied_range(client, query, heading):
     page = BeautifulSoup(client.get(f"/navigator/?source=local&{query}").data, "html.parser")
-    assert page.select_one('.catalog-result-title h1').get_text() == heading
+    assert page.select_one('.channel-results-title h1').get_text() == heading
 
 
 @pytest.fixture

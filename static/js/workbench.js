@@ -8,33 +8,20 @@
     const query = JSON.parse(page.dataset.navigatorQueryPayload);
     const collection = root.querySelector('[data-collection-context]');
     const header = root.querySelector('[data-workbench-search]');
-    const home = root.querySelector('[data-workbench-search-home]');
     const media = form.querySelector('.catalog-media-select');
     const mediaSlot = root.querySelector('[data-workbench-media-slot]');
     const search = form.querySelector('#navigator-q');
-    const placeholder = search.placeholder;
-    const syncLayout = () => {
-      const workbench = root.documentElement.dataset.ui === 'workbench';
-      if (workbench && !collection) {
-        if (header && form.parentNode !== header) header.appendChild(form);
-        if (media && mediaSlot && media.parentNode !== mediaSlot) {
-          media.querySelector('select').setAttribute('form', 'navigator-query');
-          mediaSlot.appendChild(media);
-        }
-        search.placeholder = query.channel || query.target?.startsWith('collection:') ? placeholder
-          : query.folder ? `搜尋資料夾：${query.folder.split(' / ').pop()}`
-          : query.archive === 'archived' ? '搜尋已封存的書籤…' : '搜尋目前來源的收藏…';
-      } else {
-        if (home && form.parentNode !== home) home.appendChild(form);
-        if (media && media.parentNode !== form) {
-          form.appendChild(media);
-          media.querySelector('select').removeAttribute('form');
-        }
-        search.placeholder = placeholder;
+    if (header) {
+      header.appendChild(form);
+      if (!collection && media && mediaSlot) {
+        media.querySelector('select').setAttribute('form', 'navigator-query');
+        mediaSlot.appendChild(media);
       }
-    };
-    root.addEventListener('flowinone:ui-changed', syncLayout);
-    syncLayout();
+      if (!collection && !root.querySelector('.mixed-browse') && !query.channel && !query.target?.startsWith('collection:')) {
+        search.placeholder = query.folder ? `搜尋資料夾：${query.folder.split(' / ').pop()}`
+          : query.archive === 'archived' ? '搜尋已封存的書籤…' : '搜尋目前來源的收藏…';
+      }
+    }
 
     const feedback = root.querySelector('[data-bookmark-archive-feedback]');
     const message = root.querySelector('[data-bookmark-archive-message]');
@@ -86,7 +73,6 @@
       notice = null;
       clearStorage(NOTICE_KEY);
     });
-    return {syncLayout};
   }
   global.FlowinoneWorkbench = {createWorkbench};
   if (global.document) createWorkbench();

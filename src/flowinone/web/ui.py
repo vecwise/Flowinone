@@ -1,12 +1,18 @@
 """Presentation adapters for shared page families; source loaders keep ownership of data."""
 
+import json
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from flask import render_template, request, url_for
 
+from sqlalchemy import text
+
+from src.flowinone.catalog.site_domains import site_domain_from_url
+from .browse_urls import safe_browse_return
 from .common import get_feature_flags
-from .browse_sources import source_preference
+from .browse_sources import explicit_sources, with_sources
+from .browse_modes import DEFAULT_MODE, current_mode, with_browse_mode
 from src.flowinone.catalog.media import media_category
 
 ITEM_TYPE_LABELS = {
@@ -17,26 +23,33 @@ ITEM_TYPE_LABELS = {
 SOURCE_LABELS = {"local": "本機", "eagle": "Eagle", "chrome": "Chrome 書籤"}
 
 
-def browse_view(*, allow_masonry: bool = False) -> str:
+def browse_view(*, default: str = 'grid') -> str:
     view = request.args.get("view")
     if view in {"list", "continuous", "knowledge", "reader", "single", "linear"}:
         return "list"
-    if allow_masonry and view == "masonry":
-        return "masonry"
-    return "grid"
+    if view in {'grid', 'masonry'}:
+        return view
+    return default
 
 
-def source_cards(data: list[dict], source: str) -> list[dict]:
+def source_cards(data: list[dict], source: str, *, mode=None) -> list[dict]:
     """Translate direct-source records to the same card contract as Catalog results."""
     cards = []
+    sources = explicit_sources()
     for index, item in enumerate(data):
         kind = item.get("media_type", "image")
+        item_mode = item.get('browse_mode') if source == 'eagle' else None
         uri = item.get("url") or item.get("detail_url") or "#"
         if kind in {"image", "video"} and uri.startswith("/") and not uri.startswith("//"):
             target = urlsplit(uri)
-            pairs = [(key, value) for key, value in parse_qsl(target.query) if key != "return_to"]
+            replace_keys = {'return_to', 'mode'} if item_mode else {'return_to'}
+            pairs = [(key, value) for key, value in parse_qsl(target.query) if key not in replace_keys]
             pairs.append(("return_to", request.full_path.rstrip("?")))
+            if item_mode:
+                pairs.append(('mode', item_mode))
             uri = urlunsplit(("", "", target.path, urlencode(pairs), target.fragment))
+        if kind in {'folder', 'tag'} and uri.startswith('/') and not uri.startswith('//'):
+            uri = with_browse_mode(with_sources(uri, sources), mode)
         try:
             domain = urlsplit(uri).hostname or ""
         except ValueError:
@@ -51,19 +64,22 @@ def source_cards(data: list[dict], source: str) -> list[dict]:
             "launch_source_label": SOURCE_LABELS.get(source, source),
             "target_blank": kind == "bookmark", "thumbnail_ref": item.get("thumbnail_route"),
             "thumbnail_is_fallback": False, "site_domain": domain, "site_mark": domain[:2].upper(),
-            "card_description": item.get("description"),
+            "card_description": item.get("description"), "ext": item.get("ext"),
+            "menu_original": item.get("original_url") if site_domain_from_url(item.get("original_url")) else None,
             "card_tags": (item.get("tags") or [])[:4], "collection_path": path,
             "collection_label": path.rsplit(" / ", 1)[-1] if path else "",
             "thumbnail_id": item.get("id") if kind == "bookmark" else None,
             "thumbnail_status": item.get("thumbnail_status"), "sources": [],
             "thumbnail_provider": item.get("thumbnail_provider"),
-            "media_uri": source_media_uri(uri, source, kind),
+            "duration_seconds": item.get("duration_seconds"), "ext": item.get("ext"),
+            "browse_mode": item_mode,
+            "media_uri": source_media_uri(uri, source, kind, mode=item_mode or mode),
             "media_width": item.get("width") or 0, "media_height": item.get("height") or 0,
         })
     return cards
 
 
-def source_media_uri(uri, source, kind):
+def source_media_uri(uri, source, kind, *, mode=None):
     if source not in {"local", "eagle"} or kind not in {"image", "video"}:
         return None
     parsed = urlsplit(uri)
@@ -72,7 +88,8 @@ def source_media_uri(uri, source, kind):
         return None
     key = unquote(parsed.path[len(prefix):].rstrip("/"))
     return url_for("media.browse_media_content", source=source, media_kind=kind, key=key,
-                   src=parse_qs(parsed.query).get("src", ["external"])[0] if source == "local" else None)
+                   src=parse_qs(parsed.query).get("src", ["external"])[0] if source == "local" else None,
+                   mode=mode)
 
 
 def _apply_local_folder_covers(database, records, mode):
@@ -98,6 +115,60 @@ def _apply_local_folder_covers(database, records, mode):
             folder["thumbnail_route"] = cover["thumbnail_route"]
 
 
+def _eagle_management(database, metadata, cards, sources, *, excluded):
+    from src.flowinone.catalog.albums import folder_album_targets
+
+    current = request.view_args.get('eagle_folder_id')
+    context = {'id': current, 'children': [], 'crumbs': []}
+    if not current and request.endpoint != 'eagle.list_all_eagle_folder':
+        return context
+    children = [card for card in cards if card['item_type'] == 'folder']
+    if current:
+        from src.flowinone.catalog.eagle_library import EagleLibraryService
+        from src.file_handler.eagle_integration import _extract_folder_ids
+        from .eagle_trash import management_ticket, supported_asset
+
+        primary = EagleLibraryService(database).primary()
+        assets = {card['id']: card for card in cards if card['item_type'] in ('image', 'video')}
+        if assets:
+            with database.engine.connect() as conn:
+                for key, catalog_id, original, meta in conn.execute(text("""
+                    SELECT source_key,catalog_item_id,original_url,metadata_json FROM catalog_origins
+                    WHERE source_kind='eagle' AND stale=0 AND source_key IN (SELECT value FROM json_each(:ids))
+                """), {'ids': json.dumps(list(assets))}):
+                    card = assets[key]
+                    card['menu_id'] = catalog_id
+                    if not card['menu_original'] and site_domain_from_url(original):
+                        card['menu_original'] = original
+                    folders = _extract_folder_ids(json.loads(meta or '{}').get('folders'))
+                    card['menu_folders'] = [key for key in folders if key != current]
+            for card in assets.values():
+                if primary and supported_asset(card):
+                    card['trash_ticket'] = management_ticket(primary['signature'], current, card)
+        context['children'] = children
+        cards[:] = [card for card in cards if card['item_type'] != 'folder']
+        crumbs = [{'name': '全部資料夾', 'url': url_for('eagle.list_all_eagle_folder', source=sources)}]
+        for folder in metadata.get('folders') or []:
+            folder['url'] = url_for('eagle.view_eagle_folder', eagle_folder_id=folder['id'], source=sources)
+            crumbs.append(folder)
+        context['crumbs'] = crumbs
+        context['path'] = ' / '.join([crumb['name'] for crumb in crumbs] + [metadata['name']])
+    if not excluded:
+        ids = {child['id'] for child in children}
+        if current:
+            ids.add(current)
+        matches = folder_album_targets(database, ids)
+        for entry in [context, *children]:
+            if target := matches.get(entry['id']):
+                album_id, mode = target
+                back = request.full_path.rstrip('?')
+                if entry is not context:
+                    back += '#item-' + entry['id']
+                entry['album_url'] = url_for('catalog.album_page', item_id=album_id, mode=mode,
+                                             source=sources or ('eagle',), return_to=back)
+    return context
+
+
 def render_source_browse(*, metadata: dict, data: list[dict]):
     from .database import request_database
     from .browse_sources import current_sources
@@ -105,14 +176,14 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
     from src.flowinone.catalog.browse import CatalogService
     from src.flowinone.catalog.workbench import sidebar_context
     source = request.blueprint or "local"
-    from .browse_modes import current_mode
     from src.flowinone.catalog.source_records import filter_source_records
     original_count = len(data)
     source_kind = 'bookmarks' if source == 'chrome' else source
-    preferred = source_preference()
-    excluded = bool(preferred and source_kind not in preferred)
+    sources = explicit_sources()
+    excluded = bool(sources and source_kind not in sources)
     database = request_database()
-    mode = current_mode()
+    mode = None if source == 'eagle' else current_mode()
+    link_mode = mode if mode != DEFAULT_MODE else None
     data = [] if excluded else filter_source_records(database, data, source_kind, mode)
     if data and source == "local":
         _apply_local_folder_covers(database, data, mode)
@@ -125,25 +196,32 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
         for folder_id, cover in covers.items():
             folders[folder_id]['thumbnail_route'] = cover
     filtered = len(data) != original_count
-    cards = source_cards(data, source)
+    media_gallery = request.endpoint == 'eagle.view_eagle_folder' and not metadata.get('error')
+    cards = source_cards(data, source, mode=link_mode)
+    eagle = None
+    if source == 'eagle' and not metadata.get('error'):
+        eagle = _eagle_management(database, metadata, cards, sources, excluded=excluded)
     categories = {item["media_category"] for item in cards}
     media_scope = next(iter(categories)) if len(categories) == 1 and not any(item["item_type"] in {"folder", "tag"} for item in cards) else ""
     pagination = metadata.get("pagination") or {}
     current_batch = filtered or bool(pagination)
-    links = [{"label": "返回收藏", "url": url_for("catalog.navigator_page", scope="all")}]
+    links = [{"label": "返回收藏", "url": url_for("catalog.navigator_page", scope="all", source=sources, mode=link_mode)}]
     if source == "eagle" and get_feature_flags().get("eagle"):
-        links.extend({"label": label, "url": url_for(endpoint)} for label, endpoint in (
+        links.extend({"label": label, "url": url_for(endpoint, source=sources, mode=link_mode)} for label, endpoint in (
             ("資料夾", "eagle.list_all_eagle_folder"), ("標籤", "eagle.list_eagle_tags"),
             ("智慧資料夾", "eagle.list_eagle_smart_folders"), ("串流", "eagle.eagle_stream"),
         ))
+    def page_link(direction):
+        return None if excluded else with_browse_mode(with_sources(pagination.get(direction), sources), link_mode)
+
     return render_template(
-        "browse.html", title=metadata.get("name", "來源瀏覽"), metadata=metadata,
+        "browse.html", eagle_management=eagle, title=metadata.get("name", "來源瀏覽"), metadata=metadata,
         browse={"kind": "source", "heading": metadata.get("name", "來源瀏覽"),
                 "description": "瀏覽來源中的資料夾與項目。", "links": links,
-                "items": cards, "total": 0 if excluded else len(data) if current_batch else pagination.get("total", len(data)),
-                "previous_url": None if excluded else pagination.get("previous_url"), "next_url": None if excluded else pagination.get("next_url"),
+                "items": cards, "total": len(cards),
+                "previous_url": page_link("previous_url"), "next_url": page_link("next_url"),
                 "error": metadata.get("error"), "batch_only": current_batch or metadata.get("category") == "stream"},
-        view=browse_view(), item_type_labels=ITEM_TYPE_LABELS, media_scope=media_scope,
+        view=browse_view(), item_type_labels=ITEM_TYPE_LABELS, media_scope=media_scope, media_gallery=media_gallery,
         **sidebar_context(database, CatalogQuery.create(sources=current_sources(),
             mode=mode,
             favorite=request.args.get('favorite'), unviewed=request.args.get('unviewed')),
@@ -190,7 +268,6 @@ def render_media_detail(**context):
     targets = []
     if origin:
         from .database import request_database
-        from .browse_modes import current_mode
         from .detail_recommendations import detail_query
         from src.flowinone.catalog.modes import ModeService
         from src.flowinone.catalog.query import CatalogQuery
@@ -248,23 +325,9 @@ def detail_browse_targets(source, key):
                                                              context=context)
 
 
-def safe_browse_return(value):
-    if not value or len(value) > 4000 or "\\" in value:
-        return None
-    try:
-        target = urlsplit(value)
-    except ValueError:
-        return None
-    if target.scheme or target.netloc or not target.path.startswith("/"):
-        return None
-    allowed = ("/navigator/", "/albums/", "/both/", "/chrome/", "/chrome_youtube/", "/EAGLE_", "/folders/", "/library/")
-    return value if target.path in {"/", "/search", "/navigator"} or target.path.startswith(allowed) else None
-
-
 def render_resource_detail(**context):
     resource = context["resource"]
     from .database import request_database
-    from .browse_modes import current_mode
     from src.flowinone.catalog.modes import ModeService
     ModeService(request_database()).require_origin('resources', resource['id'], current_mode(), resource)
     current_context = context.get("current_context") or {}

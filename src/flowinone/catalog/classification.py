@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 from .tag_rules import classify_tags, description_tags
 
@@ -106,7 +106,6 @@ def import_eagle_refresh(conn, item_id, *, source, description, url, data, refre
 
 def _add_eagle_refresh_tags(conn, item_id, values, now):
     from .query import _normalize_tag
-    from src.flowinone.resource_library.models import new_id
 
     changed = False
     for name in values:
@@ -641,7 +640,6 @@ class ClassificationService:
     @staticmethod
     def _replace_tags(conn, item_id, tags):
         from .query import _normalize_tag
-        from src.flowinone.resource_library.models import new_id
         if not isinstance(tags, list) or len(tags) > 100 or any(not isinstance(v, str) or len(v) > 160 for v in tags):
             raise ValueError('標籤最多 100 個，每個最多 160 字。')
         conn.execute(text("DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source='user'"), {'id': item_id})

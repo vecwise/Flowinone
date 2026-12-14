@@ -1,5 +1,4 @@
-<aside class="workbench-sidebar" aria-label="素材工作台導覽">
-  <div class="workbench-sidebar-intro"><span>素材工作台</span><small>收藏、整理，接著探索</small></div>
+<div class="workbench-sidebar">
   <nav class="workbench-library-nav" aria-label="收藏範圍">
     {% for entry in workbench_nav %}
     <a href="{{ entry.url }}" data-workbench-range="{{ entry.key }}" {% if entry.active %}aria-current="page"{% endif %}>
@@ -8,6 +7,7 @@
     </a>
     {% endfor %}
   </nav>
+  <div data-shortcuts></div>
   {% if workbench_sections %}<label class="sr-only" for="workbench-folder-search">尋找資料夾</label><input id="workbench-folder-search" type="search" placeholder="尋找資料夾…" data-workbench-folder-search>{% endif %}
   {% for section in workbench_sections %}
   {% if section.deferred %}
@@ -19,5 +19,9 @@
   {% endfor %}
   <p class="workbench-sidebar-note" data-workbench-folder-empty hidden>找不到符合的已載入資料夾。</p>
   <small class="workbench-sidebar-note">{{ '數字為此範圍已索引的' ~ browse_channel_label ~ '；僅顯示包含' ~ browse_channel_label ~ '的資料夾。' if browse_channel else '數字為此範圍已索引的項目；本機未索引資料夾仍可展開。' }}</small>
-</aside>
-<div class="bookmark-archive-feedback" data-bookmark-archive-feedback hidden role="status"><span data-bookmark-archive-message></span><button type="button" data-bookmark-archive-undo>復原</button><button type="button" data-bookmark-archive-dismiss aria-label="關閉封存提示">×</button></div>
+  {% if saved_searches %}
+  <details class="workbench-folders"><summary class="workbench-folders-heading">已儲存的搜尋</summary>
+    {% for saved in saved_searches %}<a class="workbench-folder-link" href="{{ saved.url }}">{{ saved.label }}</a>{% endfor %}
+  </details>
+  {% endif %}
+</div>

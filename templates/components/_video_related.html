@@ -1,0 +1,17 @@
+<div class="detail-recommendations-grid" id="video-related-cards" data-browse-fragment="video-related" data-fragment-scope="{{ related_scope_key or '' }}">
+  {% for card in related %}
+  <a class="detail-recommendation" title="{{ card.recommendation_reason }}" href="{{ card.watch_uri }}" data-related-item="{{ card.id }}" data-recommendation-token="{{ card.recommendation_token }}" data-video-leave>
+    <div class="detail-recommendation-cover">
+      <img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="320" height="180" loading="lazy" decoding="async">
+      {% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}
+    </div>
+    <div class="video-related-copy"><h3>{{ card.title }}</h3><p class="sr-only">{{ card.recommendation_reason }}</p></div>
+  </a>
+  {% else %}<p class="detail-recommendations-empty">目前瀏覽範圍內沒有相關影片。</p>{% endfor %}
+</div>
+{% if related_next_url %}
+<div class="video-related-pagination">
+  <a class="action-button" href="{{ related_next_url }}" aria-controls="video-related-cards" data-video-related-more>顯示更多</a>
+  <span role="status" data-video-related-status></span>
+</div>
+{% endif %}

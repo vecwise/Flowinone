@@ -84,7 +84,8 @@ def serve_bookmark_thumbnail(media_id: str):
     path = get_thumbnail_store().get_thumbnail_path(media_id)
     if not path:
         abort(404)
-    return send_file(path, conditional=True, max_age=3600)
+    # A fetch can replace the site tile without changing the bookmark's URL.
+    return send_file(path, conditional=True, max_age=0)
 
 
 @bp.post('/api/bookmark-thumbnails/retry')
@@ -107,18 +108,12 @@ def retry_bookmark_thumbnails():
 @bp.get("/chrome/")
 @require_feature("chrome")
 def view_chrome_root():
-    focus_mode = request.args.get("mode")
-    if focus_mode:
-        return redirect(
-            url_for(
-                "chrome.view_chrome_folder",
-                folder_path="bookmark_bar",
-                mode=focus_mode,
-            )
-        )
-    return redirect(
-        url_for("chrome.view_chrome_folder", folder_path="bookmark_bar")
-    )
+    from .browse_sources import explicit_sources
+
+    return redirect(url_for(
+        "chrome.view_chrome_folder", folder_path="bookmark_bar", mode=request.args.get("mode"),
+        browse_mode=request.args.get("browse_mode"), source=explicit_sources(),
+    ))
 
 
 @bp.get("/chrome/<path:folder_path>/")

@@ -121,7 +121,7 @@ def test_workbench_keeps_full_folder_tree_and_retired_ui_uses_baseline(library):
     assert tree[0]['count'] == 2  # Duplicated URLs in many folders count once at the parent.
     assert len(tree[0]['children']) == 36
     page = BeautifulSoup(app.test_client().get('/navigator/?source=bookmarks&ui=workbench').data, 'html.parser')
-    assert page.select_one('[data-workbench-search]')
+    assert page.select_one('.app-nav #navigator-query #navigator-q')
     assert len(page.select('[data-folder-node]')) == 73  # Includes the expandable Chrome root.
     assert len(page.select('#navigator-query')) == len(page.select('#navigator-q')) == 1
     retired = BeautifulSoup(app.test_client().get('/navigator/?ui=curator&q=design').data, 'html.parser')

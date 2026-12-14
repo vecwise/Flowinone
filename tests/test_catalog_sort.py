@@ -18,7 +18,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def sort_library(tmp_path, monkeypatch):
+def sort_library(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
         'eagle': False, 'chrome': False, 'youtube': False, 'db': False,
     })
@@ -115,6 +115,7 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
             item_ids = lambda: page.locator('[data-navigator-item]').evaluate_all('(items) => items.map(item => item.dataset.navigatorItem)')
             initial_ids = item_ids()
             assert len(initial_ids) == 8
+            page.locator('.catalog-result-options > summary').click()
             page.locator('.navigator-advanced > summary').click()
             page.locator('.catalog-source-picker > summary').click()
             sources = page.locator('#global-source-form')
@@ -137,7 +138,8 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
             assert len(source_posts) == 2 and item_ids() == initial_ids
             more = page.locator('.catalog-result-options > summary')
             reverse = page.locator('[data-catalog-reverse]')
-            more.click()
+            if not reverse.is_visible():
+                more.click()
             with page.expect_navigation(wait_until='networkidle'):
                 reverse.click()
             assert item_ids() == list(reversed(initial_ids))
@@ -183,6 +185,7 @@ def test_reverse_button_and_apply_work_without_javascript(sort_library):
             with page.expect_navigation(wait_until='networkidle'):
                 reverse.click()
             assert reverse.get_attribute('aria-pressed') == 'false'
+            page.locator('.catalog-result-options > summary').click()
             page.locator('.navigator-advanced > summary').click()
             page.locator('.catalog-source-picker > summary').click()
             sources = page.locator('#global-source-form')

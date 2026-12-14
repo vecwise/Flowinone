@@ -1,0 +1,24 @@
+<nav class="mode-tabs" aria-label="管理功能">
+  <h2>收藏管理</h2>
+  <a class="mode-pill {% if management in ['overview', 'inventory-detail'] %}is-active{% endif %}" href="{{ url_for('local.content_library') }}" {% if management in ['overview', 'inventory-detail'] %}aria-current="page"{% endif %}>收藏總覽</a>
+  <a class="mode-pill {% if management == 'sources' %}is-active{% endif %}" href="{{ url_for('local.source_management') }}" {% if management == 'sources' %}aria-current="page"{% endif %}>來源與同步</a>
+  <a class="mode-pill {% if management == 'resources' %}is-active{% endif %}" href="{{ url_for('resource_library.resource_index') }}" {% if management == 'resources' %}aria-current="page"{% endif %}>新增與匯入</a>
+  {% if feature_flags.eagle %}<a class="mode-pill" href="{{ url_for('eagle.list_all_eagle_folder') }}">Eagle 管理</a>{% endif %}
+  <h2>分類與整理</h2>
+  <a class="mode-pill {% if management == 'classification' %}is-active{% endif %}" href="{{ url_for('catalog.classification_settings') }}" {% if management == 'classification' %}aria-current="page"{% endif %}>分類欄位</a>
+  <a class="mode-pill {% if management in ['collections','collection-editor','topic-members'] %}is-active{% endif %}" href="{{ url_for('catalog.collection_settings') }}" {% if management in ['collections','collection-editor','topic-members'] %}aria-current="page"{% endif %}>智慧集合</a>
+  <a class="mode-pill {% if management in ['home-collections','home-collection-options'] %}is-active{% endif %}" href="{{ url_for('catalog.home_collection_settings') }}" {% if management in ['home-collections','home-collection-options'] %}aria-current="page"{% endif %}>首頁集合整理</a>
+  {% set pending = pending_reviews() %}
+  <h2>待處理</h2>
+  <a class="mode-pill {% if management == 'media-review' %}is-active{% endif %}" href="{{ url_for('catalog.media_review') }}" {% if management == 'media-review' %}aria-current="page"{% endif %} {% if pending.media %}data-count="{{ pending.media }}"{% endif %}>媒體待確認</a>
+  <a class="mode-pill {% if management == 'album-credit-review' %}is-active{% endif %}" href="{{ url_for('catalog.album_credit_review') }}" {% if management == 'album-credit-review' %}aria-current="page"{% endif %} {% if pending.credits %}data-count="{{ pending.credits }}"{% endif %}>圖集署名待確認</a>
+  <a class="mode-pill {% if management == 'series-preview' %}is-active{% endif %}" href="{{ url_for('catalog.series_preview') }}" {% if management == 'series-preview' %}aria-current="page"{% endif %}>同系列候選</a>
+  <a class="mode-pill{% if management == 'duplicates' %} is-active{% endif %}" href="{{ url_for('catalog.duplicate_review_page') }}" {% if management == 'duplicates' %}aria-current="page"{% endif %}>重複圖片</a>
+  <h2>瀏覽設定</h2>
+  <a class="mode-pill {{ 'is-active' if management == 'navigation' else '' }}" href="{{ url_for('catalog.navigation_settings') }}" {% if management == 'navigation' %}aria-current="page"{% endif %}>導覽列設定</a>
+  <a class="mode-pill {% if management == 'modes' %}is-active{% endif %}" href="{{ url_for('catalog.mode_settings') }}" {% if management == 'modes' %}aria-current="page"{% endif %}>來源分類規則</a>
+  <a class="mode-pill {% if management == 'preferences' %}is-active{% endif %}" href="{{ url_for('catalog.preference_settings') }}" {% if management == 'preferences' %}aria-current="page"{% endif %}>偏好管理</a>
+  {% if feature_flags.db %}<a class="mode-pill {{ 'is-active' if management in ['index', 'result'] else '' }}" href="{{ url_for('local.view_item_db') }}" {% if management in ['index', 'result'] %}aria-current="page"{% endif %}>本機索引</a>{% endif %}
+  <h2>開發工具</h2>
+  <a class="mode-pill" href="{{ url_for('local.route_guide') }}"{% if management == 'routes' %} aria-current="page"{% endif %}>頁面測試</a>
+</nav>

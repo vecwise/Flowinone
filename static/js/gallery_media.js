@@ -5,22 +5,27 @@
   if (!gallery) return;
   const initialUrl = new URL(global.location.href);
   const albumReader = initialUrl.pathname.startsWith('/albums/') || initialUrl.searchParams.has('album_reading');
-  const detailPath = /^\/(?:watch|image|EAGLE_image)\//;
+  const sharedMediaGallery = Boolean(gallery.closest('.media-gallery'));
+  const detailPath = /^\/(?:watch|image|EAGLE_image|EAGLE_video|albums)\/|^\/catalog\/items\/[^/]+\/resume\//;
+  const singleAlbum = root.querySelector('[data-single-album-reader]');
   const returningToMetadata = albumReader && global.history.state?.albumMetadataReturn;
-  const namesKey = albumReader ? 'flowinone-gallery-names-album' : 'flowinone-gallery-names';
+  const namesKey = gallery.closest('.album-browse') ? 'flowinone-gallery-names-album-browse'
+    : sharedMediaGallery ? 'flowinone-gallery-names-album' : 'flowinone-gallery-names';
   const continuous = () => gallery.dataset.galleryView === 'list';
   const videoChannel = Boolean(gallery.closest('.video-browse'));
   const autoGrid = () => videoChannel && !continuous();
-  const usesMasonry = () => !continuous() && (!videoChannel || gallery.dataset.galleryView === 'masonry');
+  const usesMasonry = () => gallery.dataset.galleryView === 'masonry';
   const names = root.querySelector('[data-gallery-names-option]');
   const next = root.querySelector('[data-browse-next]');
   const status = root.querySelector('[data-browse-load-status]');
+  const loadedCount = root.querySelector('[data-gallery-loaded-count]');
+  const empty = root.querySelector('[data-gallery-empty]');
   const knownCards = new Set();
   const cardIds = new Set();
   const dirtyCards = new Set();
   const loadedPages = [];
   const rememberedRatios = new Map();
-  let loading = false;
+  let loading;
   let failed = false;
   let restoring = false;
   let retryRestore = false;
@@ -29,7 +34,6 @@
   let restoredScroll;
   let layoutFrame = 0;
   let scrollFrame = 0;
-  let galleryWidth;
   let prefetched;
 
   function updateShareLink() {
@@ -57,7 +61,7 @@
     update(current);
     global.history.replaceState(global.history.state, '', current);
     root.querySelectorAll('a[href]').forEach((link) => {
-      if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
+      if (link.hasAttribute('data-entry') || link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
       const url = new URL(link.href, current);
       if (url.origin !== current.origin) return;
       const browseLink = url.pathname === '/navigator/' || url.pathname.startsWith('/navigator/views/')
@@ -88,42 +92,64 @@
     updateShareLink();
   }
 
+  let measuredRow, measuredGap;
   function layout() {
     layoutFrame = 0;
     const masonry = usesMasonry();
     gallery.classList.toggle('is-masonry-ready', masonry);
     const cards = [...dirtyCards];
     dirtyCards.clear();
-    if (!cards.length) return;
+    applySpans(cards, masonry);
+  }
+  function applySpans(cards, masonry) {
     const style = masonry ? global.getComputedStyle(gallery) : null;
     const row = masonry ? parseFloat(style.gridAutoRows) || 4 : 0;
-    const gap = masonry ? parseFloat(style.rowGap) || 8 : 0;
+    const gap = masonry ? parseFloat(style.rowGap) || 0 : 0;
+    // A spacing change invalidates every span, even for fully decoded covers
+    // whose border boxes have not changed.
+    if (row !== measuredRow || gap !== measuredGap) {
+      measuredRow = row;
+      measuredGap = gap;
+      cards = [...knownCards];
+    }
+    if (!cards.length) return false;
     const spans = cards.map(card => !masonry || card.hidden ? ''
       : `span ${Math.ceil((card.getBoundingClientRect().height + gap) / (row + gap))}`);
+    let changed = false;
     cards.forEach((card, index) => {
       const span = spans[index];
-      if (card.style.gridRowEnd !== span) card.style.gridRowEnd = span;
+      if (card.style.gridRowEnd === span) return;
+      card.style.gridRowEnd = span;
+      changed = true;
     });
+    return changed;
   }
   function scheduleLayout(cards = knownCards) {
     for (const card of cards) dirtyCards.add(card);
     if (!layoutFrame) layoutFrame = global.requestAnimationFrame(layout);
   }
+  function flushLayout() {
+    if (layoutFrame) global.cancelAnimationFrame(layoutFrame);
+    layout();
+  }
   const resize = new global.ResizeObserver((entries) => {
-    const cards = [];
-    for (const {target, contentRect} of entries) {
-      if (target !== gallery) cards.push(target);
-      else if (contentRect.width !== galleryWidth) cards.push(...knownCards);
-      if (target === gallery) galleryWidth = contentRect.width;
+    // Cover dimensions can change before load fires. Reserve the new space
+    // before this paint. Only recalculate all cards when the tracks change.
+    if (!usesMasonry() || !gallery.classList.contains('is-masonry-ready')) return;
+    const cards = entries.map(entry => entry.target).filter(target => target !== gallery);
+    if (applySpans(cards, true)) {
+      // Writing spans resizes the parent. Re-arm it on the next frame to
+      // avoid feeding our own changes back into this observer delivery.
+      resize.unobserve(gallery);
+      global.requestAnimationFrame(() => resize.observe(gallery));
     }
-    if (cards.length) scheduleLayout(cards);
   });
   resize.observe(gallery);
 
   function acceptsMedia(media) {
-    const twoColumnAlbumImage = albumReader && gallery.dataset.galleryColumns === '2'
-      && media.matches('.album-image-inline > img');
-    return (continuous() || twoColumnAlbumImage) && !media.getAttribute('src');
+    const twoColumnImage = sharedMediaGallery && gallery.dataset.galleryColumns === '2'
+      && media.matches('.gallery-image-inline > img');
+    return (continuous() || twoColumnImage) && !media.getAttribute('src');
   }
   const queuedMedia = new Set();
   const activeMedia = new Set();
@@ -171,7 +197,7 @@
       if (knownCards.has(card)) return;
       knownCards.add(card);
       cardIds.add(card.id);
-      resize.observe(card);
+      resize.observe(card, {box: 'border-box'});
       const thumb = card.querySelector('.gallery-card-media img');
       const media = card.querySelector('[data-media-src]');
       const ratio = rememberedRatios.get(card.id);
@@ -241,9 +267,10 @@
     for (const [id, ratio] of savedPosition?.ratios || []) rememberedRatios.set(id, ratio);
   } catch (_) { /* optional */ }
   // A return to a selected cover or an appended batch can still start at scroll zero.
-  const returningToCover = (autoGrid() || savedPosition?.watchReturn) && savedPosition?.anchor
+  const returningToCover = (autoGrid() || savedPosition?.coverReturn || savedPosition?.watchReturn) && savedPosition?.anchor
     && initialUrl.hash === '#' + savedPosition.anchor;
   let pendingRestore = (savedPosition?.scroll > 0 || savedPosition?.pages?.length || returningToCover)
+    && (!singleAlbum || initialUrl.hash.startsWith('#item-'))
     && savedPosition.view === gallery.dataset.galleryView && initialUrl.searchParams.get('resume_scroll') !== '0'
     && catalogPage?.dataset.resumeScroll !== '0' ? savedPosition : null;
   const savePosition = () => {
@@ -256,7 +283,7 @@
       }).filter(([, ratio]) => ratio?.[0] && ratio?.[1]);
       global.sessionStorage.setItem(storageKey, JSON.stringify({pages: loadedPages, ratios, scroll: global.scrollY,
         anchor: anchor?.id, offset: anchor?.getBoundingClientRect().top || 0,
-        view: gallery.dataset.galleryView, watchReturn: Boolean(selectedCard)}));
+        view: gallery.dataset.galleryView, coverReturn: Boolean(selectedCard)}));
     } catch (_) { /* Browsing also works without storage. */ }
   };
 
@@ -289,9 +316,16 @@
     prefetched = batch;
   }
 
-  async function loadNext({keyboard = false} = {}) {
-    if (loading || !next || next.hidden) return false;
-    loading = true;
+  function loadNext(options) {
+    if (!next || next.hidden) return Promise.resolve(false);
+    loading ??= appendNext(options).finally(() => {
+      loading = null;
+      if (!restoring) global.requestAnimationFrame(maybeLoad);
+    });
+    return loading;
+  }
+
+  async function appendNext({keyboard = false} = {}) {
     failed = false;
     next.setAttribute('aria-disabled', 'true');
     gallery.setAttribute('aria-busy', 'true');
@@ -347,15 +381,13 @@
       if (following) next.href = following.href;
       status.textContent = following ? '' : '已全部載入';
       bindCards(cards);
-      root.dispatchEvent(new global.CustomEvent('flowinone:items-added', {detail: {cards, next}}));
+      if (loadedCount) loadedCount.textContent = String(cardIds.size);
+      if (empty && cards.length) empty.hidden = true;
       const search = root.querySelector('[data-browse-filter]');
       if (search?.value) search.dispatchEvent(new global.Event('input'));
-      if (autoGrid() && usesMasonry()) {
-        // The new cards initially span one masonry row. Measure them before
-        // deciding whether the pagination control is still in the viewport.
-        global.cancelAnimationFrame(layoutFrame);
-        layout();
-      }
+      root.dispatchEvent(new global.CustomEvent('flowinone:items-added', {detail: {cards, next}}));
+      // New cards otherwise occupy just one track until the next frame.
+      if (usesMasonry()) flushLayout();
       if (keyboard && root.activeElement === next) cards[0]?.querySelector('.gallery-card-media')?.focus();
       return true;
     } catch (_) {
@@ -364,10 +396,8 @@
       return false;
     } finally {
       discardPrefetch();
-      loading = false;
       next.removeAttribute('aria-disabled');
       gallery.removeAttribute('aria-busy');
-      if (!restoring) global.requestAnimationFrame(maybeLoad);
     }
   }
   function maybeLoad() {
@@ -415,14 +445,20 @@
       if (!continuous() && media.tagName === 'VIDEO') media.pause();
     });
   }
-  root.addEventListener('flowinone:view-changed', () => { scheduleLayout(); observeMedia(); scheduleLoad(); updateShareLink(); });
+  root.addEventListener('flowinone:view-changed', () => {
+    for (const card of knownCards) dirtyCards.add(card);
+    flushLayout();
+    observeMedia();
+    scheduleLoad();
+    updateShareLink();
+  });
   root.addEventListener('flowinone:shape-changed', (event) => {
     scheduleLayout(event.detail?.cards);
     updateShareLink();
   });
   root.addEventListener('flowinone:columns-changed', () => {
     scheduleLayout();
-    if (albumReader) observeMedia();
+    if (sharedMediaGallery) observeMedia();
   });
   root.addEventListener('submit', event => {
     if (event.target.method !== 'dialog') discardPrefetch();
@@ -434,7 +470,7 @@
     const link = event.target.closest('.gallery-card a');
     if (!link) return;
     const destination = new URL(link.href, global.location.href);
-    if (destination.origin === global.location.origin && !albumReader && detailPath.test(destination.pathname)
+    if (destination.origin === global.location.origin && !albumReader && !link.hasAttribute('data-gallery-image') && detailPath.test(destination.pathname)
         && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       selectedCard = link.closest('.gallery-card');
     }
@@ -462,7 +498,20 @@
       await new Promise((resolve) => global.requestAnimationFrame(resolve));
       if (!returningToMetadata) {
         const anchor = root.getElementById(saved.anchor);
-        global.scrollTo({top: anchor ? global.scrollY + anchor.getBoundingClientRect().top - saved.offset : saved.scroll, behavior: 'instant'});
+        const align = () => global.scrollTo({
+          top: anchor ? global.scrollY + anchor.getBoundingClientRect().top - saved.offset : saved.scroll,
+          behavior: 'instant',
+        });
+        align();
+        if (returningToCover && anchor?.dataset.mediaCategory === 'album') {
+          // Masonry and lazy covers can adjust the available scroll range on the first frames.
+          let alignedFrames = 0;
+          for (let frame = 0; frame < 12 && alignedFrames < 2; frame++) {
+            await new Promise(resolve => global.requestAnimationFrame(resolve));
+            if (Math.abs(anchor.getBoundingClientRect().top - saved.offset) < 1) alignedFrames++;
+            else { alignedFrames = 0; align(); }
+          }
+        }
         const destination = url.hash && root.getElementById(url.hash.slice(1));
         if (destination) {
           const bounds = destination.getBoundingClientRect();
@@ -490,4 +539,5 @@
   }
   if (root.readyState === 'loading') root.addEventListener('DOMContentLoaded', restore, {once: true});
   else void restore();
+  if (sharedMediaGallery) global.FlowinoneGalleryMedia = {loadNext};
 }(window));

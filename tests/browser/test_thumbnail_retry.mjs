@@ -21,7 +21,7 @@ class Element {
   trigger(type) { return this.listeners.get(type)?.(); }
 }
 
-function harness({saved = null, statuses = [], post, offline = false} = {}) {
+function harness({saved = null, statuses = [], post, offline = false, toolsShown = true, initialStatus = 'retry'} = {}) {
   const tools = new Element({chromePage: 'true'});
   const controls = {};
   for (const key of ['scope', 'batch', 'run', 'progress', 'results', 'result-summary', 'result-list']) {
@@ -29,7 +29,7 @@ function harness({saved = null, statuses = [], post, offline = false} = {}) {
     tools.nodes.set(`[data-thumbnail-${key}]`, controls[key]);
   }
   const status = new Element();
-  const card = new Element({thumbnailId: id(1), thumbnailStatus: 'retry'});
+  const card = new Element({thumbnailId: id(1), thumbnailStatus: initialStatus});
   const media = new Element();
   card.nodes.set('.gallery-card-media', media);
   card.nodes.set('[data-thumbnail-state]', new Element());
@@ -41,7 +41,7 @@ function harness({saved = null, statuses = [], post, offline = false} = {}) {
   let timerId = 0;
   let isOffline = offline;
   const document = {
-    querySelector: () => tools,
+    querySelector: () => toolsShown ? tools : null,
     getElementById: () => status,
     querySelectorAll: s => s === '[data-thumbnail-id]' ? [card] : [button],
     createElement: () => new Element(),
@@ -75,6 +75,22 @@ function harness({saved = null, statuses = [], post, offline = false} = {}) {
     },
   };
 }
+
+test('Catalog cards update a queued cover even without batch tools', async () => {
+  const h = harness({toolsShown: false, initialStatus: 'queued'});
+  await h.tick();
+  assert.equal(h.media.querySelector('[data-thumbnail-image]').getAttribute('src'), '/images/1?v=v2');
+  assert.equal(h.timers.size, 0);
+});
+
+test('a Catalog card can request a fresh cover without batch tools', async () => {
+  const h = harness({toolsShown: false});
+  await h.single();
+  assert.equal(h.button.disabled, true);
+  await h.tick();
+  assert.equal(h.card.dataset.thumbnailStatus, 'ready');
+  assert.equal(h.button.disabled, false);
+});
 
 test('single retry forces refresh, disables duplicate actions, updates fallback and cache version', async () => {
   const h = harness();

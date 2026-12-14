@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from .database import ResourceDatabase
-from .models import ProcessingJob, utc_now_text
+from src.flowinone.identifiers import utc_now_text
+from .models import ProcessingJob, Resource
 from .repository import ResourceRepository
 
 
 def rebuild_fts(database: ResourceDatabase) -> dict:
     repository = ResourceRepository(database)
-    with database.session(write=True) as session:
+    with database.session(write=False) as session:
         resource_ids = list(session.scalars(select(Resource.id)))
     rebuilt = 0
     for resource_id in resource_ids:

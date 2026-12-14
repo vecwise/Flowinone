@@ -27,13 +27,14 @@ from src.flowinone.paths import item_database_path
 from src.flowinone.resource_library.canonical import hash_text
 from src.flowinone.resource_library.database import ResourceDatabase
 from src.flowinone.resource_library.jobs import JobQueue
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 from .local_events import MacLocalEvents
 
 
 CATALOG_SOURCE_WATCH_COMPONENT = "catalog_source_watcher"
 CATALOG_SOURCE_WATCH_SOURCES = ("local", "eagle", "bookmarks", "resources")
+_EAGLE_COVER_SIGNATURE_PREFIX = "eagle-covers:"
 DEFAULT_POLL_INTERVAL_SECONDS = 30
 DEFAULT_DEBOUNCE_SECONDS = 8
 DEFAULT_LOCAL_MAX_DIRECTORIES = 20_000
@@ -104,12 +105,18 @@ def _local_root_signature(root: str | Path | None) -> str | None:
 
 def _eagle_signature() -> str | None:
     try:
-        source = get_eagle_catalog_source(force=True)
+        source = get_eagle_catalog_source(force=True, include_folder_covers=True)
     except Exception:
         return None
     identity = str(source.get("identity") or "")
     version = str(source.get("version") or "")
-    return f"{identity}:{version}" if identity and version else None
+    if not identity:
+        return None
+    covers = source.get("folder_covers")
+    if covers is None:
+        return f"{identity}:{version}" if version else None
+    snapshot = json.dumps([identity, version, covers], sort_keys=True, ensure_ascii=False)
+    return _EAGLE_COVER_SIGNATURE_PREFIX + hash_text(snapshot)
 
 
 def _resource_signature(database: ResourceDatabase) -> str:
@@ -248,6 +255,14 @@ class CatalogSourceWatcher:
         self._store_state(state, now=state["updated_at"], editing_settings=True)
         return self.status()
 
+    def _needs_initial_eagle_sync(self, signature: str) -> bool:
+        if not signature.startswith(_EAGLE_COVER_SIGNATURE_PREFIX):
+            return False
+        with self.database.engine.connect() as conn:
+            return bool(conn.exec_driver_sql("""
+                SELECT 1 FROM catalog_sync_state WHERE source_kind='eagle' AND source_signature<>''
+            """).scalar())
+
     def _queue_source(self, source: str, signature: str, local_delta: dict | None = None) -> dict[str, Any]:
         payload = {
             "sources": [source],
@@ -271,7 +286,8 @@ class CatalogSourceWatcher:
                 :16
             ],
             priority=15,
-            force=False,
+            # Eagle can return to an already synchronized set of folder covers.
+            force=source == "eagle" and signature.startswith(_EAGLE_COVER_SIGNATURE_PREFIX),
         )
 
     def process_once(self, *, local_only: bool = False) -> dict[str, Any]:
@@ -420,10 +436,15 @@ class CatalogSourceWatcher:
                 continue
             observed_local |= is_event_source
             if previous.get("state") in ({"unavailable", "error"} if is_event_source else {"unavailable"}):
-                pending = is_event_source and previous.get("changed_at") and not previous.get("queued_at")
+                pending = (
+                    (is_event_source or source == "eagle")
+                    and previous.get("changed_at") and not previous.get("queued_at")
+                )
                 previous["state"] = "changed" if pending else "watching"
                 previous.pop('error', None)
-            if not previous.get("signature"):
+            # Reconcile an existing Eagle index if no observation was recorded
+            # before the watcher started (for example without a library version).
+            if not previous.get("signature") and not (source == "eagle" and self._needs_initial_eagle_sync(signature)):
                 sources[source] = {
                     "signature": signature,
                     "state": "watching",

@@ -3,14 +3,14 @@
   <input type="hidden" name="shape" value="{{ request.args.get('shape', 'auto') }}" data-shape-input>
   <input type="hidden" name="names" value="{{ request.args.get('names', 'auto') }}">
 {% endmacro %}
+{% set compact_search = video_browse or masonry_browse %}
 {% set search_channel_label = browse_channels.get(query.channel, '') %}
-{% set search_placeholder = '搜尋圖集' if query.channel == 'album' else '搜尋影片' if query.channel == 'video' else '搜尋 ' ~ search_channel_label if search_channel_label else '搜尋' ~ collection.label ~ '內的資源' if collection else '空格分隔關鍵字，雙引號搜尋片語' %}
+{% set search_placeholder = '搜尋圖集' if query.channel == 'album' else '搜尋影片' if query.channel == 'video' else '搜尋 ' ~ search_channel_label if search_channel_label else '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋收藏' if mixed_browse else '空格分隔關鍵字，雙引號搜尋片語' %}
 {% import 'components/_search_suggestions.html' as suggestions %}
 <div class="catalog-toolbar">
-  <div class="workbench-search-home" data-workbench-search-home></div>
-  <form id="navigator-query" class="gallery-query navigator-query" method="get" {% if query.album_reading %}action="{{ url_for('catalog.navigator_page') }}"{% endif %} role="search" aria-label="{{ '搜尋漫畫／圖集' if query.album_reading else '收藏搜尋與篩選' }}">
+  <form id="navigator-query" class="gallery-query navigator-query" method="get" {% if query.album_reading %}action="{{ url_for('catalog.navigator_page') }}"{% endif %} role="search" aria-label="{{ search_placeholder if compact_search else '搜尋漫畫／圖集' if query.album_reading else '收藏搜尋與篩選' }}">
     {% for key, value in search_fields %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-    {% if video_browse %}<input type="hidden" name="view" data-video-browse-view value="{{ view }}"{% if view == 'grid' %} disabled{% endif %}>{% endif %}
+    <input type="hidden" name="view" data-browse-view-input value="{{ view }}"{% if not video_browse %} data-reset-list{% endif %}{% if view == ('masonry' if masonry_browse else 'grid') or (view == 'list' and not video_browse) %} disabled{% endif %}>
     {{ presentation_fields() }}
     {% if not query.album_reading %}
       {% if current_context and current_context.named %}<input type="hidden" name="context" value="{{ request.args.get('context') }}">{% endif %}
@@ -18,15 +18,17 @@
     {% endif %}
     {% if collection %}<label class="collection-search-label" for="navigator-q">集合內搜尋</label>{% endif %}
     <div class="gallery-search-field">
-      <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+      {% if not compact_search %}<svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>{% endif %}
       {% if not collection %}<label class="sr-only" for="navigator-q">{{ '搜尋' ~ search_channel_label if search_channel_label else '搜尋目前收藏' }}</label>{% endif %}
       <input id="navigator-q" aria-describedby="{{ 'collection-heading ' if collection else '' }}navigator-search-help" type="search" name="q" value="{{ '' if query.album_reading else query.q }}" placeholder="{{ search_placeholder }}" autocomplete="off" {{ suggestions.input_attributes('navigator-search-suggestions') }}>
       {{ suggestions.panel('navigator-search-suggestions') }}
-      <span class="sr-only" id="navigator-search-help">每個條件都要符合。用雙引號搜尋片語。輸入 tag:、country: 或 person: 後，用方向鍵與 Enter 選取候選。</span>
+      <span class="sr-only" id="navigator-search-help">{% if compact_search %}輸入關鍵字後按 Enter 搜尋。{% else %}每個條件都要符合。用雙引號搜尋片語。輸入 tag:、country: 或 person: 後，用方向鍵與 Enter 選取候選。{% endif %}</span>
     </div>
-    <button class="action-button primary" type="submit">搜尋</button>
-    {% if media_scope_options %}{% include 'components/_media_scope_picker.html' %}{% endif %}
-    {% include 'components/_search_syntax.html' %}
-    {% if not collection and query.channel not in browse_media_channels %}{% include 'components/_catalog_media_select.html' %}{% endif %}
+    {% if compact_search %}
+    <button class="action-button" type="submit" aria-label="搜尋"><svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button>
+    {% else %}<button class="action-button primary" type="submit">搜尋</button>{% endif %}
+    {% if browse_scope_options %}{% include 'components/_browse_scope_picker.html' %}{% endif %}
+    {% if not compact_search %}{% include 'components/_search_syntax.html' %}{% endif %}
+    {% if not collection and not mixed_browse and query.channel not in browse_media_channels %}{% include 'components/_catalog_media_select.html' %}{% endif %}
   </form>
 </div>

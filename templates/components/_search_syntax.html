@@ -1,7 +1,7 @@
 {% macro search_example(query) -%}
-  <button type="button" class="search-syntax-example" data-search-example="{{ query }}" aria-label="帶入範例 {{ query }}"><code>{{ query }}</code></button>
+  <button type="button"{% if mixed_browse %} form="navigator-query"{% endif %} class="search-syntax-example" data-search-example="{{ query }}" aria-label="帶入範例 {{ query }}"><code>{{ query }}</code></button>
 {%- endmacro %}
-<details class="search-syntax compact-menu">
+<details class="search-syntax{% if not mixed_browse %} compact-menu{% endif %}">
   <summary>搜尋語法</summary>
   <div class="search-syntax-panel compact-menu-panel">
     <p>點選範例帶入搜尋框，編輯後即可送出。</p>

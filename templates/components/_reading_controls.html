@@ -1,11 +1,15 @@
 {% if album_reader and album_detail %}
 <section class="album-reading-actions" aria-label="圖集閱讀進度" data-album-reader='{{ album_reader|tojson }}'>
   {% if album_reader.pages and browse.total and query.item_type != 'video' %}
-  <button type="button" class="action-button primary" data-album-start>從第一張看</button>
-  <a class="action-button" data-album-resume href="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_return_url, open_viewer=1)|ui_href }}"{% if not album_reader.progress or album_reader.progress.member_id not in album_reader.pages %} hidden{% endif %}>繼續看</a>
+  <button type="button" class="action-button primary" data-album-start>
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>從第一張看</button>
+  <a class="action-button" data-album-resume href="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_return_url, open_viewer=1)|ui_href }}"{% if not album_reader.progress or album_reader.progress.member_id not in album_reader.pages %} hidden{% endif %}>
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg>繼續看</a>
   {% endif %}
   <span data-reading-status role="status">{% if album_reader.progress %}{{ '已讀完' if album_reader.progress.completed else '上次看到第 ' ~ (album_reader.progress.position|int) ~ '／' ~ (album_reader.progress.duration|int) ~ ' 頁' }}{% endif %}</span>
-  {% if album_reader.pages %}<button type="button" class="action-button album-mark-complete" data-reading-complete>{{ '標記未讀完' if album_reader.progress and album_reader.progress.completed else '標記讀完' }}</button>{% endif %}
+  {% if album_reader.pages %}<button type="button" class="action-button album-mark-complete" data-reading-complete>
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+    <span>{{ '標記未讀完' if album_reader.progress and album_reader.progress.completed else '標記讀完' }}</span></button>{% endif %}
 </section>
 {% elif album_reader %}
 <section class="reading-controls" aria-label="圖集閱讀進度" data-album-reader='{{ album_reader|tojson }}'>

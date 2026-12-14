@@ -3,6 +3,7 @@
 from dataclasses import replace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from src.flowinone.web.browse_urls import safe_browse_return
 from flask import abort, request
 from werkzeug.datastructures import MultiDict
 
@@ -12,28 +13,30 @@ from src.flowinone.catalog.presentation import visible_items
 from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.reading import ReadingService
 from src.flowinone.catalog.query_params import query_from_params
-from .browse_channels import VIDEO_WATCH_ENDPOINTS
-from .browse_modes import apply_mode_preference
-from .browse_sources import apply_source_preference
+from .browse_modes import apply_mode_preference, current_mode, mode_for_url, with_browse_mode
+from .browse_sources import explicit_sources
 from .database import request_database
 
 
 def browse_return() -> str | None:
     # Keep one original browse destination; never nest detail URLs in return_to.
-    from .ui import safe_browse_return
-
     return safe_browse_return(request.values.get("return_to"))
 
 
-def detail_query() -> CatalogQuery:
-    target = urlsplit(browse_return() or "")
+def detail_query(*, inherit_browse=True) -> CatalogQuery:
+    target = urlsplit((browse_return() if inherit_browse else None) or "")
     is_catalog = target.path.rstrip("/") == "/navigator" or target.path.startswith("/albums/")
-    args = MultiDict(parse_qsl(target.query)) if is_catalog else request.args
+    original = MultiDict(parse_qsl(target.query))
+    args = original if is_catalog else request.args
     try:
         query = replace(query_from_params(args), cursor="", limit=48)
-        if request.endpoint in VIDEO_WATCH_ENDPOINTS and ('source' in args or 'sources' in args):
-            return apply_mode_preference(query)
-        return apply_source_preference(query)
+        if inherit_browse:
+            query = replace(query, mode=current_mode())
+        selected = explicit_sources()
+        sources = selected if is_catalog else (() if selected else explicit_sources(original))
+        if sources:
+            query = replace(query, sources=sources)
+        return apply_mode_preference(query)
     except ValueError:
         abort(400, description="瀏覽條件格式不正確。")
 
@@ -41,13 +44,17 @@ def detail_query() -> CatalogQuery:
 def with_browse_return(url: str) -> str:
     target = urlsplit(url)
     return_to = browse_return()
-    if not return_to or target.scheme or target.netloc:
+    if target.scheme or target.netloc:
         return url
     if not target.path.startswith(("/image/", "/video/", "/EAGLE_image/", "/EAGLE_video/", "/resources/", "/navigator/")):
         return url
+    if not return_to:
+        return with_browse_mode(url, current_mode())
     pairs = [(key, value) for key, value in parse_qsl(target.query) if key != "return_to"]
     pairs.append(("return_to", return_to))
-    return urlunsplit(target._replace(query=urlencode(pairs)))
+    destination = urlunsplit(target._replace(query=urlencode(pairs)))
+    mode = current_mode()
+    return with_browse_mode(destination, mode) if mode != mode_for_url(return_to) else destination
 
 
 def related_for_origin(source_kind: str, source_key: str, limit: int | None = None, *, local_source=None) -> list[dict]:

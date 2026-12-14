@@ -1,5 +1,5 @@
 <article class="home-collection" data-home-section="{{ shelf_name }}">
-  <a class="collection-card" data-collection="{{ entry.key }}" data-home-entry="{{ entry.key }}" href="{{ url_for('catalog.collection_entry', collection_key=entry.key, presentation='works') }}">
+  <a class="collection-card" data-collection="{{ entry.key }}" data-home-entry="{{ entry.key }}" href="{{ url_for('catalog.collection_entry', collection_key=entry.key, presentation='works',source=browse_explicit_sources) }}">
     {% set covers = cover_map.get(entry.key, []) %}
     <div class="collection-cover home-cover{% if covers|length > 1 %} has-collage{% endif %}">
       {% if covers %}{% for cover in covers %}<img src="{{ cover.url }}" alt="" width="480" height="320" loading="{{ 'eager' if shelf_name == 'featured' and loop.first else 'lazy' }}" decoding="async" data-home-thumbnail>{% endfor %}
@@ -12,7 +12,7 @@
     </div>
   </a>
   <details class="home-collection-actions compact-menu"><summary aria-label="整理集合：{{ entry.label }}">{{ '已置頂' if entry.pinned else '整理' }}</summary><div class="compact-menu-panel">
-    <form method="post" action="{{ url_for('catalog.home_collection_options',key=entry.key) }}" data-home-action><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}"><button type="submit" name="action" value="{{ 'unpin' if entry.pinned else 'pin' }}">{{ '取消置頂' if entry.pinned else '置頂於首頁' }}</button><button type="submit" name="action" value="hide">不再推薦這個集合</button>{% if entry.key.startswith('auto-') %}<button type="submit" name="action" value="save">保存為智慧集合</button>{% endif %}</form>
-    <a href="{{ url_for('catalog.home_collection_options',key=entry.key) }}">選擇封面與調整順序</a>
+    <form method="post" action="{{ url_for('catalog.home_collection_options',key=entry.key,source=browse_explicit_sources) }}" data-home-action><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}"><button type="submit" name="action" value="{{ 'unpin' if entry.pinned else 'pin' }}">{{ '取消置頂' if entry.pinned else '置頂於首頁' }}</button><button type="submit" name="action" value="hide">不再推薦這個集合</button>{% if entry.key.startswith('auto-') %}<button type="submit" name="action" value="save">保存為智慧集合</button>{% endif %}</form>
+    <a href="{{ url_for('catalog.home_collection_options',key=entry.key,source=browse_explicit_sources) }}">選擇封面與調整順序</a>
   </div></details>
 </article>

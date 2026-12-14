@@ -1,7 +1,7 @@
 """Atomic personal-state operations on a bounded inventory selection."""
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 from .user_state import write_user_action, user_state_transaction
 
 ACTIONS = {"favorite": "加入最愛", "unfavorite": "移除最愛", "hide": "隱藏收藏",

@@ -2,17 +2,17 @@
 {% for node in nodes %}
 <div class="workbench-folder-node" data-folder-node data-folder-key="{{ node.key }}" data-folder-search="{{ node.search }}">
   {% if node.children or node.load_url %}<details data-folder-branch {% if node.load_url %}data-folder-load="{{ node.load_url }}"{% endif %} {% if node.expanded %}open{% endif %}>
-    <summary><a class="workbench-folder-link" href="{{ node.url }}" title="{{ node.search }}" {% if node.active %}aria-current="page"{% endif %}><span>{{ node.name }}</span><small>{{ node.count }}</small></a></summary>
+    <summary><a class="workbench-folder-link" href="{{ node.url }}" title="{{ node.display_path or node.search }}" {% if node.active %}aria-current="page"{% endif %}><span>{{ node.name }}</span><small>{{ node.count }}</small></a></summary>
     <div class="workbench-folder-children">{{ folder_nodes(node.children) }}</div>
   </details>
-  {% else %}<a class="workbench-folder-link" href="{{ node.url }}" title="{{ node.search }}" {% if node.active %}aria-current="page"{% endif %}><span>{{ node.name }}</span><small>{{ node.count }}</small></a>{% endif %}
+  {% else %}<a class="workbench-folder-link" href="{{ node.url }}" title="{{ node.display_path or node.search }}" {% if node.active %}aria-current="page"{% endif %}><span>{{ node.name }}</span><small>{{ node.count }}</small></a>{% endif %}
   {% if node.available is defined and not node.available %}<small class="workbench-sidebar-note">素材路徑目前無法使用</small>{% endif %}
 </div>
 {% endfor %}
 {% endmacro %}
-<section class="workbench-folders" data-folder-section="{{ section.key }}" aria-labelledby="workbench-{{ section.key }}-title">
-    <div class="workbench-folders-heading"><h2 id="workbench-{{ section.key }}-title">{{ section.label }}</h2><span>含子資料夾</span></div>
+<details open class="workbench-folders" data-folder-section="{{ section.key }}" aria-labelledby="workbench-{{ section.key }}-title">
+    <summary class="workbench-folders-heading" id="workbench-{{ section.key }}-title">{{ section.label }}<span>含子資料夾</span></summary>
     {% if section.note %}<p class="workbench-sidebar-note">{{ section.note }}</p>{% endif %}
     <div class="workbench-folder-tree">{{ folder_nodes(section.nodes) }}</div>
     {% if not section.nodes and not section.note %}<p class="workbench-sidebar-note">{{ '目前沒有包含' ~ browse_channel_label ~ '的資料夾。' if browse_channel else '尚無資料夾，請檢查來源與同步。' }}</p>{% endif %}
-  </section>
+  </details>

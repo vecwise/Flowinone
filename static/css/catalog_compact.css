@@ -59,10 +59,6 @@ details:not([open]) > .compact-menu-panel { display: none; }
 .search-suggestion-status { margin: 0; padding: 6px 9px; color: var(--fo-muted-text); }
 .search-suggestion-status:empty { padding: 0; }
 .app-settings { flex-shrink: 0; }
-.app-settings .ui-toolbar { display: grid; padding: 0; border: 0; background: transparent; }
-.app-settings .ui-picker { justify-content: space-between; }
-.app-settings .ui-picker label { flex-shrink: 0; white-space: nowrap; }
-.app-settings .ui-picker select { flex: 1; width: 0; }
 .compact-menu-panel .global-source-bar {
   display: flex; flex-wrap: wrap; min-height: 0; gap: 8px; margin-top: 8px; padding: 8px 0;
   border: 0; background: transparent;
@@ -109,13 +105,12 @@ html[data-ui] .navigator-page .gallery-results-heading { align-items: center; ga
 .catalog-result-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; min-width: 0; }
 html[data-ui] .catalog-result-title h1 { margin: 0; color: var(--fo-text); font-size: 1.25rem; line-height: 1.4; }
 html[data-ui] .catalog-result-title h2 { margin: 0; color: var(--fo-muted-text); font-size: .85rem; font-weight: 450; white-space: nowrap; }
-.navigator-page .browse-display-controls { flex-shrink: 0; gap: 8px; }
+.navigator-page .browse-display-controls { gap: 8px; }
 .catalog-sort { display: flex; align-items: center; gap: 6px; margin: 0; }
 .catalog-sort select { min-height: 36px; padding: 6px 10px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); cursor: pointer; font: inherit; font-size: .85rem; }
 .catalog-reshuffle { font-size: .8rem; color: var(--fo-primary); }
 html[data-ui] .navigator-page .navigator-view-switch button { min-height: 36px; padding: 6px 10px; }
 .catalog-result-options .compact-menu-panel { width: 320px; }
-.catalog-result-options .gallery-columns-control { justify-self: start; }
 .catalog-result-options .browse-shape-control { display: flex; align-items: center; justify-content: space-between; }
 .catalog-result-options .browse-shape-control select { width: auto; }
 .catalog-result-options .current-context-controls { display: grid; }

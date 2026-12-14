@@ -152,14 +152,19 @@ class BookmarkRecommendationIndex:
 
     def __init__(self, conn, query):
         items, urls = {}, {}
+        from .modes import ModeService, bookmark_membership, folder_pattern
+        predicate, params = 'i.browse_mode=:mode', {'mode':query.mode}
+        if query.mode == 'music':
+            predicate = "i.browse_mode='non-h' AND " + bookmark_membership()
+            params = {'bookmark_group':folder_pattern(ModeService._folders(conn)['music'])}
         for row in conn.execute(text(f"""
             SELECT i.id,i.title,i.original_url,o.original_url AS url
             FROM catalog_origins o CROSS JOIN catalog_items i ON i.id=o.catalog_item_id
             LEFT JOIN item_user_state s ON s.catalog_item_id=i.id
             WHERE o.source_kind='bookmarks' AND o.stale=0 AND {origin_archive_sql('o', query.archive)}
-              AND i.is_deleted=0 AND i.browse_mode=:mode AND COALESCE(s.hidden,0)=0
+              AND i.is_deleted=0 AND {predicate} AND COALESCE(s.hidden,0)=0
             ORDER BY i.captured_at DESC,i.id,o.last_seen_at DESC,o.id
-        """), {'mode': query.mode}):
+        """), params):
             items.setdefault(row.id, row)
             if row.url:
                 urls.setdefault(row.id, row.url)
@@ -296,7 +301,7 @@ def related_bookmarks(catalog, item_id, context, limit):
             item = catalog.get(match.item_id)
         except LookupError:
             continue
-        if not item['hidden'] and item['browse_mode'] == context.mode:
+        if not item['hidden'] and item['browse_mode'] == ('non-h' if context.mode == 'music' else context.mode):
             output.append({**item, 'relation_type': 'bookmark_related', 'score': match.similarity,
                            'reason': {'kind': match.kind, 'evidence': match.evidence},
                            'recommendation_reason': match.reason})

@@ -1,10 +1,12 @@
-(function initializeWorkbenchSidebar(global) {
+window.FlowinoneSidebar.mount = function mount(url, refresh, shortcuts) {
   'use strict';
+  const global = window;
   const root = global.document;
+  const expansionKey = 'flowinone-folder-expansion:' + root.body.dataset.browseMode;
   const sidebar = root?.querySelector('.workbench-sidebar');
   if (!sidebar) return;
   let saved = {};
-  try { saved = JSON.parse(global.sessionStorage.getItem('flowinone-folder-expansion') || '{}'); } catch (_) {}
+  try { saved = JSON.parse(global.sessionStorage.getItem(expansionKey) || '{}'); } catch (_) {}
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
   const search = sidebar.querySelector('[data-workbench-folder-search]');
   let beforeSearch = null;
@@ -27,6 +29,7 @@
     const outer = root.createElement('div'); outer.className='workbench-folder-node';
     outer.dataset.folderNode=''; outer.dataset.folderKey=node.key; outer.dataset.folderSearch=node.search;
     const link=root.createElement('a'); link.className='workbench-folder-link'; link.href=node.url;
+    link.title=node.display_path || node.path || node.name;
     if(node.active) link.setAttribute('aria-current','page');
     const name=root.createElement('span'); name.textContent=node.name;
     const count=root.createElement('small'); count.textContent=node.count; link.append(name,count);
@@ -43,7 +46,7 @@
   }
   async function load(branch) {
     if (!branch.open || !branch.dataset.folderLoad || branch.dataset.loaded || branch.dataset.loading
-      || root.documentElement.dataset.ui !== 'workbench' || search?.value) return;
+      || search?.value) return;
     branch.dataset.loading='1'; branch.setAttribute('aria-busy','true');
     const content=branch.querySelector(':scope > .workbench-folder-children');
     try {
@@ -51,7 +54,7 @@
       if(!response.ok) throw new Error(data.error || '無法載入資料夾');
       content.replaceChildren(...data.nodes.map(render));
       if (!data.nodes.length) {const empty=root.createElement('p');empty.className='workbench-sidebar-note';empty.textContent='沒有子資料夾';content.append(empty);}
-      branch.dataset.loaded='1'; bind(content);
+      branch.dataset.loaded='1'; bind(content); refresh();
     } catch(error) {
       let message=content.querySelector('[data-folder-error]');
       if(!message){message=root.createElement('p');message.dataset.folderError='';message.className='workbench-sidebar-note';content.append(message);}
@@ -66,20 +69,29 @@
       branch.addEventListener('toggle',()=>{
         if(!search?.value) {
           saved[key]=branch.open;
-          try{global.sessionStorage.setItem('flowinone-folder-expansion',JSON.stringify(saved));}catch(_){}
+          try{global.sessionStorage.setItem(expansionKey,JSON.stringify(saved));}catch(_){}
         }
         void load(branch);
       });
       void load(branch);
     });
   }
+  const eager = [...sidebar.querySelectorAll('[data-folder-section]')];
+  for (const section of eager) {
+    const key = 'section:' + section.dataset.folderSection;
+    if (!section.querySelector('[aria-current]') && Object.hasOwn(saved, key)) section.open = saved[key];
+    section.addEventListener('toggle', () => {
+      if (search?.value) return;
+      saved[key] = section.open;
+      try { global.sessionStorage.setItem(expansionKey, JSON.stringify(saved)); } catch {}
+    });
+  }
   const deferred = [...sidebar.querySelectorAll('[data-workbench-folder-section]')];
   function fetchFragment(fragment) {
-    return global.fetch(global.location.href, {headers: {'X-Flowinone-Fragment': fragment}});
+    return global.fetch(url, {headers: {'X-Flowinone-Fragment': fragment}});
   }
   async function loadSection(section) {
-    if (root.documentElement.dataset.ui !== 'workbench'
-      || !section.open || section.dataset.loaded || section.dataset.loading) return;
+    if (!section.open || section.dataset.loaded || section.dataset.loading) return;
     const content = section.querySelector('[data-workbench-folder-content]');
     section.dataset.loading = '1';
     section.setAttribute('aria-busy', 'true');
@@ -94,7 +106,7 @@
       rendered.querySelector('.workbench-folders-heading').remove();
       content.replaceChildren(...rendered.childNodes);
       section.dataset.loaded = '1';
-      bind(content);
+      bind(content); refresh();
       if (search?.value) filter();
     } catch (_) {
       content.textContent = '無法載入資料夾。收合後再展開可重試。';
@@ -104,13 +116,23 @@
     }
   }
   deferred.forEach(section => {
-    section.addEventListener('toggle', () => { void loadSection(section); });
+    const source = section.dataset.workbenchFolderSection;
+    const key = 'section:' + source;
+    if (saved[key] || shortcuts.some(id => id.startsWith(source)) ||
+        (source === 'eagle' && document.querySelector('#app-sidebar').dataset.folderId)) section.open = true;
+    section.addEventListener('toggle', () => {
+      if (!search?.value) {
+        saved[key] = section.open;
+        try { global.sessionStorage.setItem(expansionKey, JSON.stringify(saved)); } catch {}
+      }
+      void loadSection(section);
+    });
     void loadSection(section);
   });
   if (deferred.length && sidebar.querySelector('[data-workbench-range-count][hidden]')) {
     let countsRequested = false;
     const fillCounts = async () => {
-      if (countsRequested || root.documentElement.dataset.ui !== 'workbench') return;
+      if (countsRequested) return;
       countsRequested = true;
       try {
         const response = await fetchFragment('sidebar-counts');
@@ -125,14 +147,11 @@
       } catch (_) { countsRequested = false; }
     };
     if (global.requestIdleCallback) global.requestIdleCallback(fillCounts);
-    else global.addEventListener('load', fillCounts, {once: true});
-    root.addEventListener('flowinone:ui-changed', fillCounts);
+    else void fillCounts();
   }
-  root.addEventListener('flowinone:ui-changed', () => deferred.forEach(section => { void loadSection(section); }));
   search?.addEventListener('input', () => {
-    if (search.value.trim()) deferred.forEach(section => { section.open = true; });
+    if (search.value.trim()) [...eager, ...deferred].forEach(section => { section.open = true; });
     filter();
   });
-  root.addEventListener('flowinone:ui-changed',()=>branches().forEach(branch=>{void load(branch);}));
   bind(sidebar);
-}(window));
+};

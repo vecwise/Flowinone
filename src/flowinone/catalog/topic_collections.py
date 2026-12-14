@@ -8,7 +8,7 @@ from unicodedata import normalize
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 from .aliases import AliasMap, normalized
 from .bookmark_archive import origin_archive_sql
 from .browse import CATALOG_BROWSE_CACHE_COMPONENT, CatalogService

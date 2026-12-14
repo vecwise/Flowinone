@@ -26,6 +26,6 @@ def video_option(item, mode):
             'label': '原站播放' if original else '影片詳情'}
 
 
-def video_watch_url(item_id, mode, return_to):
+def video_watch_url(item_id, mode, return_to, *, sources=None):
     return ui_href(url_for('catalog.video_watch', item_id=item_id,
-                           mode=mode or None, return_to=return_to or None))
+                           mode=mode or None, source=sources, return_to=return_to or None))

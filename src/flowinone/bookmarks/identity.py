@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import text
 
 from src.flowinone.resource_library.canonical import normalize_resource_url
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 
 def stable_id(value: str) -> str:

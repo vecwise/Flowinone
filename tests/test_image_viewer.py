@@ -20,7 +20,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def image_library(tmp_path, monkeypatch):
+def image_library(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
         'eagle': True, 'chrome': False, 'youtube': False, 'db': False})
     monkeypatch.setattr(CatalogService, '_eagle_allowed', lambda self: True)
@@ -85,7 +85,7 @@ def test_sequence_has_exact_filtered_paged_order(image_library, sort, reverse):
     assert set(expected) == {ids[f'page-{index:02d}'] for index in range(14)}
 
 
-def test_sequence_endpoint_source_cookie_and_reader_context(image_library):
+def test_sequence_endpoint_source_filter_and_reader_context(image_library):
     app, db, ids = image_library
     client = app.test_client()
     root = '/navigator/?q=Design&tags=landscape&source=eagle&sort=title&reverse=1&seed=19'
@@ -98,8 +98,7 @@ def test_sequence_endpoint_source_cookie_and_reader_context(image_library):
     assert response.json['scope'] == context['scope']
     assert response.json['ids'][0] == ids['page-13']
     assert response.json['ids'][-1] == ids['page-00']
-    client.set_cookie('flowinone_browse_sources', 'bookmarks')
-    assert client.get(context['sequence_url']).json['ids'] == []
+    assert client.get(context['sequence_url'].replace('source=eagle', 'source=bookmarks')).json['ids'] == []
     for unsafe in ('https://example.test/navigator/', '//example.test/navigator/', '/api/catalog/items'):
         page = BeautifulSoup(client.get('/EAGLE_image/page-02/', query_string={'return_to': unsafe}).data, 'html.parser')
         context = json.loads(page.select_one('[data-image-viewer]')['data-image-viewer'])
@@ -204,6 +203,11 @@ def test_zoom_arrows_and_escape_keep_appended_scope(image_library, width, ui):
             search.fill('Draft')
             current_url = page.url
             search.press('ArrowRight')
+            page.locator('#sidebar-toggle').click()
+            playwright.expect(page.locator('#sidebar-shade')).to_be_visible()
+            page.keyboard.press('Escape')
+            playwright.expect(page.locator('#app-sidebar')).to_be_hidden()
+            playwright.expect(search).to_have_value('Draft')
             assert page.url == current_url
             page.locator('[data-image-fit]').focus()
             if capture:

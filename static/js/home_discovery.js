@@ -14,6 +14,11 @@
   };
   if (root) {
     const scope = root.dataset.homeScope;
+    const params = new URLSearchParams(location.search);
+    if (scope.startsWith("h:") && !location.pathname.endsWith("/collections/") &&
+        !params.get("q")?.trim() && !params.get("kind")) {
+      import("./home_layout.js").catch(() => document.getElementById("home-layout")?.remove());
+    }
     let selected = null;
     const save = () => {
       const state = { url: location.pathname + location.search, scroll: window.scrollY,
@@ -58,7 +63,7 @@
       image.addEventListener('error', fallback);
       if (image.complete && image.naturalWidth === 0) fallback();
     });
-    root.querySelector('.home-search')?.addEventListener('submit', (event) => {
+    document.querySelector('.home-search')?.addEventListener('submit', (event) => {
       event.currentTarget.setAttribute('aria-busy', 'true');
       event.currentTarget.querySelector('button').textContent = '搜尋中…';
     });

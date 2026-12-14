@@ -34,53 +34,22 @@ def test_every_variant_renders_all_three_families_and_version_comparison(ui_app,
         page = BeautifulSoup(response.data, "html.parser")
         assert page.html["data-ui"] == variant
         assert page.select_one(f'main[data-page-family="{family}"]')
-        assert page.select_one(f'[data-ui-select] option[value="{variant}"][selected]')
-        assert all(len(select.select('option')) == len(UI_KEYS) for select in page.select('[data-ui-select]'))
+        assert not page.select('[data-ui-select], [data-ui-lab-entry]')
         assert f"ui={variant}" in page.select_one('.nav-links a')["href"]
-        assert page.select_one('script[src="/static/js/ui_switcher.js"]')
-        if family == "browse":
-            assert page.select_one('[data-gallery-detail] [data-ui-select]') is None
-            assert page.select_one('.app-settings [data-ui-select]')
+        assert page.select_one('script[src="/static/js/legacy_urls.js"]')
+        assert page.select_one('#sidebar-toggle[aria-controls=app-sidebar]')
+        assert len(page.select('#app-sidebar')) == 1
+        assert urlsplit(page.select_one('a.app-settings')["href"]).path == '/library/'
+        assert not page.select('.app-settings summary, .nav-links a[href^="/library/"]')
 
 
-def test_lab_has_fair_comparison_links_and_preserves_original_page(ui_app):
+def test_ui_lab_is_retired(ui_app):
     client = ui_app.test_client()
-    resource = client.post("/api/resources", json={
-        "url": "https://example.com/lab", "title": "Lab sample", "enqueue": False,
-    }).get_json()["resource"]
-    original = "/navigator/?source=local&source=bookmarks&tags=設計&tags=UX&seed=123#item-one"
-    page = BeautifulSoup(client.get("/ui-lab/", query_string={"return_to": original}).data, "html.parser")
-    assert page.select_one('main[data-page-family="manage"]')
-    assert len(page.select('[data-ui-candidate]')) == len(UI_KEYS)
-    assert len(page.select('[data-ui-scenario]')) == len(UI_KEYS) * 3
-    for family in ("browse", "detail", "manage"):
-        targets = [urlsplit(link["href"]) for link in page.select(f'[data-ui-scenario="{family}"]')]
-        assert len({target.path for target in targets}) == 1
-        assert {parse_qs(target.query)["ui"][0] for target in targets} == UI_KEYS
-        if family == "detail":
-            assert targets[0].path == resource["detail_url"]
-    for link in page.select('.ui-lab-try-current'):
-        destination = urlsplit(link["href"])
-        assert destination.path == "/navigator/"
-        assert destination.fragment == "item-one"
-        assert parse_qs(destination.query)["source"] == ["local", "bookmarks"]
-        assert parse_qs(destination.query)["tags"] == ["設計", "UX"]
-        assert parse_qs(destination.query)["seed"] == ["123"]
-    home = BeautifulSoup(client.get("/", follow_redirects=True).data, "html.parser")
-    assert home.select_one('.app-settings a[data-ui-lab-entry]')
-    empty_client = ui_app.test_client()
-    for unsafe in ("//evil.example/", "https://evil.example/", "/api/catalog/items", "/serve_image/a.jpg"):
-        rejected = BeautifulSoup(empty_client.get("/ui-lab/", query_string={"return_to": unsafe}).data, "html.parser")
-        assert rejected.select_one('[data-ui-lab-return]')["href"] == "/navigator/?scope=all"
-
-
-def test_lab_empty_data_reports_missing_detail_and_invalid_variant_uses_baseline(ui_app):
-    client = ui_app.test_client()
-    page = BeautifulSoup(client.get("/ui-lab/?ui=unknown").data, "html.parser")
-    assert page.html["data-ui"] == "baseline"
-    assert "目前沒有可用詳情樣本" in page.get_text()
-    assert len(page.select('a[data-ui-scenario="detail"]')) == len(UI_KEYS)
-    assert "準備詳情樣本" in page.select_one('a[data-ui-scenario="detail"]').get_text()
+    assert client.get('/ui-lab/').status_code == 404
+    for path in ['/library/', '/route-guide/', '/home/', '/navigator/']:
+        page = BeautifulSoup(client.get(path).data, "html.parser")
+        assert not page.select('[href*="ui-lab"], [data-ui-select], [data-ui-candidate]')
+    assert not any(rule.rule == '/ui-lab/' for rule in ui_app.url_map.iter_rules())
 
 
 def test_ui_does_not_change_catalog_query_or_api_and_survives_redirects(ui_app):

@@ -1,4 +1,4 @@
-  <details class="navigator-theme-entry compact-menu">
+  <details class="navigator-theme-entry{% if not video_browse and not masonry_browse %} compact-menu{% endif %}">
     <summary>主題／常用</summary>
     <div class="compact-menu-panel">
     <div data-fragment-part="topics">{% include 'components/_catalog_topic_list.html' %}</div>

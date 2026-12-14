@@ -1,11 +1,15 @@
     {% set filter_form = 'navigator-query' %}
-    <details class="navigator-advanced compact-menu">
+    <details class="navigator-advanced{% if not masonry_browse %} compact-menu{% endif %}">
       <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}</summary>
       <div class="compact-menu-panel catalog-filter-panel">
-      <details class="catalog-source-picker">
+      {% if masonry_browse %}
+      {% include 'components/_catalog_context.html' %}
+      <div data-fragment-part="explore">{% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}</div>
+      {% endif %}
+      {% if not nav_entry or nav_entry.show_sources %}<details class="catalog-source-picker">
         <summary>來源：{{ source_summary }} <small>記住並套用至後續瀏覽</small></summary>
         {% include 'components/_browse_sources.html' %}
-      </details>
+      </details>{% endif %}
       {% if video_duration_presets %}
       <nav class="video-duration-filters" aria-label="影片片長">
         {% for preset in video_duration_presets %}

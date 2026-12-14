@@ -8,7 +8,7 @@ from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import ResourceDatabase
 
 
-def test_inventory_folds_only_visible_parents_and_never_writes(tmp_path):
+def test_inventory_folds_only_visible_parents_and_never_writes(tmp_path, automatic_eagle):
     path = tmp_path / 'inventory.sqlite3'
     db = ResourceDatabase(path)
     sync = CatalogSyncService(db)

@@ -170,7 +170,7 @@ def test_renderer_metadata_tags_and_job_retry(resource_service):
     job = queue.queue("fetch_metadata", resource_id=resource_id, payload={"url": "https://example.com"})
     claimed = queue.claim("test-owner")
     assert [row["id"] for row in claimed] == [job["id"]]
-    assert queue.fail(job["id"], "temporary") == "retry"
+    assert queue.fail(job["id"], "temporary", owner=claimed[0]["lease_owner"]) == "retry"
 
 
 def test_resource_edits_refresh_catalog_after_commit(resource_service):
@@ -248,3 +248,56 @@ def test_find_similar_uses_explainable_tag_and_type_overlap(resource_service):
     resource_service.replace_tags(second["id"], ["knowledge-base"])
     similar = resource_service.repository.find_similar(first["id"])
     assert similar[0]["id"] == second["id"]
+
+
+def test_import_retries_failed_projection_without_duplicate_jobs(resource_service, tmp_path, monkeypatch):
+    from src.flowinone.catalog.sync import CatalogSyncService
+
+    path = tmp_path / 'bookmarks.html'
+    path.write_text('<DL><DT><A HREF="https://example.org/retry">Retry</A></DL>', encoding='utf-8')
+    service = resource_service
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise RuntimeError('synthetic projection failure')
+        patch.setattr(CatalogSyncService, '_sync_resources', fail)
+        with pytest.raises(RuntimeError, match='Catalog'):
+            service.import_file_if_changed(path)
+    assert CatalogService(service.database).count() == 0
+    jobs = service.jobs.counts()
+    assert jobs['pending'] > 0
+    assert service.import_file_if_changed(path)['changed']
+    assert CatalogService(service.database).count() == 1
+    assert service.jobs.counts() == jobs
+    assert not service.import_file_if_changed(path)['changed']
+
+
+def test_import_never_marks_replacement_as_processed(resource_service, tmp_path, monkeypatch):
+    path = tmp_path / 'bookmarks.html'
+    path.write_text('<DL><DT><A HREF="https://example.org/first">First</A></DL>', encoding='utf-8')
+    original = resource_service.import_records
+
+    def replace_after_read(*args, **kwargs):
+        path.write_text('<DL><DT><A HREF="https://example.org/second">Second</A></DL>', encoding='utf-8')
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(resource_service, 'import_records', replace_after_read)
+        resource_service.import_file(path, enqueue=False)
+    assert resource_service.import_file_if_changed(path, enqueue=False)['changed']
+    assert CatalogService(resource_service.database).count() == 2
+
+
+def test_single_resource_projection_uses_binding_index(resource_service):
+    from sqlalchemy import event
+
+    db = resource_service.database
+    plans = []
+
+    @event.listens_for(db.engine, 'before_cursor_execute')
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if 'FROM bookmark_bindings b JOIN catalog_items i' in statement:
+            plans.extend(row[3] for row in conn.connection.driver_connection.execute(
+                'EXPLAIN QUERY PLAN ' + statement, parameters))
+
+    resource_service.create_url('https://example.org/one', enqueue=False)
+    assert any('idx_bookmark_binding_resource' in step for step in plans), plans

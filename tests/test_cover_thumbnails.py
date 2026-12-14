@@ -117,7 +117,8 @@ def test_local_folder_pages_use_index_and_only_list_the_open_directory(covers, m
     thumbnail.unlink()
     for cover in (board_cover, indexed_cover):
         response = client.get(cover)
-        assert response.status_code == 200 and response.mimetype == "image/svg+xml"
+        assert response.mimetype == "image/jpeg"
+        assert response.data == indexed_image.read_bytes()
     assert listed == [root, board]
 
 
@@ -162,7 +163,8 @@ def test_search_and_source_grid_request_existing_thumbnails(covers, source, grid
     app = covers[0]
     original, thumbnail = covers[image_index]
     client = app.test_client()
-    search = client.get(f"/navigator/?q=Cover&source={source}&scope=all")
+    mode = 'h' if source == 'eagle' else 'non-h'
+    search = client.get(f"/navigator/?q=Cover&source={source}&scope=all&mode={mode}")
     grid_response = client.get(grid)
     assert search.status_code == grid_response.status_code == 200
 
@@ -180,7 +182,41 @@ def test_search_and_source_grid_request_existing_thumbnails(covers, source, grid
     thumbnail.unlink()
     for card in cards:
         response = client.get(card.select_one(".gallery-card-media img")["src"])
-        assert response.mimetype == "image/svg+xml"
+        assert response.mimetype == "image/jpeg"
+        assert response.data == original.read_bytes()
+
+
+def test_external_folder_links_reach_native_files_and_posters(covers, monkeypatch):
+    """Follow rendered links on each OS, including drive letters and URL punctuation."""
+    app, (original, _), _ = covers
+    root = original.parent.parent
+    folder = root / '#影片 收藏'
+    photo = folder / '封面 #1+2.jpg'
+    thumbnail = _photo(photo)
+    clip = folder / '片段 #3+4.mp4'
+    clip.write_bytes(b'local-video')
+    poster = folder / '片段 #3+4_thumbnail.png'
+    Image.new('RGB', (80, 45), 'blue').save(poster)
+    for module in (config, fs_media):
+        monkeypatch.setattr(module, 'DB_route_internal', str(root.parent / 'other'))
+    item_db.update_item_database(str(root))
+    client = app.test_client()
+    listing = client.get('/folders/?src=external')
+    link = _card(listing, folder.name).select_one('.gallery-card-media')['href']
+    gallery = client.get(link, follow_redirects=True)
+    assert gallery.status_code == 200
+    for media, preview, selector in (
+        (photo, thumbnail, '[data-viewer-image]'),
+        (clip, poster, '.video-watch-stage video'),
+    ):
+        card = _card(gallery, media.name)
+        cover = client.get(card.select_one('.gallery-card-media img')['src'])
+        assert cover.status_code == 200 and cover.data == preview.read_bytes()
+        detail = client.get(card.select_one('h3 a')['href'], follow_redirects=True)
+        assert detail.status_code == 200
+        src = BeautifulSoup(detail.data, 'html.parser').select_one(selector)['src']
+        response = client.get(src, follow_redirects=True)
+        assert response.status_code == 200 and response.data == media.read_bytes()
 
 
 def test_gallery_missing_cover_is_generated_by_worker(covers, monkeypatch, tmp_path):
@@ -194,7 +230,8 @@ def test_gallery_missing_cover_is_generated_by_worker(covers, monkeypatch, tmp_p
     url = _build_thumbnail_route(original, fallback_to_original=False)
     for _ in range(2):
         response = client.get(url)
-        assert response.mimetype == 'image/svg+xml'
+        assert response.mimetype == 'image/jpeg'
+        assert response.data == original.read_bytes()
         assert response.cache_control.max_age == 0
     db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
     queue = JobQueue(db)
@@ -205,8 +242,8 @@ def test_gallery_missing_cover_is_generated_by_worker(covers, monkeypatch, tmp_p
     assert len(response.data) < original.stat().st_size
     assert not queue.list_active('catalog_image_thumbnail')
 
-    Image.new('RGB', (900, 1600), 'red').save(original)
-    assert client.get(url).mimetype == 'image/svg+xml'
+    Image.new('RGB', (900, 1601), 'red').save(original)
+    assert client.get(url).mimetype == 'image/jpeg'
     assert ResourceWorker(db).run_until_idle() == 1
     assert client.get(url).mimetype == 'image/webp'
 
@@ -245,6 +282,7 @@ def test_eagle_album_prefers_native_cover_then_cache_then_small_original(covers,
     assert response.mimetype == 'image/jpeg'
     assert response.data == original.read_bytes()
     assert response.cache_control.max_age == 0
+    assert 'Server-Timing' not in response.headers
     db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
     queue = JobQueue(db)
     assert not queue.list_active('catalog_image_thumbnail')
@@ -254,14 +292,18 @@ def test_eagle_album_prefers_native_cover_then_cache_then_small_original(covers,
     assert response.mimetype == 'image/svg+xml'
     assert response.headers['Server-Timing'] == 'album-thumbnail-pending'
     job, = queue.list_active('catalog_image_thumbnail')
-    assert queue.fail(job['id'], 'unreadable image') == 'retry'
-    assert queue.fail(job['id'], 'unreadable image') == 'failed'
+    queue.claim('first')
+    assert queue.fail(job['id'], 'unreadable image', owner='first') == 'retry'
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE processing_jobs SET run_after='2000-01-01' WHERE id=?", (job['id'],))
+    queue.claim('second')
+    assert queue.fail(job['id'], 'unreadable image', owner='second') == 'failed'
     assert 'Server-Timing' not in client.head(urls[0]).headers
     assert not queue.list_active('catalog_image_thumbnail')
 
 
 @pytest.mark.parametrize(('dimensions', 'minimum_bytes'), [((900, 1601), 0), ((900, 1200), 256 * 1024 + 1)])
-def test_eagle_album_queues_original_above_either_limit(covers, monkeypatch, tmp_path, dimensions, minimum_bytes):
+def test_eagle_album_displays_large_original_while_its_cover_is_queued(covers, monkeypatch, tmp_path, dimensions, minimum_bytes):
     from src.flowinone.resource_library.jobs import JobQueue
     from src.flowinone.resource_library.worker import ResourceWorker
 
@@ -278,9 +320,8 @@ def test_eagle_album_queues_original_above_either_limit(covers, monkeypatch, tmp
     url = _build_thumbnail_route(original) + '?fallback=album'
     for method in (client.get, client.head):
         response = method(url)
-        assert response.mimetype == 'image/svg+xml'
+        assert response.mimetype == 'image/jpeg'
         assert response.cache_control.max_age == 0
-        assert response.cache_control.no_store
         assert response.headers['Server-Timing'] == 'album-thumbnail-pending'
     db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
     queue = JobQueue(db)
@@ -289,8 +330,61 @@ def test_eagle_album_queues_original_above_either_limit(covers, monkeypatch, tmp
     response = client.get(url)
     assert response.mimetype == 'image/webp'
     assert 'Server-Timing' not in response.headers
+    response = client.head(url)
+    assert response.mimetype == 'image/webp'
+    assert 'Server-Timing' not in response.headers
+    response = client.get(url.partition('?')[0], query_string={'fallback': 'album', 'thumbnail_version': response.headers['ETag']})
+    assert response.mimetype == 'image/webp'
     assert len(response.data) < original.stat().st_size
     assert not queue.list_active('catalog_image_thumbnail')
+
+
+def test_eagle_stream_and_legacy_cover_find_renamed_original(covers, monkeypatch):
+    app, _, (original, sidecar) = covers
+    legacy_url = _build_thumbnail_route(original, fallback_to_original=False)
+    renamed = original.with_name('Renamed #100%.jpg')
+    original.rename(renamed)
+    sidecar.unlink()
+    monkeypatch.setattr(eagle_integration.EG, 'EAGLE_list_items', lambda **_: {
+        'status': 'success', 'data': [{'id': 'eagle-photo', 'name': original.stem,
+                                      'fileName': renamed.name, 'ext': 'jpg'}],
+    })
+
+    client = app.test_client()
+    page = client.get('/EAGLE_stream/')
+    cover = _card(page, original.stem).select_one('.gallery-card-media img')['src']
+    assert cover == _build_thumbnail_route(renamed, fallback_to_original=False)
+    for url in (cover, legacy_url):
+        response = client.get(url)
+        assert response.mimetype == 'image/jpeg'
+        assert response.data == renamed.read_bytes()
+
+
+def test_video_first_request_can_generate_and_reuse_a_poster(covers, monkeypatch, tmp_path):
+    import shutil
+    import subprocess
+
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        pytest.skip('ffmpeg is required to generate a video cover')
+    app, (original, _), _ = covers
+    monkeypatch.setenv('FLOWINONE_DATA_DIR', str(tmp_path / 'data'))
+    folder = original.parent.parent / 'Video only'
+    indexed = folder / '#Indexed'
+    indexed.mkdir(parents=True)
+    clip = indexed / 'clip.mp4'
+    subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x48:d=0.2',
+                    '-c:v', 'mpeg4', str(clip)], check=True, timeout=10)
+    monkeypatch.setattr(item_db, '_generate_video_thumbnail', lambda _: None)
+    item_db.update_item_database(str(folder.parent))
+    client = app.test_client()
+    cover = _build_thumbnail_route(clip)
+    folder_card = _card(client.get('/folders/?src=external'), folder.name)
+    assert folder_card.select_one('.gallery-card-media img')['src'].split('?')[0] == cover
+    response = client.get(cover)
+    assert response.mimetype == 'image/jpeg'
+    assert list((tmp_path / 'data').rglob('*.jpg'))
+    assert client.get(cover, headers={'If-None-Match': response.headers['ETag']}).status_code == 304
 
 
 def test_cover_route_uses_video_poster_and_ignores_out_of_root_symlinks(covers, tmp_path):
@@ -363,6 +457,10 @@ def test_eagle_folder_covers_respect_custom_cover_visibility_and_descendants(cov
         assert_cover(page, folder, key)
     assert_cover(client.get('/EAGLE_folder/parent/?mode=non-h'), 'Child', 'child-cover')
     assert len(requests) == 1
+    child = BeautifulSoup(client.get('/EAGLE_folder/child/?mode=non-h').data, 'html.parser')
+    assert [link['href'] for link in child.select('nav[aria-label="管理路徑"] a')] == [
+        '/EAGLE_folders/', '/EAGLE_folder/parent/',
+    ]
 
     CatalogService(database).record_event(assets['preferred'][0], 'hide')
     assert_cover(client.get('/EAGLE_folders/?mode=non-h'), 'Manual', 'auto')

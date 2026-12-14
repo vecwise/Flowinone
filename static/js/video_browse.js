@@ -86,6 +86,52 @@
   const watch = document.querySelector('[data-video-watch]');
   if (!watch) return;
 
+  const related = watch.querySelector('[data-video-recommendations]');
+  const more = related?.querySelector('[data-video-related-more]');
+  if (more) {
+    const grid = related.querySelector('#video-related-cards');
+    const status = related.querySelector('[data-video-related-status]');
+    const cardSelector = '[data-related-item]';
+    const label = more.textContent;
+    let loading = false;
+
+    more.addEventListener('click', async event => {
+      if (loading) { event.preventDefault(); return; }
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      loading = true;
+      more.setAttribute('aria-disabled', 'true');
+      more.textContent = '載入中…';
+      grid.setAttribute('aria-busy', 'true');
+      status.textContent = '';
+      try {
+        const response = await fetch(more.href, {headers: {'X-Flowinone-Fragment': 'video-related'}});
+        if (!response.ok) throw new Error();
+        const template = document.createElement('template');
+        template.innerHTML = await response.text();
+        const batch = template.content.querySelector('[data-browse-fragment="video-related"]');
+        if (!batch || batch.dataset.fragmentScope !== grid.dataset.fragmentScope) throw new Error();
+        const existing = [...grid.querySelectorAll(cardSelector)];
+        const seen = new Set(existing.map(card => card.dataset.relatedItem));
+        const cards = [...batch.querySelectorAll(cardSelector)].filter(card => !seen.has(card.dataset.relatedItem));
+        const next = template.content.querySelector('[data-video-related-more]');
+        const focused = document.activeElement === more;
+        grid.append(...cards);
+        if (next) more.setAttribute('href', next.getAttribute('href'));
+        else more.parentElement.remove();
+        if (focused) (cards[0] || (next ? null : existing.at(-1)))?.focus();
+        document.dispatchEvent(new CustomEvent('flowinone:fragment-loaded', {detail: related}));
+      } catch (_) {
+        status.textContent = '載入失敗，請再試一次。';
+      } finally {
+        grid.removeAttribute('aria-busy');
+        more.removeAttribute('aria-disabled');
+        more.textContent = label;
+        loading = false;
+      }
+    });
+  }
+
   const playlist = watch.querySelector('[data-video-playlist-cards]');
   const current = playlist?.querySelector('[aria-current="true"]');
   if (current) {

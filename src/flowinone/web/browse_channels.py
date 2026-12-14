@@ -1,6 +1,7 @@
 """Page-local browse channels, including a detail's original Navigator context."""
 from urllib.parse import parse_qs, urlsplit
 
+from src.flowinone.web.browse_urls import safe_browse_return
 from flask import request, url_for
 from src.flowinone.catalog.channels import CHANNEL_LABELS, MEDIA_CHANNELS
 
@@ -9,7 +10,6 @@ VIDEO_WATCH_ENDPOINTS = frozenset({'catalog.video_watch', 'media.view_video', 'e
 
 
 def navigator_return(args):
-    from .ui import safe_browse_return
     return safe_browse_return(args.get('return_to', [''])[0])
 
 

@@ -73,8 +73,17 @@ html[data-ui] .detail-page.media-reading-page {
 .detail-recommendation-cover { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--fo-muted); }
 .detail-recommendation-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .detail-recommendation-cover > span { position: absolute; right: 8px; bottom: 8px; padding: 3px 7px; border-radius: 4px; background: rgb(10 12 14 / .82); color: #fff; font-size: .72rem; }
-.detail-recommendation h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 12px 0 4px; font-size: .95rem; font-weight: 650; line-height: 1.5; overflow-wrap: anywhere; }
+.detail-recommendation h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 12px 0 4px; font-size: .95rem; font-weight: normal; line-height: 1.5; overflow-wrap: anywhere; }
 .detail-recommendation > p { margin: 0; color: var(--fo-muted-text); font-size: .8rem; line-height: 1.6; overflow-wrap: anywhere; }
 .detail-recommendation:hover h3 { color: var(--fo-primary); text-decoration: underline; text-underline-offset: 3px; }
 .media-reading-page :is(a, button, summary):focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 4px; }
 .detail-recommendations-empty { grid-column: 1 / -1; padding: 24px 0; margin: 0; color: var(--fo-muted-text); line-height: 1.7; }
+
+.video-face-candidates section + section { margin-top: 1rem; }
+.video-face-candidates h2 { margin: 0; font-size: .9rem; }
+.video-face-works, .video-face-times { list-style: none; margin: 0; padding: 0; }
+.video-face-works > li { padding: .7rem 0; border-bottom: 1px solid var(--fo-border); }
+.video-face-title { overflow-wrap: anywhere; }
+.video-face-times { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-top: .35rem; }
+.video-face-times > li { display: flex; gap: .35rem; }
+.video-face-times .action-button { min-width: 0; padding: .22rem .5rem; font-size: .8rem; font-variant-numeric: tabular-nums; }

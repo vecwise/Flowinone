@@ -2,6 +2,7 @@
 
 import sqlite3
 import threading
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import event
@@ -178,3 +179,55 @@ def test_non_contention_database_errors_are_not_retried(tmp_path, monkeypatch):
     with pytest.raises(sqlite3.OperationalError, match='no such table'):
         worker.run_until_idle()
     worker.database.dispose()
+
+
+@pytest.mark.parametrize('outcome', ['complete', 'fail'])
+def test_late_worker_cannot_overwrite_reclaimed_job(tmp_path, monkeypatch, outcome):
+    from src.flowinone.resource_library.service import ResourceService
+
+    worker = ResourceWorker(ResourceDatabase(tmp_path / 'worker.db'))
+    queue = worker.queue
+    try:
+        service = ResourceService(worker.database, link_thumbnail_cache=False)
+        resource = service.create_url('https://example.org/lease', enqueue=False)['resource']
+        job = queue.queue('fetch_metadata', resource_id=resource['id'])
+        old = queue.claim('first')[0]
+        with worker.database.write_transaction() as conn:
+            conn.exec_driver_sql("UPDATE processing_jobs SET lease_expires_at='2000-01-01'")
+        current = queue.claim('second')[0]
+
+        def finish(claimed):
+            if outcome == 'fail':
+                raise RuntimeError('late failure')
+
+        monkeypatch.setattr(worker.enrichment, 'process_job', finish)
+        worker._process(old)
+        assert service.repository.get(resource['id'])['enrichment_status'] == resource['enrichment_status']
+        row = queue.get(job['id'])
+        assert (row['status'], row['lease_owner'], row['attempts']) == ('running', current['lease_owner'], 0)
+    finally:
+        worker.database.dispose()
+
+
+def test_worker_renews_live_claims_and_fences_same_process_retries(tmp_path):
+    worker, job = make_worker(tmp_path)
+    queue = worker.queue
+    try:
+        old, = worker._claim(1)
+        short_lease = (datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat()
+        with worker.database.write_transaction() as conn:
+            conn.exec_driver_sql("UPDATE processing_jobs SET lease_expires_at=?", (short_lease,))
+        worker._heartbeat([old])
+        assert queue.get(job['id'])['lease_expires_at'] > short_lease
+        assert not worker._claim(1)
+        with worker.database.write_transaction() as conn:
+            conn.exec_driver_sql("UPDATE processing_jobs SET lease_expires_at='2000-01-01'")
+        worker._last_heartbeat = 0
+        worker._heartbeat([old])
+        assert not queue.complete(job['id'], owner=old['lease_owner'])
+        current, = worker._claim(1)
+        assert current['lease_owner'] != old['lease_owner']
+        assert queue.fail(job['id'], 'late', owner=old['lease_owner']) == 'lost'
+        assert queue.complete(job['id'], owner=current['lease_owner'])
+    finally:
+        worker.database.dispose()

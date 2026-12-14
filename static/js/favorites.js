@@ -27,6 +27,8 @@
       button.setAttribute('aria-pressed', String(favorite));
       button.setAttribute('aria-label', `${favorite ? '移出我的最愛' : '加入我的最愛'}：${favoriteTitle}`);
       button.querySelector('[data-favorite-label]').textContent = label;
+      const menuLabel = button.closest('.gallery-card')?.querySelector('[data-card-favorite] span');
+      if (menuLabel) menuLabel.textContent = label;
       button.title = label;
       status.textContent = favorite ? `已加入我的最愛：${favoriteTitle}` : `已從我的最愛移除：${favoriteTitle}`;
     } catch {

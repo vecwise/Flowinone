@@ -12,11 +12,11 @@ function harness({storage = new Map(), response = {ok: true, json: async () => (
   const media = element({querySelector: () => select});
   const form = element({querySelector: (s) => s === '#navigator-q' ? search : fixedMedia ? null : media});
   media.parentNode = form;
-  const header = element(), home = element(), slot = element();
+  const header = element(), slot = element();
   const feedback = element({hidden: true}), message = element(), undo = element(), dismiss = element();
   const page = {dataset: {navigatorQuery: 'signature', navigatorQueryPayload: JSON.stringify({sources: ['bookmarks'], ...query})}};
   const selectors = {'[data-navigator-query-payload]': page, '#navigator-query': form,
-    '[data-workbench-search]': header, '[data-workbench-search-home]': home, '[data-workbench-media-slot]': slot,
+    '[data-workbench-search]': header, '[data-workbench-media-slot]': slot,
     '[data-bookmark-archive-feedback]': feedback, '[data-bookmark-archive-message]': message,
     '[data-bookmark-archive-undo]': undo, '[data-bookmark-archive-dismiss]': dismiss};
   const root = element({documentElement: {dataset: {ui: 'workbench'}}, querySelector: (s) => selectors[s], querySelectorAll: () => []});
@@ -25,31 +25,29 @@ function harness({storage = new Map(), response = {ok: true, json: async () => (
     sessionStorage: {getItem: (k) => storage.has(k) ? storage.get(k) : null, setItem: (k,v) => storage.set(k,v), removeItem: (k) => storage.delete(k)},
     fetch: async (...args) => { calls.push(args); return response; }};
   vm.runInNewContext(script, {window});
-  return {root, window, form, media, select, header, home, slot, search, feedback, message, undo, dismiss, storage, calls};
+  return {root, window, form, media, select, header, slot, search, feedback, message, undo, dismiss, storage, calls};
 }
 
-test('switching UI moves the same search form and media selector, preserving an unsent draft', () => {
+test('the header uses the existing search form and media selector, preserving an unsent draft', () => {
   const h = harness();
   assert.equal(h.form.parentNode, h.header);
   assert.equal(h.media.parentNode, h.slot);
   assert.equal(h.select.form, 'navigator-query');
   h.root.documentElement.dataset.ui = 'baseline';
-  h.root.listeners['flowinone:ui-changed']();
-  assert.equal(h.form.parentNode, h.home);
-  assert.equal(h.media.parentNode, h.form);
-  assert.equal(h.select.form, undefined);
+  assert.equal(h.form.parentNode, h.header);
+  assert.equal(h.media.parentNode, h.slot);
+  assert.equal(h.select.form, 'navigator-query');
   assert.equal(h.search.value, 'draft text');
-  assert.equal(h.search.placeholder, 'original');
+  assert.equal(h.search.placeholder, '搜尋目前來源的收藏…');
 });
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
-for (const channel of ['video', 'album']) test(`${channel} channel keeps its search hint when switching UI without a type selector`, () => {
+for (const channel of ['video', 'album']) test(`${channel} channel keeps its search hint without a type selector`, () => {
   const h = harness({query: {channel}, fixedMedia: true});
   assert.equal(h.form.parentNode, h.header);
   assert.equal(h.search.placeholder, 'original');
   h.root.documentElement.dataset.ui = 'baseline';
-  h.root.listeners['flowinone:ui-changed']();
-  assert.equal(h.form.parentNode, h.home);
+  assert.equal(h.form.parentNode, h.header);
   assert.equal(h.search.placeholder, 'original');
   assert.equal(h.search.value, 'draft text');
 });

@@ -17,7 +17,9 @@
     try {
       const focused = sessionStorage.getItem('flowinone-source-shortcut-focus');
       sessionStorage.removeItem('flowinone-source-shortcut-focus');
-      buttons.find((button) => button.value === focused)?.focus({preventScroll: true});
+      const button = buttons.find((item) => item.value === focused);
+      const menu = shortcuts.closest?.('.channel-source-filter');
+      if (button) (menu?.querySelector('summary') || button).focus({preventScroll: true});
     } catch (_) { /* Storage is optional. */ }
   }
   const form = document.querySelector('[data-global-sources]');
@@ -73,7 +75,4 @@
     }
     target?.focus({preventScroll: true});
   } catch (_) { /* Native controls still work without storage. */ }
-  window.addEventListener('pageshow', (event) => {
-    if (event.persisted) window.location.reload();
-  });
 })();

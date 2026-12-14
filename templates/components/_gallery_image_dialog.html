@@ -1,0 +1,30 @@
+<dialog class="gallery-image-dialog" data-gallery-image-dialog
+        {% if album_detail %}data-sequence-url="{{ album_image_sequence_url }}"
+        data-focus-url="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_detail.back, rec=recommendation_visit.token if recommendation_visit else none)|ui_href if album_reader else '' }}"
+        data-image-url="{{ url_for('catalog.catalog_image_content', item_id='IMAGE_ID', source='eagle', mode=query.mode, channel='music' if query.mode == 'music' else 'album') }}"{% endif %}
+        aria-label="圖片檢視器">
+  <div class="gallery-image-toolbar">
+    <span data-gallery-image-position aria-live="polite"></span>
+    {% include 'components/_image_zoom_controls.html' %}
+    {% if album_detail %}<div class="gallery-image-continuation">
+      <a class="action-button primary" data-gallery-image-next-book hidden><span></span></a>
+      <button type="button" class="action-button" data-gallery-image-related hidden>看相關圖集</button>
+      {% if album_detail.topic_collections %}<button type="button" class="action-button" data-gallery-image-collections>查看主題 Collection</button>{% endif %}
+    </div>{% endif %}
+    <button type="button" class="action-button" data-gallery-image-close autofocus>關閉</button>
+  </div>
+  <div class="gallery-image-stage">
+    <button type="button" class="action-button" data-gallery-image-step="-1" aria-label="上一張" aria-keyshortcuts="ArrowLeft">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <div class="gallery-image-frame">
+      <div class="gallery-image-viewport" data-gallery-image-frame data-image-stage></div>
+      <p role="status" data-gallery-image-status hidden></p>
+    </div>
+    <button type="button" class="action-button" data-gallery-image-step="1" aria-label="下一張" aria-keyshortcuts="ArrowRight">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+</dialog>
+<script src="{{ url_for('static', filename='js/image_viewport.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gallery_image_dialog.js') }}"></script>

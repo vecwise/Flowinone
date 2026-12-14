@@ -16,11 +16,10 @@ from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.catalog.targets import BrowseTargetService
 from src.flowinone.resource_library.database import get_resource_database
-from src.flowinone.web.browse_sources import COOKIE_NAME
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch):
+def catalog(tmp_path, monkeypatch, automatic_eagle):
     signature = hashlib.sha256(b"library-A").hexdigest()
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: True)
     monkeypatch.setattr("src.flowinone.catalog.targets.get_eagle_catalog_folders",
@@ -123,11 +122,10 @@ def test_folder_membership_respects_stale_hidden_and_source_selection(catalog):
     _app, client, db, ids, targets = catalog
     service = CatalogService(db)
     assert service.list(CatalogQuery.create(target=targets["folder"], sources=["resources"]))["total_estimate"] == 0
-    client.set_cookie(COOKIE_NAME, "resources")
-    response = client.get(destination(targets["folder"]), follow_redirects=True)
+    response = client.get(destination(targets["folder"], source="resources"), follow_redirects=True)
     assert "目前來源未包含 EAGLE" in response.get_data(as_text=True)
     assert not BeautifulSoup(response.data, "html.parser").select("[data-navigator-item]")
-    entries = client.get(f"/api/catalog/items/{ids[0]}").json["browse_targets"]
+    entries = client.get(f"/api/catalog/items/{ids[0]}?source=resources").json["browse_targets"]
     assert not any(entry["kind"] == "eagle_folder" for entry in entries)
     with db.write_transaction() as conn:
         conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind='eagle' AND catalog_item_id=:id"), {"id": ids[0]})

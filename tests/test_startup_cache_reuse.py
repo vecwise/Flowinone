@@ -209,7 +209,7 @@ def test_home_warmup_defers_missing_entries_for_a_prepared_revision(discovery_li
     assert client.get('/home/h/').status_code == 200
 
 
-def test_video_visit_publishes_folder_caches_skipped_by_worker(discovery_library, monkeypatch):
+def test_video_visit_prepares_page_and_topics_without_folder_caches(discovery_library, monkeypatch):
     app, client, db, _ = discovery_library
     primary = CatalogQuery.create(mode='h', channel='video')
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
@@ -271,7 +271,7 @@ def test_video_visit_publishes_folder_caches_skipped_by_worker(discovery_library
     first, second = rendered
     assert [item['id'] for item in first['payload']['items']] == [item['id'] for item in second['payload']['items']]
     assert first['topics'] == second['topics']
-    assert first['explore_rows'] == second['explore_rows']
+    assert first['explore_rows'] == second['explore_rows'] == []
     assert 'tags' not in prepared_explore_fields
     assert home_cache.has(db, 'navigator:facets', page_context)
     assert home_cache.has(db, 'navigator:total', page_context)
@@ -286,9 +286,7 @@ def test_video_visit_publishes_folder_caches_skipped_by_worker(discovery_library
         if items := previews.get(tag['name']):
             ids = home_cache.load(db, 'navigator:page', catalog._navigator_cache_context(query))
             assert ids[:len(items)] == [item['id'] for item in items]
-    assert folder_cache_names() == {
-        'navigator:bookmark_roots', 'navigator:bookmark_tree', 'navigator:source_trees',
-    }
+    assert not folder_cache_names()
 
 
 def test_cold_video_cache_keeps_ids_for_larger_page_sizes(discovery_library):

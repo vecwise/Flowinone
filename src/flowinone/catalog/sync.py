@@ -20,7 +20,7 @@ from src.file_handler.local_changes import validate_paths
 from src.file_handler.media_cache import lookup_thumbnail_for_bookmark
 from src.flowinone.resource_library.canonical import normalize_resource_url
 from src.flowinone.resource_library.database import ResourceDatabase
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 from src.flowinone.bookmarks.auto_tags import refresh_bookmark_tags
 
 from .browse import CatalogService
@@ -270,10 +270,16 @@ class CatalogSyncService(EagleSyncMixin):
         imported_bookmarks = set()
         bound_resources = {}
         if registry_exists(conn):
-            bound_resources = {row["resource_id"]: dict(row) for row in conn.execute(text(
+            bindings = (
                 "SELECT b.resource_id,b.canonical_url,i.identity_key FROM bookmark_bindings b "
                 "JOIN catalog_items i ON i.id=b.catalog_item_id"
-            )).mappings()}
+            )
+            if resource_id:
+                bindings += " WHERE b.resource_id=:resource_id"
+            bound_resources = {
+                row["resource_id"]: row
+                for row in conn.execute(text(bindings), {"resource_id": resource_id}).mappings()
+            }
         for row in rows:
             identity, canonical = self._url_identity(row["canonical_url"])
             # Bound Resources and their Catalog rows move together. A stale
@@ -399,6 +405,7 @@ class CatalogSyncService(EagleSyncMixin):
                 source_key=str(row["item_id"]), item_type=str(row["item_type"]),
                 title=str(row.get("name") or "Untitled"), description=str(row.get("annotation") or ""), thumbnail_ref=str(row.get("thumbnail_route") or ""),
                 detail_uri=detail, source_path=relative,
+                original_url=str(row.get("source_url") or "") if row["item_type"] == "video" else "",
                 tags=[(tag, metadata_source) for tag in row.get("tags") or []], captured_at=str(row.get("updated_at") or ""),
                 metadata={"ext": row.get("ext"), "size_bytes": row.get("size_bytes"), "portable_uid": portable_uid or None, "metadata_provenance": metadata_source}, content_fingerprint=fingerprint,
             )

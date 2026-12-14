@@ -1,0 +1,21 @@
+<button type="button" class="action-button primary download-tray" data-download-tray hidden aria-haspopup="dialog"></button>
+<dialog class="bookmark-downloads" aria-labelledby="download-title" data-download-dialog>
+  <header>
+    <h2 id="download-title">下載書籤</h2>
+    <form method="dialog"><button type="submit" class="action-button">關閉</button></form>
+  </header>
+  <div class="action-row">
+    <label>儲存位置
+      <select data-download-destination>
+        <option value="eagle">Eagle 資料庫</option>
+        <option value="local">本機資料夾</option>
+      </select>
+    </label>
+    <button class="action-button" type="button" data-download-refresh>重新預覽</button>
+  </div>
+  <ul data-download-items></ul>
+  <footer>
+    <a class="action-button" href="http://127.0.0.1:8765/" target="_blank" rel="noopener noreferrer">開啟下載器 ↗</a>
+    <button class="action-button primary" type="button" data-download-submit disabled>加入下載佇列</button>
+  </footer>
+</dialog>

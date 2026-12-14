@@ -1,0 +1,30 @@
+<dialog id="quick-add" aria-labelledby="quick-add-title" data-create="{{ url_for('resource_library.api_resources_create') }}" data-import="{{ url_for('resource_library.api_import_chrome') }}">
+  <form>
+    <header><h2 id="quick-add-title">新增收藏</h2><button type="button" aria-label="關閉" data-close>×</button></header>
+    <fieldset>
+      <div class="add-methods" role="group" aria-label="新增方式">
+        {% for method, label in [('url','單一網址'), ('batch','批次貼上'), ('file','匯入檔案'), ('chrome','Chrome 同步')] %}
+        <button type="button" data-method="{{ method }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+        {% endfor %}
+      </div>
+      <section data-panel="url">
+        <label>網址<input type="url" name="url" placeholder="https://example.com" maxlength="4096" required autofocus></label>
+        <label>自訂標題（選填）<input name="title" maxlength="500"></label>
+      </section>
+      <section data-panel="batch" hidden>
+        <label>每行一個網址，最多 100 筆<textarea name="batch" rows="6" placeholder="https://example.com/article&#10;https://example.com/video" required disabled></textarea></label>
+      </section>
+      <section data-panel="file" hidden>
+        <label>書籤檔（HTML、JSON）或網址清單（TXT，最多 100 筆）<input type="file" name="file" accept=".html,.htm,.json,.txt" required disabled></label>
+      </section>
+      <section data-panel="chrome" hidden>讀取本機 Chrome 書籤，將網址匯入「新增網址」。不會修改瀏覽器書籤。</section>
+      <p role="status" aria-live="polite"></p>
+      <footer>
+        <a href="{{ url_for('resource_library.resource_index') }}">管理匯入</a>
+        <button type="button" class="action-button" data-refresh hidden>重新整理收藏</button>
+        <button class="action-button primary" type="submit">加入收藏</button>
+      </footer>
+    </fieldset>
+  </form>
+</dialog>
+<script src="{{ url_for('static', filename='js/quick_add.js') }}" defer></script>

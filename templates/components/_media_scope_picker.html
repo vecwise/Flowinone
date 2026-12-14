@@ -1,8 +1,0 @@
-<div id="media-browse-scope" class="media-scope-picker" role="group" aria-labelledby="media-browse-scope-label">
-  <span id="media-browse-scope-label">範圍</span>
-  <span class="media-scope-options">
-    {% for key, label in media_scope_options %}
-    <button type="submit" name="mode" value="{{ key }}" form="browse-mode-form" aria-pressed="{{ 'true' if browse_mode == key else 'false' }}"{% if browse_mode == key %} disabled{% endif %}>{{ label }}</button>
-    {% endfor %}
-  </span>
-</div>

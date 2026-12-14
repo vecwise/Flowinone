@@ -1,20 +1,31 @@
-{% set managing = request.endpoint in ['catalog.classification_settings', 'catalog.classification_settings_update', 'catalog.classification_edit', 'catalog.collection_settings', 'catalog.collection_editor', 'catalog.home_collection_settings', 'catalog.home_collection_options', 'catalog.mode_settings', 'catalog.preference_settings', 'catalog.media_review', 'catalog.series_preview', 'local.source_management', 'local.inventory_detail', 'local.collection_overview', 'local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
-{% set testing_routes = request.endpoint == 'local.route_guide' %}
-{% set testing_ui = request.endpoint == 'local.ui_lab' %}
+{% set managing = management is defined %}
 <nav class="app-nav{% if collection %} collection-nav{% endif %}" aria-label="主要導覽">
-  <a class="app-brand" href="{{ url_for('catalog.collection_home') }}" aria-label="Flowinone 首頁"><span class="app-brand-mark" aria-hidden="true">F</span><span><strong>Flowinone</strong><small>自己的收藏，接著逛</small></span></a>
+  {% set home_mode_param = browse_mode if browse_mode != 'non-h' else none %}
+  <button class="shell-icon" type="button" id="sidebar-toggle" aria-controls="app-sidebar" aria-expanded="false" aria-label="切換側欄" title="切換側欄 (⌘ / Ctrl + B)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+  </button>
+  <a class="app-brand" href="{{ url_for('catalog.collection_home', mode=home_mode_param) }}" aria-label="Flowinone 首頁"><img class="app-brand-mark" src="{{ url_for('static', filename='favicon.svg') }}" width="31" height="31" alt=""><span><strong>Flowinone</strong><small>自己的收藏，接著逛</small></span></a>
   <div class="nav-links">
     {% set on_home = request.endpoint in ['catalog.collection_home','catalog.collection_directory'] %}
-    <a class="{{ 'is-active' if on_home else '' }}" href="{{ url_for('catalog.collection_home') }}" {% if on_home %}aria-current="page"{% endif %}>首頁</a>
-    <a class="{{ 'is-active' if not on_home and not managing and not testing_routes and not testing_ui and not browse_channel else '' }}" href="{{ url_for('catalog.navigator_page', scope='all') }}" {% if not on_home and not managing and not testing_routes and not testing_ui and not browse_channel %}aria-current="page"{% endif %}>我的收藏</a>
-    {% for channel, label in browse_channels.items() %}<a class="{{ 'is-active' if browse_channel == channel else '' }}" href="{{ url_for('catalog.navigator_page', channel=channel) }}" {% if browse_channel == channel %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
-    <a class="{{ 'is-active' if managing else '' }}" href="{{ url_for('local.content_library') }}" {% if managing %}aria-current="page"{% endif %}>管理收藏</a>
+    <a class="{{ 'is-active' if on_home else '' }}" href="{{ url_for('catalog.collection_home', mode=home_mode_param) }}" {% if on_home %}aria-current="page"{% endif %}>首頁</a>
+    {% set selected_nav = nav_entry.key if nav_entry else (browse_channel or 'library') %}
+    {% for key, label, href in nav_links %}
+      {% set active = not on_home and not managing and selected_nav == key %}
+      <a href="{{ href|ui_href }}" data-entry="{{ key }}"{% if active %} class="is-active" aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
   </div>
-  {% if media_scope_options or (not scoped_browse_mode and not on_home and request.endpoint != 'catalog.navigator_page') %}
+  {% set mode_picker = not managing and (request.blueprint != 'eagle' or viewing) %}
+  {% if mode_picker and (browse_scope_options or (not browse_channel and not on_home and request.endpoint != 'catalog.navigator_page')) %}
     {% include 'components/_browse_mode_form.html' %}
   {% endif %}
-  {% if request.endpoint == 'catalog.navigator_page' and not collection %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
-  {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home', 'catalog.collection_directory'] %}
+  {% if video_browse or masonry_browse %}
+  {% include 'components/_catalog_filters.html' %}
+  {% elif request.endpoint == 'catalog.navigator_page' %}
+  <div class="workbench-header-search" data-workbench-search></div>
+  {% endif %}
+  {% if on_home %}
+    {% include 'components/_home_search.html' %}
+  {% elif request.endpoint != 'catalog.navigator_page' %}
   {% import 'components/_search_suggestions.html' as suggestions %}
   <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search">
     <label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label>
@@ -22,28 +33,17 @@
       <input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q" autocomplete="off" {{ suggestions.input_attributes('global-search-suggestions') }}>
       {{ suggestions.panel('global-search-suggestions') }}
     </div>
-    {% if browse_channel %}<input type="hidden" name="mode" value="{{ browse_mode }}">{% endif %}
+    <input type="hidden" name="mode" value="{{ browse_mode }}">
     <input type="hidden" name="scope" value="all">
     {% if album_detail and browse_mode == 'music' %}<input type="hidden" name="channel" value="music"><input type="hidden" name="media" value="album">
     {% elif browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}
     {% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}
-    <button type="submit">搜尋</button>
-    {% if media_scope_options %}{% include 'components/_media_scope_picker.html' %}{% endif %}
-    {% include 'components/_search_syntax.html' %}
+    <button type="submit" aria-label="搜尋"><svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button>
+    {% if mode_picker and browse_scope_options %}{% include 'components/_browse_scope_picker.html' %}{% endif %}
+    {% if not video_watch_surface and not album_grid_first and not album_single_page %}{% include 'components/_search_syntax.html' %}{% endif %}
   </form>
   {% endif %}
-  <details class="app-settings compact-menu">
-    <summary>設定</summary>
-    <div class="compact-menu-panel">
-      <h2>外觀</h2>
-      {% include 'components/_ui_switcher.html' %}
-      {% if (query is defined and query.album_reading) or request.endpoint not in ['catalog.navigator_page','catalog.collection_home','catalog.collection_directory'] %}
-      <h2>瀏覽來源</h2>{% include 'components/_browse_sources.html' %}
-      {% endif %}
-      <h2>開發工具</h2>
-      <a href="{{ url_for('catalog.mode_settings') }}">瀏覽模式與規則</a>
-      <a href="{{ url_for('local.route_guide') }}" {% if testing_routes %}aria-current="page"{% endif %}>頁面測試</a>
-      <a href="{{ url_for('local.ui_lab', return_to=lab_return_url if testing_ui else request.full_path.rstrip('?')) }}" data-ui-lab-entry {% if testing_ui %}aria-current="page"{% endif %}>UI Lab</a>
-    </div>
-  </details>
+  <a class="app-settings shell-icon" href="{{ url_for('local.content_library') }}" aria-label="設定與管理" title="設定與管理"{% if managing %} aria-current="page"{% endif %}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.3a1.75 1.75 0 0 1 3.4 0 2.6 2.6 0 0 0 3.87 1.6 1.75 1.75 0 0 1 2.41 2.41 2.6 2.6 0 0 0 1.6 3.87 1.75 1.75 0 0 1 0 3.4 2.6 2.6 0 0 0-1.6 3.87 1.75 1.75 0 0 1-2.41 2.41 2.6 2.6 0 0 0-3.87 1.6 1.75 1.75 0 0 1-3.4 0 2.6 2.6 0 0 0-3.87-1.6 1.75 1.75 0 0 1-2.41-2.41 2.6 2.6 0 0 0-1.6-3.87 1.75 1.75 0 0 1 0-3.4 2.6 2.6 0 0 0 1.6-3.87 1.75 1.75 0 0 1 2.41-2.41 2.6 2.6 0 0 0 3.87-1.6Z" transform="translate(1.2 .4) scale(.9)"/><circle cx="12" cy="12" r="3.4"/></svg>
+  </a>
 </nav>

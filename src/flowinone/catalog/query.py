@@ -20,7 +20,7 @@ CATALOG_SOURCES = ("local", "eagle", "bookmarks", "resources")
 CATALOG_FILTER_KEYS = frozenset({
     'q', 'tags', 'tag_mode', 'sources', 'scope', 'media', 'type', 'attribute', 'site_domain',
     'attribute_scope', 'country_mode', 'favorite', 'unviewed', 'archive',
-    'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder', 'presentation',
+    'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder', 'bookmark_group', 'presentation',
 })
 CATALOG_SORTS = (
     "newest", "recently_added", "relevance", "title", "random",
@@ -80,6 +80,7 @@ class CatalogQuery:
     item_type: str = ""
     media: str = ""
     site_domain: str = ""
+    bookmark_group: str = ""
     folder: str = ""
     target: str = ""
     tags: tuple[str, ...] = ()
@@ -177,6 +178,7 @@ class CatalogQuery:
             item_type=str(values.get("item_type") or values.get("type") or "").strip().lower()[:40],
             media=media if media in MEDIA_LABELS else "",
             site_domain=site_domain_filter(str(values.get('site_domain') or '')),
+            bookmark_group=str(values.get("bookmark_group") or "").strip()[:500],
             folder=str(values.get("folder") or "").strip()[:500],
             target=target,
             tags=tags,
@@ -206,7 +208,7 @@ class CatalogQuery:
 
     def has_filters(self) -> bool:
         """Whether membership has a real restriction, ignoring source order."""
-        return bool(self.q or self.tags or self.folder or self.target or self.media or self.item_type
+        return bool(self.q or self.tags or self.bookmark_group or self.folder or self.target or self.media or self.item_type
                     or self.attribute or self.site_domain or self.favorite or self.unviewed or self.archive == 'archived'
                     or self.duration_min is not None or self.duration_max is not None
                     or self.added_from or self.added_to or set(self.sources) != set(CATALOG_SOURCES)
@@ -243,6 +245,7 @@ class CatalogQuery:
             "type": self.item_type or None,
             **({"media": self.media} if self.media else {}),
             **({'site_domain': self.site_domain} if self.site_domain else {}),
+            **({"bookmark_group": self.bookmark_group} if self.bookmark_group else {}),
             "folder": self.folder or None,
             **({"target": self.target} if self.target else {}),
             "tags": list(self.tags),

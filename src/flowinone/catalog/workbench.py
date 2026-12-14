@@ -15,7 +15,7 @@ def local_load_url(query, root, path):
         [*_navigator_query_pairs(query), ('root',root), ('path',path)])
 
 
-def _mode_sql(database, mode, media=''):
+def _mode_sql(database, mode, media='', bookmark_group=''):
     clause, params = '1=1', {}
     if mode:
         from .modes import ModeService
@@ -24,20 +24,27 @@ def _mode_sql(database, mode, media=''):
         from .media import media_category_sql
         clause += f' AND ({media_category_sql(reviewed=True)})=:browse_media'
         params = {**params, 'browse_media': media}
+    if bookmark_group:
+        from .modes import folder_pattern
+        clause += " AND o.source_kind='bookmarks' AND json_extract(o.metadata_json,'$.folder_path') REGEXP :sidebar_group"
+        params['sidebar_group'] = folder_pattern(bookmark_group)
     return clause, params
 
 
-def library_counts(database, sources, *, eagle_allowed=True, mode='', media='', cached_only=False):
-    selected = [source for source in sources if source != 'eagle' or eagle_allowed]
+def library_counts(database, sources, *, eagle_allowed=True, mode='', media='', cached_only=False, bookmark_group=''):
+    selected = [source for source in sources if (source != 'eagle' or eagle_allowed)
+                and (mode != 'music' or source == 'bookmarks')]
     if not selected:
         return dict(all=0, favorites=0, unviewed=0, archived=0)
     cache_key = (CatalogService(database)._browse_revision(), selected, mode, media)
+    if bookmark_group:
+        cache_key += (bookmark_group,)
     cached = home_cache.load(database, 'navigator:sidebar_counts', cache_key)
     if cached is not None or cached_only:
         return cached or {}
     params = {f'source_{index}': source for index, source in enumerate(selected)}
     source_marks = ','.join(':'+key for key in params)
-    mode_clause, mode_params = _mode_sql(database, mode, media)
+    mode_clause, mode_params = _mode_sql(database, mode, media, bookmark_group)
     params.update(mode_params)
     active = origin_archive_sql('o')
     with database.engine.connect() as conn:
@@ -56,14 +63,16 @@ def library_counts(database, sources, *, eagle_allowed=True, mode='', media='', 
     return counts
 
 
-def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False, mode='', media=''):
+def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False, mode='', media='', bookmark_group=''):
     catalog = CatalogService(database)
     revision = catalog._browse_revision() if favorite or unviewed else catalog.catalog_revision()
     cache_context = revision, media, mode, archive, favorite, unviewed
+    if bookmark_group:
+        cache_context += (bookmark_group,)
     cached = home_cache.load(database, 'navigator:bookmark_tree', cache_context)
     if isinstance(cached, list):
         return cached
-    mode_clause, mode_params = _mode_sql(database, mode, media)
+    mode_clause, mode_params = _mode_sql(database, mode, media, bookmark_group)
     with database.engine.connect() as conn:
         rows = conn.execute(text(f"""
             WITH RECURSIVE paths AS (
@@ -105,6 +114,8 @@ def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed
 
 def source_folder_trees(database, query, *, eagle_allowed):
     """One indexed member scan, no recursive filesystem walk or per-folder API calls."""
+    if query.mode == 'music' or query.bookmark_group:
+        return [], [], False
     from urllib.parse import parse_qs, urlsplit
     from .folders import local_root, eagle_folders
     from src.file_handler.eagle_integration import _extract_folder_ids
@@ -218,27 +229,31 @@ def source_folder_trees(database, query, *, eagle_allowed):
 
 def sidebar_context(database, query, *, eagle_allowed, defer=False, section=None):
     from dataclasses import replace
-    from flask import request
+    from flask import request, url_for
+    from src.flowinone.web.browse_sources import explicit_sources
     from .blueprint import _navigator_url
     from .query import CatalogQuery
     media = query.channel if query.channel in MEDIA_CHANNELS else ''
     with home_cache.on_demand():
         counts = library_counts(database, query.sources, eagle_allowed=eagle_allowed, mode=query.mode,
-                                media=media, cached_only=defer) if section is None else {}
+                                media=media, cached_only=defer, bookmark_group=query.bookmark_group) if section is None else {}
     ranges = []
     selected = ('archived' if query.archive == 'archived' else 'favorites' if query.favorite else 'unviewed' if query.unviewed else 'all')
     for key, label, flags in [('all','全部' + CHANNEL_LABELS[media] if media else '全部收藏',{}), ('favorites','我的最愛',{'favorite':True}),
                               ('unviewed','尚未瀏覽',{'unviewed':True}), ('archived','已封存書籤',{'archive':'archived'})]:
-        destination = CatalogQuery.create(sources=query.sources, mode=query.mode, channel=query.channel, limit=query.limit, **flags)
+        destination = CatalogQuery.create(sources=query.sources, mode=query.mode, channel=query.channel, limit=query.limit, bookmark_group=query.bookmark_group, **flags)
         ranges.append({'key':key, 'label':label, 'count':counts.get(key), 'url':_navigator_url(destination),
                        'active': request.endpoint == 'catalog.navigator_page' and selected == key and not query.folder and not query.target})
     with home_cache.on_demand():
         bookmarks = bookmark_folder_tree(database, archive=query.archive, favorite=query.favorite, unviewed=query.unviewed,
-                                         mode=query.mode, media=media) if not defer and section in (None, 'bookmarks') and 'bookmarks' in query.sources else []
+                                         mode=query.mode, media=media, bookmark_group=query.bookmark_group) if not defer and section in (None, 'bookmarks') and 'bookmarks' in query.sources else []
         tree_query = replace(query, sources=(section,)) if section else query
         local, eagle, eagle_ready = source_folder_trees(
             database, tree_query, eagle_allowed=eagle_allowed,
         ) if not defer and section != 'bookmarks' else ([], [], False)
+
+    sources = explicit_sources()
+
     def decorate(nodes, source, ancestors=()):
         for node in nodes:
             if source == 'bookmarks':
@@ -250,8 +265,14 @@ def sidebar_context(database, query, *, eagle_allowed, defer=False, section=None
                 expanded = active
             values = query.public_dict()
             values.update(folder=node['path'] if source == 'bookmarks' else '', target='' if source == 'bookmarks' else node['key'], cursor='')
-            node.update(url=_navigator_url(CatalogQuery.create(**values)), active=active, expanded=expanded,
-                        search=' / '.join((*ancestors, node['name'])).casefold())
+            if source == 'eagle' and request.blueprint == 'eagle':
+                # Stay in the management tree instead of entering a mode-filtered gallery.
+                url = url_for('eagle.view_eagle_folder', eagle_folder_id=node['key'].split(':', 2)[2],
+                              source=sources)
+            else:
+                url = _navigator_url(CatalogQuery.create(**values))
+            path = ' / '.join((*ancestors, node['name']))
+            node.update(url=url, active=active, expanded=expanded, display_path=path, search=path.casefold())
             if source == 'local' and query.archive != 'archived':
                 node['load_url'] = local_load_url(query,node['root'],node['path'])
             decorate(node['children'], source, (*ancestors, node['name']))

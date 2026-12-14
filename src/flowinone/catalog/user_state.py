@@ -4,7 +4,7 @@ import json
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import new_id
+from src.flowinone.identifiers import new_id
 
 
 def write_user_action(conn, item_id, action, *, now, value=None, session_id=None, metadata=None):

@@ -47,7 +47,7 @@
 .gallery-card-body { gap: 4px; padding: 6px 8px; }
 .gallery-card h3 { min-height: 2.8em; }
 .gallery-card h3 a { -webkit-line-clamp: 2; }
-.gallery-card-source { min-height: 1.4em; white-space: nowrap; font-weight: 600; }
+.gallery-card-source { min-height: 1.4em; white-space: nowrap; }
 .gallery-card-source > :first-child { flex-shrink: 0; }
 .gallery-card-actions { position: absolute; top: 6px; right: 6px; left: 6px; display: flex; justify-content: end; align-items: start; gap: 4px; pointer-events: none; }
 .gallery-card-actions > * { pointer-events: auto; }
@@ -57,12 +57,12 @@
 .gallery-icon-button[aria-pressed="true"] svg { fill: currentColor; }
 .gallery-card-more > summary::-webkit-details-marker { display: none; }
 .gallery-icon-button:focus-visible, .gallery-card-more-actions :focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 3px; }
-.gallery-card-more-actions { position: absolute; top: 36px; right: 0; z-index: 1; width: min(320px, 100%); max-height: min(65vh, 520px); overflow: auto; padding: 12px; border: 1px solid var(--fo-border); border-radius: 8px; background: var(--fo-surface); color: var(--fo-text); box-shadow: var(--fo-shadow-md); }
-.gallery-card-more-actions .gallery-card-description, .gallery-card-more-actions .navigator-content-excerpt { display: block; font-size: .86rem; line-height: 1.6; }
-.gallery-card-more-actions .gallery-card-context { white-space: normal; overflow-wrap: anywhere; font-size: .8rem; }
-.gallery-card-more-actions .gallery-card-collection { max-width: none; white-space: normal; }
-.gallery-card-more-actions .gallery-card-open-count { margin: 0; }
-.gallery-card-more-actions .action-row { gap: 6px; }
+.gallery-card-more-actions { position: absolute; top: 36px; right: 0; z-index: 1; max-height: min(65vh, 520px); overflow: auto; border: 1px solid var(--fo-border); color: var(--fo-text); }
+[data-card-info] .gallery-card-description, [data-card-info] .navigator-content-excerpt { display: block; font-size: .86rem; line-height: 1.6; }
+[data-card-info] .gallery-card-context { white-space: normal; overflow-wrap: anywhere; font-size: .8rem; }
+[data-card-info] .gallery-card-collection { max-width: none; white-space: normal; }
+[data-card-info] .gallery-card-open-count { margin: 0; }
+[data-card-info]:not([hidden]) { display: grid; gap: 8px; margin-block: 12px; }
 .gallery-duration-badge { position: absolute; left: 8px; bottom: 8px; padding: 4px 6px; border-radius: 4px; background: #0f1210d1; color: white; font-size: .75rem; }
 .browse-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .browse-toolbar .gallery-search-field { flex: 1; min-width: min(100%, 220px); }
@@ -143,3 +143,87 @@ html[data-ui] .gallery-grid .gallery-card[data-media-category="image"] .gallery-
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* Keep the trigger anchored, with a separate, scrollable action panel. */
+.gallery-card-more[open] > summary.gallery-icon-button { outline: 2px solid var(--fo-primary); outline-offset: 2px; }
+.gallery-card-more > .gallery-card-more-actions {
+  width: 216px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  gap: 1px;
+  border-radius: 13px;
+  background: var(--fo-surface);
+  box-shadow: 0 8px 30px #0003;
+  overscroll-behavior: contain;
+}
+.gallery-card-more-actions > :is(button, a),
+.gallery-card-more-actions > form > button.action-button {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  width: 100%;
+  gap: 11px;
+  min-height: 34px;
+  padding: 7px 10px;
+  color: var(--fo-text);
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  font: inherit;
+  font-size: .845rem;
+  font-weight: 500;
+  text-decoration: none;
+  text-align: left;
+  cursor: pointer;
+}
+.gallery-card-more-actions > [hidden] { display: none; }
+.gallery-card-more-actions > :is(a,button):hover,
+.gallery-card-more-actions > form > button.action-button:hover { background: var(--fo-muted); }
+.gallery-card-more-actions > :is(a,button) svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+.gallery-card-more-actions .preference-feedback { display: flex; flex-wrap: wrap; gap: 4px; border-block: 1px solid var(--fo-border); padding: 6px 2px; margin: 4px 0; }
+.gallery-card-more-actions .preference-feedback button { flex: 1; font-size: .76rem; padding: 4px; }
+.gallery-card-more-actions > .card-hide { color: var(--fo-muted-text); }
+.gallery-card-more-actions > .card-trash { color: var(--fo-danger); }
+.gallery-card-more-actions > .card-trash:hover { background: var(--fo-accent-soft); }
+.gallery-card-more-actions .thumbnail-card-tools { padding: 0 8px; }
+.gallery-card-more-actions .thumbnail-card-tools button { font-size: .8rem; padding: 4px; min-height: 30px; }
+.gallery-card[hidden] { display: none !important; }
+.card-dialog {
+  width: min(520px, 80vw);
+  max-height: 80vh;
+  padding: 22px;
+  background: var(--fo-surface);
+  color: var(--fo-text);
+  border: 1px solid var(--fo-border);
+  border-radius: 18px;
+  box-shadow: 0 16px 64px #0004;
+  overflow-wrap: anywhere;
+}
+.card-dialog::backdrop { background: #08090b99; }
+.card-dialog h2 { margin: 0; font-size: 1.18rem; }
+.card-dialog header, .trash-dialog footer, .trash-target, .card-related { display: flex; align-items: center; gap: 12px; }
+.card-dialog header { justify-content: space-between; margin-bottom: 14px; }
+.card-dialog header button { border: 0; background: transparent; color: inherit; font-size: 1.4rem; cursor: pointer; }
+.card-dialog [data-card-content] > img { display: block; margin: auto; max-width: 100%; max-height: 48vh; border-radius: 10px; }
+.card-related { color: inherit; text-decoration: none; padding: 8px; border-radius: 8px; }
+.card-related:hover { background: var(--fo-muted); }
+.card-related img, .trash-target img { width: 72px; height: 64px; object-fit: cover; border-radius: 7px; }
+.trash-dialog { width: 406px; }
+.trash-target { margin-top: 18px; font-size: .95rem; }
+.trash-dialog p { font-size: .88rem; color: var(--fo-muted-text); line-height: 1.6; }
+.trash-dialog footer { justify-content: flex-end; margin-top: 20px; gap: 8px; }
+.trash-dialog .action-button { min-height: 36px; border-radius: 999px; font-size: .88rem; }
+.trash-dialog button[type=submit] { background: #bb302c; color: white; border: 0; }
+.trash-dialog button:disabled { cursor: wait; opacity: .55; }
+.card-notice:not([hidden]) {
+  display: flex; align-items: center; gap: 16px; position: fixed; z-index: 110;
+  bottom: 28px; left: 50%; transform: translateX(-50%); padding: 12px 18px;
+  border-radius: 12px; background: var(--fo-text); color: var(--fo-bg); box-shadow: var(--fo-shadow-md);
+}
+.card-notice button { cursor: pointer; text-decoration: underline; color: inherit; background: none; border: none; }

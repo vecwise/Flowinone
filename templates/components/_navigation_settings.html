@@ -1,0 +1,56 @@
+{% for category,message in get_flashed_messages(with_categories=true,category_filter=['nav-error','nav-ok']) %}
+<p role="{{ 'alert' if category=='nav-error' else 'status' }}" class="resource-alert">{{ message }}</p>
+{% endfor %}
+<section class="nav-config" aria-label="導覽入口">
+  <form method="post" id="nav-order">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="nav-row nav-legend"><span>順序</span><span>名稱</span><span>類型</span><span>來源</span><span>模式</span><span>排列</span></div>
+    <div id="nav-rows">
+    {% for row in rows %}
+      <div class="nav-row" draggable="true" data-key="{{ row.key }}">
+        <input type="hidden" name="order" value="{{ row.key }}">
+        <span class="move">⠿ <button type="button" data-step="-1" aria-label="上移 {{ row.name }}">↑</button><button type="button" data-step="1" aria-label="下移 {{ row.name }}">↓</button></span>
+        <strong>{{ row.name }}</strong><span>{{ media_labels[row.media] }}</span>
+        <span>{% if row.sources|length==4 %}全部{% else %}{% for key in row.sources %}{{ sources[key] }}{{ '、' if not loop.last }}{% endfor %}{% endif %}
+          {% if row.group %}<small>{{ music_group if row.group=='@music' else row.group }}</small>{% elif row.target %}<small>{{ targets[row.target] }}</small>{% endif %}</span>
+        <span>{{ 'H' if row.mode=='h' else 'non-H' }}</span><span>{{ views[row.view] }}{% if row.columns!='auto' and row.view!='list' %} · {{ row.columns }} 欄{% endif %}</span>
+        <button type="button" class="action-button" data-edit="{{ row.key }}">編輯</button>
+      </div>
+    {% endfor %}
+    </div>
+    <footer><button type="button" class="action-button" data-edit="">＋ 新增入口</button>
+      <button class="action-button" name="action" value="restore">還原預設值</button>
+      <button class="action-button primary" name="action" value="order">儲存順序</button></footer>
+  </form>
+</section>
+<datalist id="bookmark-folders">{% for path in folders %}<option value="{{ path }}"></option>{% endfor %}</datalist>
+<dialog id="nav-editor" aria-labelledby="nav-editor-title">
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="key">
+    <h2 id="nav-editor-title">編輯導覽入口</h2>
+    <label>名稱<input name="name" maxlength="20" required></label>
+    <label>內容類型<select name="media">{% for key,label in media_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <fieldset><legend>來源</legend>{% for key,label in sources.items() %}<label><input name="source" type="checkbox" value="{{ key }}"> {{ label }}</label>{% endfor %}</fieldset>
+    <label>預設瀏覽模式<select name="mode"><option value="non-h">non-H</option><option value="h">H</option></select></label>
+    <label>資料夾<select name="target"><option value="">不限或指定書籤資料夾</option>{% for key,label in targets.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <div data-bookmark-fields>
+    <label>限定書籤資料夾<input name="group" list="bookmark-folders" placeholder="全部資料夾" maxlength="500"></label>
+    <small>可填名稱或完整路徑，包含子資料夾。留空不限資料夾。</small>
+    <label><input type="checkbox" id="use-music"> 跟隨 Music 資料夾（{{ music_group }}）</label>
+    </div>
+    <label>預設排序<select name="sort">{% for key,label in sorts.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+    <div class="nav-pair"><label>排列<select name="view">{% for key,label in views.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
+      <label>每列<select name="columns">{% for value in columns %}<option value="{{ value }}">{{ '自動' if value=='auto' else value ~ ' 欄' }}</option>{% endfor %}</select></label></div>
+    {% for title, options in [('瀏覽條件',[('favorite','最愛'),('unviewed','未看'),('reverse','反向排序')]),('顯示控制項',[('show_sources','來源'),('show_mode','H／non-H'),('show_sort','排序')])] %}
+    <fieldset><legend>{{ title }}</legend>{% for key,label in options %}<label><input type="checkbox" name="{{ key }}" value="1"> {{ label }}</label>{% endfor %}</fieldset>
+    {% endfor %}
+    <footer>
+      <button class="action-button primary" name="action" id="nav-save">儲存設定</button>
+      <button type="button" class="action-button" data-cancel>取消</button>
+      <button class="action-button" name="action" value="remove" formnovalidate>移除入口</button>
+    </footer>
+  </form>
+</dialog>
+<script type="application/json" id="nav-data">{{ (rows+[new_entry])|tojson }}</script>
+<script src="{{ url_for('static',filename='js/navigation_settings.js') }}"></script>

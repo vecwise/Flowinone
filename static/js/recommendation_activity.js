@@ -70,7 +70,7 @@
     };
   }
 
-  const dialog = root.querySelector('[data-album-image-dialog]');
+  const dialog = root.querySelector('[data-gallery-image-dialog]');
   const unobscured = () => !root.querySelector('dialog[open]');
   const impressions = new WeakSet();
   function impression(link) {
@@ -166,13 +166,14 @@
   }
 
   if (albumSize && dialog) {
+    const singleReader = visit.querySelector('[data-single-album-reader]');
     const read = new Set();
     const recordPage = memberId => {
       if (!memberId || read.has(memberId)) return;
       read.add(memberId);
       record(token, 'page', {member_id: memberId});
     };
-    const inline = '.album-image-inline > img';
+    const inline = '.gallery-image-inline > img';
     const reading = observeDwell(.15, 1000,
       image => unobscured() && image.complete && image.naturalWidth > 0 && !image.hidden,
       image => recordPage(image.closest('[data-navigator-item]')?.dataset.navigatorItem));
@@ -183,20 +184,31 @@
       detail.cards.forEach(card => card.querySelectorAll(inline).forEach(reading.observe));
     });
 
-    let currentMember = null, timer;
-    function observeDialog() {
+    let currentMember = null, timer, singlePageVisible = false;
+    const canReadPage = () => dialog.open || (singlePageVisible && unobscured()
+      && singleReader?.dataset.itemId === currentMember);
+    function observePage() {
       clearTimeout(timer);
-      if (!dialog.open || root.hidden || !currentMember || read.has(currentMember)) return;
+      if (!canReadPage() || root.hidden || !currentMember || read.has(currentMember)) return;
       timer = setTimeout(() => {
-        if (dialog.open && !root.hidden) recordPage(currentMember);
+        if (canReadPage() && !root.hidden) recordPage(currentMember);
       }, 1000);
+    }
+    if (singleReader) {
+      const stage = singleReader.querySelector('.album-reader-image');
+      new IntersectionObserver(([entry]) => {
+        singlePageVisible = entry.intersectionRatio >= .25;
+        observePage();
+      }, {threshold: .25}).observe(stage);
+      const overview = visit.querySelector('[data-album-overview]');
+      new MutationObserver(observePage).observe(overview, {attributeFilter: ['open']});
     }
     root.addEventListener('flowinone:album-image-shown', ({detail}) => {
       currentMember = detail;
-      observeDialog();
+      observePage();
     });
-    dialog.addEventListener('close', () => { currentMember = null; observeDialog(); });
-    root.addEventListener('visibilitychange', () => { reading.refresh(); observeDialog(); });
+    dialog.addEventListener('close', () => { currentMember = singleReader?.dataset.itemId; observePage(); });
+    root.addEventListener('visibilitychange', () => { reading.refresh(); observePage(); });
     new MutationObserver(reading.refresh).observe(dialog, {attributeFilter: ['open']});
   }
 })();

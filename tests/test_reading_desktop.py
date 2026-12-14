@@ -4,11 +4,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from time import monotonic
 from threading import Thread
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 from PIL import Image
 import pytest
+from card_menu_checks import check_card_menu
 from sqlalchemy import text
 from werkzeug.serving import make_server
 from playwright.sync_api import sync_playwright,expect
@@ -23,11 +25,244 @@ from test_reading_progress import book_data
 
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
-def test_album_large_thumbnails_update_in_place_after_background_worker(albums, tmp_path, monkeypatch, width, ui):
+def test_single_page_reader_saves_loaded_pages_and_returns_to_appended_cover(albums, width, ui):
+    app, _, db, reading, _, book, pages = book_data(albums)
+    sync = albums[3]
+    with db.write_transaction() as conn:
+        for index in range(29):
+            key = f'fixture-book-{index:02}'
+            sync._upsert(conn, identity_key=key, source_kind='local', source_key=key,
+                         item_type='album', title=f'Fixture book {index:02}',
+                         thumbnail_ref='/static/default_thumbnail.svg')
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    second = pages[1]['id']
+    fail_second_once = True
+
+    def original(route):
+        nonlocal fail_second_once
+        item = urlsplit(route.request.url).path.split('/')[-2]
+        if item == second and fail_second_once:
+            fail_second_once = False
+            route.fulfill(status=503, body='temporarily unavailable')
+            return
+        w, h = (800, 1200) if item == second else (1440, 960)
+        route.fulfill(content_type='image/svg+xml', body=(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">'
+            '<rect width="100%" height="100%" fill="teal"/></svg>'))
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.route('**/catalog/items/*/image?*', original)
+            page.goto(f'{base}/navigator/?channel=album&source=eagle&source=local&sort=title&limit=12&ui={ui}')
+            grid = page.locator('.album-browse .gallery-grid')
+            cover = grid.locator(f'#item-{book} .gallery-card-media')
+            expect(cover).to_have_count(0)
+            load_more = page.locator('[data-browse-next]')
+            load_more.click()
+            expect(grid.locator('.gallery-card')).to_have_count(24)
+            load_more.click()
+            expect(cover).to_be_visible()
+            cover.scroll_into_view_if_needed()
+            position = cover.bounding_box()['y']
+            cover.press('Enter')
+
+            wall = page.locator('.media-gallery .gallery-grid')
+            expect(wall).to_have_attribute('data-gallery-columns', '4')
+            for count in (4, 5, 4):
+                choice = page.locator(f'[data-gallery-columns-option="{count}"]')
+                if count == 5:
+                    choice.click()
+                    page.reload()
+                else:
+                    choice.press('Enter')
+                expect(wall).to_have_attribute('data-gallery-columns', str(count))
+                bounds = wall.bounding_box()
+                assert bounds['width'] == pytest.approx(min(width * .9, 1280), abs=1)
+                assert bounds['x'] * 2 + bounds['width'] == pytest.approx(width, abs=1)
+                first, following = [wall.locator('.gallery-card-media').nth(i).bounding_box() for i in range(2)]
+                assert first['width'] == pytest.approx((bounds['width'] - (count - 1) * 8) / count, abs=1)
+                assert following['x'] - first['x'] - first['width'] == pytest.approx(8, abs=1)
+                expect(wall.locator('.gallery-card-media').first).to_be_in_viewport()
+            expect(wall.locator('.gallery-card-media').first).to_have_attribute('data-album-thumb-page', '1')
+            assert not reading.get(book)
+            wall.locator('.gallery-card-media').first.click()
+            stage = page.locator('[data-single-album-reader]')
+            image = stage.locator('img')
+            counter = stage.locator('[data-album-page-counter]')
+            status = stage.locator('[data-album-page-status]')
+            expect(counter).to_have_text('第 1／100 頁')
+            expect(status).to_have_text('進度已保存')
+            original = image.bounding_box()
+            page.locator('#sidebar-toggle').click()
+            expect(page.locator('#sidebar-shade')).to_be_visible()
+            assert image.bounding_box() == original
+            page.keyboard.press('Escape')
+            expect(page.locator('#app-sidebar')).to_be_hidden()
+            expect(counter).to_have_text('第 1／100 頁')
+            expect(stage.get_by_role('button', name='上一頁')).to_have_attribute('aria-disabled', 'true')
+            stage.get_by_role('button', name='下一頁').click()
+            retry = stage.get_by_role('button', name='重試載入')
+            expect(retry).to_be_visible()
+            expect(counter).to_have_text('第 1／100 頁')
+            assert reading.get(book)['position'] == 1
+            retry.press('Enter')
+            expect(counter).to_have_text('第 2／100 頁')
+            expect(status).to_have_text('進度已保存')
+            bounds = image.bounding_box()
+            assert bounds['width'] / bounds['height'] == pytest.approx(2 / 3, abs=.01)
+            assert reading.get(book)['position'] == 2
+
+            page.reload()
+            expect(counter).to_have_text('第 2／100 頁')
+            page.keyboard.press('ArrowRight')
+            expect(counter).to_have_text('第 3／100 頁')
+            expect(status).to_have_text('進度已保存')
+            stage.get_by_role('button', name='縮圖總覽').press('Enter')
+            overview = page.get_by_role('dialog', name='縮圖總覽')
+            expect(overview.locator('[aria-current=page]')).to_be_focused()
+            overview.locator(f'#item-{second} .gallery-card-media').click()
+            expect(overview).to_be_hidden()
+            expect(counter).to_have_text('第 2／100 頁')
+            stage.get_by_role('link', name='← 返回列表').press('Enter')
+            expect(cover).to_be_focused()
+            assert urlsplit(page.url).fragment == f'item-{book}'
+            assert parse_qs(urlsplit(page.url).query)['sort'] == ['title']
+            assert cover.bounding_box()['y'] == pytest.approx(position, abs=5)
+            assert reading.get(book)['position'] == 2
+            page.locator(f'#item-{book} .reading-resume-link').click()
+            expect(counter).to_have_text('第 2／100 頁')
+            expect(image).to_be_in_viewport(ratio=1)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
+def test_eagle_folder_and_album_share_media_controls(albums, tmp_path, monkeypatch, width, ui):
+    app, _, _, sync, _, _, _, items, *_ = albums
+    keys = ['page-1', 'video', 'page-2']
+    by_key = {item['id']: item for item in items}
+    items[:] = [by_key[key] for key in keys]
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+    _, _, _, _, _, book, _ = book_data(albums)
+    records = [{**item, 'thumbnail_route': f"/serve_image/{str(tmp_path / (item['id'] + '.jpg')).lstrip('/')}"}
+               for item in items]
+
+    def folder(_folder_id, offset, limit):
+        return {'name': 'Eagle 測試資料夾', 'category': 'folder', 'pagination': {
+            'limit': limit, 'total': len(records), 'previous_offset': None,
+            'next_offset': offset + limit if offset + limit < len(records) else None,
+        }}, [dict(item) for item in records[offset:offset + limit]]
+
+    for key, color in zip(keys, ('teal', 'steelblue', 'peru'), strict=True):
+        Image.new('RGB', (640, 420), color).save(tmp_path / f'{key}.jpg')
+    clip = tmp_path / 'clip.mp4'
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=steelblue:s=160x90:r=10',
+                    '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+    app.config['FLOWINONE_MEDIA_ROOTS'] = [str(tmp_path)]
+
+    def image_details(key):
+        return {}, SimpleNamespace(source_url=f'/serve_image/{str(tmp_path / (key + ".jpg")).lstrip("/")}')
+
+    def video_details(_key):
+        return {}, SimpleNamespace(source_url=f'/serve_video/{str(clip).lstrip("/")}')
+
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_images_by_folderid', folder)
+    monkeypatch.setattr('src.flowinone.web.eagle.get_subfolders_info', lambda _: [])
+    for module in ('src.flowinone.web.media', 'src.flowinone.catalog.api'):
+        monkeypatch.setattr(f'{module}.get_eagle_image_details', image_details)
+        monkeypatch.setattr(f'{module}.get_eagle_video_details', video_details)
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    review = os.environ.get('FLOWINONE_REVIEW_DIR')
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.context.add_cookies([{'name': 'flowinone_browse_mode', 'value': 'h', 'url': base}])
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            for label, path, limit in [('folder', '/EAGLE_folder/work/', 1), ('album', f'/albums/{book}/', 3)]:
+                assert page.goto(f'{base}{path}?source=eagle&mode=non-h&ui={ui}&limit={limit}').ok
+                gallery = page.locator('.media-gallery [data-gallery-view]')
+                covers = gallery.locator('.gallery-card-media[data-gallery-image]')
+                columns = page.locator('[data-gallery-columns-option="5"]')
+                if label == 'folder':
+                    columns.click()
+                expect(columns).to_have_attribute('aria-pressed', 'true')
+                if label == 'album':
+                    # Explicit grid links retain the zoomable gallery viewer.
+                    page.goto(page.url + '&view=grid')
+                    expect(columns).to_have_attribute('aria-pressed', 'true')
+                covers.first.click()
+                viewer = page.get_by_role('dialog', name='圖片檢視器')
+                expect(viewer.get_by_role('img', name='1.jpg')).to_be_visible()
+                viewer.get_by_role('button', name='放大', exact=True).click()
+                expect(viewer.locator('[data-image-fit]')).to_have_text('150% · 重設')
+                if review:
+                    page.screenshot(path=str(Path(review) / f'{label}-viewer-{width}.png'))
+                page.keyboard.press('ArrowRight')
+                expect(viewer.get_by_role('img', name='2.jpg')).to_be_visible()
+                expect(viewer.get_by_role('button', name='下一張')).to_be_disabled()
+                page.keyboard.press('Escape')
+                expect(covers.last).to_be_focused()
+                assert urlsplit(page.url).path == path
+                if label == 'folder':
+                    expect(gallery.locator('.gallery-card')).to_have_count(3)
+                    expect(page.locator('[data-gallery-loaded-count]')).to_have_text('3')
+                video_cover = gallery.locator('[data-card-type="video"] .gallery-card-media')
+                video_url = urlsplit(video_cover.get_attribute('href'))
+                assert video_url.path == '/EAGLE_video/video/'
+                assert urlsplit(parse_qs(video_url.query)['return_to'][0]).path == path
+                if review:
+                    page.screenshot(path=str(Path(review) / f'{label}-grid-{width}.png'))
+
+                one_column = page.get_by_role('button', name='1 欄（連續閱讀）')
+                one_column.click()
+                expect(gallery).to_have_attribute('data-gallery-view', 'list')
+                expect(one_column).to_have_attribute('aria-pressed', 'true')
+                expect(gallery.locator('.gallery-image-inline img').first).to_have_js_property('naturalWidth', 640)
+                player = gallery.locator('video[controls]')
+                player.scroll_into_view_if_needed()
+                expect(player).to_have_js_property('videoWidth', 160)
+                player.evaluate('video => { video.muted = true; return video.play(); }')
+                expect(player).to_have_js_property('paused', False)
+                player.evaluate('video => video.pause()')
+                if review:
+                    page.screenshot(path=str(Path(review) / f'{label}-continuous-{width}.png'))
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                columns.press('Enter')
+                expect(gallery).to_have_attribute('data-gallery-view', 'grid')
+                expect(covers.first).to_be_visible()
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+        server.server_close()
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
+@pytest.mark.parametrize('surface', ['gallery', 'overview', 'album'])
+def test_album_large_thumbnails_update_in_place_after_background_worker(albums, tmp_path, monkeypatch, width, ui, surface):
     app, _, db, _, _, book, pages = book_data(albums)
-    ready_id, pending_id, appended_id = [pages[i]['id'] for i in (0, 1, 12)]
+    in_overview = surface == 'overview'
+    batch_size = 24 if in_overview else 12
+    ready_id, pending_id, appended_id = [pages[i]['id'] for i in (0, 1, batch_size)]
     monkeypatch.setenv('FLOWINONE_DATA_DIR', str(tmp_path / 'data'))
     app.config['FLOWINONE_MEDIA_ROOTS'] = [str(tmp_path)]
+    if in_overview:
+        monkeypatch.setattr('src.flowinone.catalog.api.get_eagle_image_details', lambda _: (
+            {}, SimpleNamespace(source_url='/static/default_thumbnail.svg')))
     with db.write_transaction() as conn:
         for item_id, filename in [(ready_id, 'ready'), (pending_id, 'pending'), (appended_id, 'appended')]:
             original = tmp_path / f'{filename}.jpg'
@@ -47,22 +282,45 @@ def test_album_large_thumbnails_update_in_place_after_background_worker(albums, 
             page = browser.new_page(viewport={'width': width, 'height': 900})
             requests = []
             page.on('request', lambda request: requests.append((request.method, urlsplit(request.url).path)))
-            page.goto(f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit=12&shape=auto')
-            ready, pending, appended = [page.locator(f'#item-{item} .gallery-card-media img')
+            url = f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit={batch_size}&shape=auto'
+            page.goto(url + {'overview': '&reader=1', 'gallery': '&view=grid', 'album': ''}[surface])
+            if in_overview:
+                page.get_by_role('button', name='縮圖總覽').press('Enter')
+                gallery = page.get_by_role('dialog', name='縮圖總覽')
+                expect(gallery).to_be_visible()
+            else:
+                gallery = page.locator('.media-gallery')
+            ready, pending, appended = [gallery.locator(f'#item-{item} .gallery-card-media img')
                                         for item in (ready_id, pending_id, appended_id)]
             expect(ready).to_have_js_property('naturalWidth', 320)
             ready_src = ready.get_attribute('src')
             original_node = pending.element_handle()
             pending.evaluate('(image) => image.decode()')
+            expect(pending).to_have_js_property('naturalHeight', 1800)
             assert pending.get_attribute('src').endswith('?fallback=album')
-            page.locator('[data-browse-next]').click()
+            gallery.locator('[data-browse-next]').click()
             appended.scroll_into_view_if_needed()
             appended.evaluate('(image) => image.decode()')
+            expect(appended).to_have_js_property('naturalHeight', 1800)
+            if in_overview:
+                gallery.evaluate('dialog => dialog.scrollTop = Math.min(100, dialog.scrollHeight - dialog.clientHeight)')
             page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
             placeholder = pending.bounding_box()
-            scroll = page.evaluate('scrollY')
+            scroll = gallery.evaluate('dialog => dialog.scrollTop') if in_overview else page.evaluate('scrollY')
             anchor_top = appended.bounding_box()['y']
+            time_origin = page.evaluate('performance.timeOrigin')
             assert scroll > 0
+            # A busy SQLite writer can defer enqueue until the browser's next HEAD poll.
+            # Let that real retry happen before draining the queue with our one-shot worker.
+            deadline = monotonic() + 10
+            while monotonic() < deadline:
+                with db.engine.connect() as conn:
+                    queued = conn.scalar(text(
+                        "SELECT count(*) FROM processing_jobs WHERE job_type='catalog_image_thumbnail' AND status='pending'"
+                    ))
+                if queued == 2:
+                    break
+                page.wait_for_timeout(100)
             assert ResourceWorker(db).run_until_idle() == 2
 
             for updated in (pending, appended):
@@ -71,8 +329,12 @@ def test_album_large_thumbnails_update_in_place_after_background_worker(albums, 
             assert original_node.evaluate('(image) => image.isConnected && image.naturalHeight === 640')
             for axis in ('width', 'height'):
                 assert pending.bounding_box()[axis] == pytest.approx(placeholder[axis], abs=1)
-            assert page.evaluate('scrollY') == pytest.approx(scroll, abs=1)
+            assert page.evaluate('performance.timeOrigin') == time_origin
+            current_scroll = gallery.evaluate('dialog => dialog.scrollTop') if in_overview else page.evaluate('scrollY')
+            assert current_scroll == pytest.approx(scroll, abs=1)
             assert appended.bounding_box()['y'] == pytest.approx(anchor_top, abs=1)
+            if in_overview:
+                expect(gallery).to_be_visible()
             expect(ready).to_have_attribute('src', ready_src)
             assert [method for method, path in requests if path.endswith('/ready.jpg')] == ['GET']
             browser.close()
@@ -106,7 +368,7 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.route('**/catalog/items/*/image?*', original)
-            page.goto(f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit=2&shape=square')
+            page.goto(f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit=2&shape=square&view=grid')
             first_card, second_card = [page.locator(f'#item-{item}') for item in (first, second)]
             first_cover = first_card.locator('.gallery-card-media')
             expect(first_cover).to_be_visible()
@@ -114,7 +376,7 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
             columns = page.locator('[data-gallery-columns-option="2"]')
             columns.press('Enter')
             for card, w, h in ((first_card, 800, 1200), (second_card, 1200, 800)):
-                image = card.locator('.album-image-inline img')
+                image = card.locator('.gallery-image-inline img')
                 expect(card.locator('.gallery-card-media')).to_be_hidden()
                 expect(image).to_have_js_property('naturalWidth', w)
                 expect(image).to_be_visible()
@@ -127,10 +389,10 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(review) / f'album-two-columns-{width}.png'))
 
-            opener = first_card.locator('.album-image-inline')
+            opener = first_card.locator('.gallery-image-inline')
             opener.press('Enter')
-            viewer = page.get_by_role('dialog', name='圖集圖片')
-            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 1／100 張')
+            viewer = page.get_by_role('dialog', name='圖片檢視器')
+            expect(viewer.locator('[data-gallery-image-position]')).to_have_text('第 1／100 張')
             stage = viewer.locator('[data-image-stage]')
             picture = stage.locator('img')
             scale = viewer.locator('[data-image-fit]')
@@ -172,13 +434,13 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
             expect(opener).to_be_focused()
             expect(opener).to_be_in_viewport()
             opener.press('Enter')
-            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 1／100 張')
+            expect(viewer.locator('[data-gallery-image-position]')).to_have_text('第 1／100 張')
             expect(scale).to_have_text('適合視窗')
             viewer.get_by_role('button', name='關閉').click()
             expect(opener).to_be_focused()
 
             page.locator('[data-browse-next]').click()
-            expect(page.locator(f'#item-{third} .album-image-inline img')).to_have_attribute('src', re.compile(third))
+            expect(page.locator(f'#item-{third} .gallery-image-inline img')).to_have_attribute('src', re.compile(third))
             page.locator('[data-gallery-columns-option="4"]').click()
             expect(first_cover).to_be_visible()
             expect(opener).to_be_hidden()
@@ -190,12 +452,16 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
 def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui):
-    app, _, _, _, _, book, pages = book_data(albums)
+    app, _, db, _, _, book, pages = book_data(albums)
+    source_url = 'https://publisher.test/gallery/42?series=7&lang=zh#cover'
+    with db.write_transaction() as conn:
+        conn.execute(text("""UPDATE catalog_origins SET original_url=:url
+            WHERE source_kind='eagle' AND source_key LIKE 'page-%'"""), {'url': source_url})
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f'http://127.0.0.1:{server.server_port}'
-    album_url = f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}'
+    album_url = f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&view=grid'
     first, second = [row['id'] for row in pages[:2]]
     last_in_batch, next_batch = [row['id'] for row in pages[47:49]]
     requests = []
@@ -218,13 +484,24 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.route(re.compile(r'/catalog/items/[^/]+/image\?'), capture)
+
+            page.context.route('https://publisher.test/**', lambda route: route.fulfill(body='Gallery 42'))
             page.goto(album_url)
+            original_link = page.get_by_role('link', name='開啟原站', exact=True)
+            expect(original_link).to_have_attribute('href', source_url)
+            with page.expect_popup() as opened:
+                original_link.click()
+            expect(opened.value).to_have_url(source_url)
+            assert opened.value.evaluate('window.opener === null')
+            opened.value.close()
+            assert page.url == album_url
             start = page.get_by_role('button', name='從第一張看')
             resume = page.get_by_role('link', name='繼續看')
             first_cover = page.locator(f'#item-{first} button.gallery-card-media')
             expect(start).to_be_in_viewport()
             expect(resume).to_have_count(0)
             expect(first_cover).to_be_in_viewport()
+            check_card_menu(page, page.locator(f'#item-{first}'))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             favorite = page.locator('.album-heading .favorite-button')
             expect(favorite).to_have_attribute('aria-pressed', 'false')
@@ -235,8 +512,8 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
 
             with page.expect_request(lambda request: f'/items/{second}/image?' in request.url):
                 start.click()
-            viewer = page.get_by_role('dialog', name='圖集圖片')
-            position = viewer.locator('[data-album-image-position]')
+            viewer = page.get_by_role('dialog', name='圖片檢視器')
+            position = viewer.locator('[data-gallery-image-position]')
             expect(position).to_have_text('第 1／100 張')
             original = viewer.locator('img')
             expect(original).to_have_attribute('src', re.compile(first))
@@ -264,6 +541,11 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
             expect(favorite).to_have_attribute('aria-pressed', 'true')
             favorite.press('Space')
             expect(favorite).to_have_attribute('aria-pressed', 'false')
+            completed = page.locator('[data-reading-complete]')
+            completed.click()
+            expect(completed).to_have_text('標記未讀完')
+            completed.press('Enter')
+            expect(completed).to_have_text('標記讀完')
             resume.press('Enter')
             expect(position).to_have_text('第 2／100 張')
             page.keyboard.press('Escape')
@@ -320,8 +602,8 @@ def test_album_last_image_offers_continuation_and_related_albums(albums, monkeyp
                 content_type='image/svg+xml',
                 body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"/>',
             ))
-            viewer = page.get_by_role('dialog', name='圖集圖片')
-            position = viewer.locator('[data-album-image-position]')
+            viewer = page.get_by_role('dialog', name='圖片檢視器')
+            position = viewer.locator('[data-gallery-image-position]')
             next_book = viewer.get_by_role('link', name='同主題下一本', exact=False)
             see_related = viewer.get_by_role('button', name='看相關圖集')
 
@@ -408,39 +690,44 @@ def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkey
         with sync_playwright() as p:
             browser=p.chromium.launch(channel='chrome',headless=True)
             context=browser.new_context(viewport={'width':width,'height':900})
-            context.add_cookies([{'name':'flowinone_browse_sources','value':'eagle','url':base},
-                                 {'name':'flowinone_browse_mode','value':'non-h','url':base}])
             page=context.new_page();errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))
             page.add_init_script("localStorage.setItem('flowinone-gallery-view', 'list'); localStorage.setItem('flowinone-gallery-view-album', 'list');")
-            page.goto(base+f'/catalog/items/{book}/resume/?ui='+ui,wait_until='networkidle')
+            page.goto(base+f'/catalog/items/{book}/resume/?source=eagle&ui='+ui,wait_until='networkidle')
             grid = page.locator('[data-gallery-view]')
             expect(grid).to_have_attribute('data-gallery-view', 'grid')
-            cover = page.locator(f'#item-{pages[79]["id"]} button.gallery-card-media')
-            expect(cover).to_be_in_viewport()
+            stage = page.locator('[data-single-album-reader]')
+            position = stage.locator('[data-album-page-counter]')
+            expect(position).to_have_text('第 80／100 頁')
+            expect(stage.locator('img')).to_be_in_viewport()
             expect(page.locator('[data-album-reader]')).not_to_be_in_viewport()
             reader_url = page.url
-            cover.press('Enter')
-            viewer = page.get_by_role('dialog', name='圖集圖片')
-            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 80／100 張')
-            expect(viewer.locator('img')).to_be_visible()
             page.keyboard.press('ArrowRight')
-            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 81／100 張')
+            expect(position).to_have_text('第 81／100 頁')
             expect(page.locator('[data-reading-status]')).to_have_text('已保存第 81／100 頁')
             page.keyboard.press('ArrowLeft')
-            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 80／100 張')
+            expect(position).to_have_text('第 80／100 頁')
             expect(page.locator('[data-reading-status]')).to_have_text('已保存第 80／100 頁')
             if review:page.screenshot(path=str(review/f'album-image-{ui}-{width}.png'))
+            stage.get_by_role('button', name='縮圖總覽').press('Enter')
+            overview = page.get_by_role('dialog', name='縮圖總覽')
+            expect(overview.locator(f'#item-{pages[79]["id"]} [aria-current=page]')).to_be_focused()
+            first_thumbnails = overview.get_by_role('link', name='從第一批瀏覽縮圖')
+            assert 'cursor' not in parse_qs(urlsplit(first_thumbnails.get_attribute('href')).query)
+            if width == 1280 and ui == 'baseline':
+                first_thumbnails.click()
+                expect(overview.locator(f'#item-{pages[0]["id"]} .gallery-card-media')).to_be_visible()
+                expect(position).to_have_text('第 80／100 頁')
+                reader_url = page.url
             page.keyboard.press('Escape')
-            expect(viewer).not_to_be_visible()
-            expect(cover).to_be_focused()
+            expect(overview).not_to_be_visible()
+            expect(stage.get_by_role('button', name='縮圖總覽')).to_be_focused()
             assert page.url == reader_url
             page.locator('[data-reading-complete]').scroll_into_view_if_needed()
             page.locator('[data-reading-complete]').click()
             expect(page.locator('[data-reading-status]')).to_have_text('已讀完')
             assert page.locator('.album-related [data-reading-next]').count()==1
             # One-page search captures the reader controls.
-            from urllib.parse import urlsplit,parse_qsl
             current=urlsplit(page.url)
             pairs=[(k,v) for k,v in parse_qsl(current.query) if k not in {'cursor','q','resume_page'}]+[('q','80.jpg')]
             page.goto(base+current.path+'?'+urlencode(pairs),wait_until='networkidle')
@@ -469,3 +756,112 @@ def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkey
             browser.close()
     finally:
         server.shutdown();thread.join(timeout=3)
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
+def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
+    app, _, _, _, _, _, folders, items, *_ = albums
+    _, _, _, _, _, book, _ = book_data(albums)
+    app.config['FLOWINONE_MEDIA_ROOTS'] = [str(tmp_path)]
+    poster = tmp_path / 'portrait.jpg'
+    Image.new('RGB', (320, 480), 'teal').save(poster)
+    cover = f'/serve_image/{str(poster).lstrip("/")}'
+    monkeypatch.setattr('src.flowinone.catalog.eagle_folder_covers.eagle_folder_covers',
+                        lambda db, ids, mode: {key: cover for key in ids})
+
+    def children(parent):
+        return [dict(id=key, name=value['name'], media_type='folder', url=f'/EAGLE_folder/{key}/')
+                for key, value in folders.items() if value['parent_id'] == parent]
+
+    def folder(key, offset, limit):
+        chain = []
+        ancestor = folders[key]['parent_id']
+        while ancestor:
+            chain.insert(0, {'id': ancestor, 'name': folders[ancestor]['name']})
+            ancestor = folders[ancestor]['parent_id']
+        files = [dict(item, thumbnail_route=cover) for item in items if item['id'] in ('page-1', 'video')]
+        return {'name': folders[key]['name'], 'folders': chain, 'category': 'folder'}, files
+
+    folders['h-root'] = {'name': 'H', 'parent_id': None, 'description': ''}
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_folders', lambda: ({'name': 'Root'}, children(None)))
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_images_by_folderid', folder)
+    monkeypatch.setattr('src.flowinone.web.eagle.get_subfolders_info', children)
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            base = f'http://127.0.0.1:{server.server_port}'
+            args = f'mode=non-h&source=eagle&ui={ui}'
+            assert page.goto(f'{base}/home/h/?ui={ui}').ok
+            page.locator('#sidebar-toggle').click()
+            page.locator('#app-sidebar').get_by_role('link', name='Eagle 管理', exact=True).click()
+            assert urlsplit(page.url).path == '/EAGLE_folders/'
+            assert 'mode' not in parse_qs(urlsplit(page.url).query)
+            for card in ['parent', 'h-root']:
+                expect(page.locator('#item-' + card)).to_be_visible()
+            page.locator('.app-settings').click()
+            expect(page.locator('#browse-mode-form')).to_have_count(0)
+            page.locator('[data-side-panel=manage]').get_by_role('link', name='Eagle 管理', exact=True).click()
+            assert urlsplit(page.url).path == '/EAGLE_folders/'
+            expect(page.locator('#browse-mode-form')).to_have_count(0)
+            assert page.goto(f'{base}/EAGLE_folders/?mode=h&ui={ui}').ok
+            expect(page.locator('#item-parent')).to_be_visible()
+            check_card_menu(page, page.locator('#item-h-root'))
+            assert page.goto(f'{base}/EAGLE_folders/?{args}').ok
+            expect(page.locator('#item-h-root')).to_be_visible()
+            img = page.locator('#item-parent .gallery-card-media img')
+            img.evaluate('async i => {i.loading="eager"; await i.decode()}')
+            assert img.evaluate('i => [i.naturalWidth,i.naturalHeight]') == [320, 480]
+            assert img.evaluate('i => getComputedStyle(i).objectFit') == 'contain'
+            expect(page.locator('#item-empty [data-open-album]')).to_have_count(0)
+            check_card_menu(page, page.locator('#item-parent'))
+            page.locator('#item-parent .gallery-card-media').click()
+            crumbs = page.get_by_role('navigation', name='管理路徑')
+            expect(crumbs.get_by_role('link')).to_have_text(['全部資料夾'])
+            crumbs.get_by_role('link').press('Enter')
+            page.wait_for_url('**/EAGLE_folders/**')
+            assert page.goto(f'{base}/EAGLE_folder/work/?{args}&offset=1').ok
+            expect(crumbs.get_by_role('link')).to_have_text(['全部資料夾', '分類'])
+            expect(page.locator('[data-eagle-children] #item-child')).to_be_visible()
+            check_card_menu(page, page.locator('[data-eagle-children] #item-child'))
+            check_card_menu(page, page.locator('[data-gallery-view] [data-card-type=image]').first)
+            check_card_menu(page, page.locator('[data-gallery-view] [data-card-type=video]').first)
+            expect(page.locator('#navigator-results-heading')).to_contain_text('2 個項目')
+            expect(page.locator('#item-child [data-open-album]')).to_be_visible()
+            if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                page.screenshot(path=str(Path(review) / f'eagle-management-{width}.png'))
+            page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
+            page.get_by_text('資料夾操作', exact=True).click()
+            for label, value in [('複製資料夾 ID', 'work'), ('複製資料夾路徑', '全部資料夾 / 分類 / ' + folders['work']['name'])]:
+                page.get_by_role('button', name=label).click()
+                expect(page.locator('[data-copy-result]')).to_have_text('已複製')
+                assert page.evaluate('navigator.clipboard.readText()') == value
+            page.get_by_text('資料夾操作', exact=True).click()
+            grid = page.locator('[data-gallery-view]')
+            expect(grid.locator('[data-card-type=folder]')).to_have_count(0)
+            page.get_by_role('button', name='影片', exact=True).click()
+            expect(grid.locator('[data-card-type=image]')).to_be_hidden()
+            expect(grid.locator('[data-card-type=video]')).to_be_visible()
+            page.locator('[data-browse-filter]').fill('1.jpg')
+            expect(grid.locator('[data-card-type=video]')).to_be_hidden()
+            expect(page.locator('[data-eagle-children]')).to_be_hidden()
+            page.locator('[data-browse-filter]').clear()
+            expect(grid.locator('[data-card-type=image]')).to_be_hidden()
+            page.get_by_role('link', name='開啟圖集').click()
+            page.wait_for_url(f'**/albums/{book}/**')
+            back = urlsplit(page.locator('[data-album-return]').first.get_attribute('href'))
+            assert back.path == '/EAGLE_folder/work/' and parse_qs(back.query)['offset'] == ['1']
+            page.get_by_role('link', name='EAGLE 資料夾', exact=True).click()
+            page.wait_for_url('**/EAGLE_folder/work/**')
+            page.get_by_role('link', name='上一層').click()
+            page.wait_for_url('**/EAGLE_folder/parent/**')
+            params = parse_qs(urlsplit(page.url).query)
+            assert 'mode' not in params and params['ui'] == [ui] and params['source'] == ['eagle']
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()

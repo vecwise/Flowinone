@@ -40,7 +40,7 @@ def _work_keys(item, origins):
     return keys
 
 
-def related_videos(service, item, query, limit=4, *, series_ids=(), ranking=WEIGHTED_TAGS):
+def related_videos(service, item, query, limit=4, *, offset=0, series_ids=(), ranking=WEIGHTED_TAGS):
     scope = replace(query, sort='recently_added', reverse=False, cursor='')
     scope_sql, bindings = service.membership_query(scope)
     fields = item['classification']['fields']
@@ -145,8 +145,8 @@ def related_videos(service, item, query, limit=4, *, series_ids=(), ranking=WEIG
             for episode in episodes:
                 seen.update(_work_keys(episode, all_origins.get(episode['id'], {})))
     results = []
-    for offset in range(0, len(ranked), pool_size):
-        ids = ranked[offset:offset + pool_size]
+    for start in range(0, len(ranked), pool_size):
+        ids = ranked[start:start + pool_size]
         rows = service.list(replace(scope, limit=len(ids)), candidate_ids=tuple(ids), include_facets=False)['items']
         by_id = {row['id']: row for row in rows}
         for item_id in ids:
@@ -158,6 +158,10 @@ def related_videos(service, item, query, limit=4, *, series_ids=(), ranking=WEIG
                 seen.update(keys)
                 continue
             seen.update(keys)
+            # Skip earlier results only after deduplicating against them.
+            if offset:
+                offset -= 1
+                continue
             signals = matches[item_id]
             reason = next((signals[key] for key, _ in FIELD_REASONS if key in signals),
                           signals.get('tags', (0, '標題相近'))[1])

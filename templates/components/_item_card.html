@@ -3,44 +3,72 @@
   {% set preview_on_click = item.catalog_item and not item.album_detail_uri and not direct_open and not item.watch_uri %}
   {% set cover_url = item.watch_uri or ((item.album_detail_uri|ui_href) if item.album_detail_uri else item.launch_uri or '#') %}
   {% set new_tab = item.target_blank and not item.album_detail_uri and not item.watch_uri %}
-  {% set album_image = album_detail and album_reader and item.item_type == 'image' and item.media_uri %}
-  {% set cover_element = 'button' if album_image else 'a' %}
+  {% set zoom_image = media_gallery and item.item_type == 'image' and item.media_uri %}
+  {% set image_button = zoom_image and item.catalog_item %}
+  {% set cover_element = 'button' if image_button else 'a' %}
   {% set video_progress_label = item.video_progress_label|default('') %}
+  {% set album_progress = item.reading_progress if (album_browse or mixed_browse) and item.reading_progress and item.reading_progress.kind == 'album' else none %}
   {% if item.media_uri %}
   {% if item.item_type == 'video' %}<span hidden data-reading-progress='{{ item.reading_progress|default(none)|tojson }}'></span>{% endif %}
   <div class="gallery-continuous-media" data-continuous-media>
     {% if item.item_type == 'video' %}
     <video controls preload="none" playsinline poster="{{ item.thumbnail_ref or '' }}" data-media-src="{{ item.media_uri }}" aria-label="影片播放器"{% if item.media_width and item.media_height %} style="aspect-ratio: {{ item.media_width }} / {{ item.media_height }}"{% endif %}></video>
     {% else %}
-    {% if album_image %}<button type="button" class="album-image-inline" data-album-image aria-label="放大 {{ item.title }}">{% endif %}
+    {% if zoom_image %}<{{ cover_element }} {% if image_button %}type="button"{% else %}href="{{ cover_url }}"{% endif %} class="gallery-image-inline" data-gallery-image aria-haspopup="dialog" aria-label="放大 {{ item.title }}">{% endif %}
     <img data-media-src="{{ item.media_uri }}" alt="{{ item.title }}" loading="lazy" decoding="async" width="{{ item.media_width or 1200 }}" height="{{ item.media_height or 900 }}">
-    {% if album_image %}</button>{% endif %}
+    {% if zoom_image %}</{{ cover_element }}>{% endif %}
     {% endif %}
     <p class="gallery-media-error" hidden role="status">媒體載入失敗。<button type="button" class="action-button" data-media-retry>重試</button></p>
     {% if item.item_type == 'video' and item.catalog_item %}<p class="reading-video-status" data-video-progress-status role="status">播放後會自動保存時間</p>{% endif %}
   </div>
   {% endif %}
-  <{{ cover_element }} class="gallery-card-media{% if item.thumbnail_is_fallback %} is-site-fallback{% endif %}" {% if album_image %}type="button" data-album-image{% else %}href="{{ cover_url }}" {% if preview_on_click %}data-gallery-detail-open{% endif %} {% if item.watch_uri and item.video_option.source %}data-video-preview-src="{{ item.video_option.source }}"{% endif %} {% if new_tab %}target="_blank" rel="noopener noreferrer"{% endif %}{% endif %} aria-label="{{ '放大' if album_image else '開啟圖集' if item.album_detail_uri else '觀看' if item.watch_uri else '開啟原站' if item.launch_source == 'bookmarks' else '觀看' if direct_open else '預覽' }} {{ item.title }}"{% if video_progress_label %} title="{{ video_progress_label }}" aria-describedby="video-progress-{{ item.id }}"{% elif album_index and item.is_eagle_album %} aria-describedby="album-count-{{ item.id }}"{% endif %}>
+  <{{ cover_element }} class="gallery-card-media{% if item.thumbnail_is_fallback %} is-site-fallback{% endif %}" {% if image_button %}type="button"{% else %}href="{{ cover_url }}" {% if preview_on_click %}data-gallery-detail-open{% endif %} {% if item.watch_uri and item.video_option.source %}data-video-preview-src="{{ item.video_option.source }}"{% endif %} {% if new_tab %}target="_blank" rel="noopener noreferrer"{% endif %}{% endif %} {% if zoom_image %}data-gallery-image aria-haspopup="dialog"{% endif %} aria-label="{{ '放大' if zoom_image else '開啟圖集' if item.album_detail_uri else '觀看' if item.watch_uri or (media_gallery and item.item_type == 'video') else '開啟原站' if item.launch_source == 'bookmarks' else '觀看' if direct_open else '預覽' }} {{ item.title }}"{% if video_progress_label %} title="{{ video_progress_label }}" aria-describedby="video-progress-{{ item.id }}"{% elif album_browse or (album_index and item.is_eagle_album) %} aria-describedby="album-count-{{ item.id }}"{% endif %}>
     {% if item.thumbnail_is_fallback %}
     <span class="gallery-fallback-mark" aria-hidden="true">{{ item.site_mark }}</span>
     <span class="gallery-fallback-copy"><strong>{{ item.site_domain or '網站' }}</strong><small>暫無預覽圖片</small></span>
     {% else %}
     <img src="{{ item.thumbnail_ref or url_for('static', filename='default_thumbnail.svg') }}" alt="" width="{{ item.media_width or 640 }}" height="{{ item.media_height or 420 }}" loading="lazy" decoding="async"{% if item.thumbnail_id %} data-thumbnail-image{% endif %}>
     {% endif %}
-    {% if not item.watch_uri %}<span class="gallery-type-badge"{% if album_index and item.is_eagle_album %} id="album-count-{{ item.id }}"{% endif %}>{% if album_index and item.is_eagle_album %}{{ '{:,}'.format(item.image_count) }} 張{% else %}{{ '漫畫／圖集' if item.media_category == 'album' else '影片' if item.media_category == 'video' else item_type_labels.get(item.item_type, item.item_type) }}{% endif %}</span>{% endif %}
+    {% if not item.watch_uri and not album_browse and not mixed_browse %}<span class="gallery-type-badge"{% if album_index and item.is_eagle_album %} id="album-count-{{ item.id }}"{% endif %}>{% if album_index and item.is_eagle_album %}{{ '{:,}'.format(item.image_count) }} 張{% else %}{{ '漫畫／圖集' if item.media_category == 'album' else '影片' if item.media_category == 'video' else item_type_labels.get(item.item_type, item.item_type) }}{% endif %}</span>{% endif %}
     {% if item.watch_uri %}<span class="gallery-duration-badge" data-video-duration{% if not item.duration_label %} hidden{% endif %}>{{ item.duration_label }}</span>
     {% elif item.duration_seconds %}<span class="gallery-duration-badge">{{ item.duration_seconds|int }}s</span>{% endif %}
     {% if video_progress_label %}
     <progress class="gallery-video-progress" max="{{ item.reading_progress.duration }}" value="{{ item.reading_progress.duration if item.reading_progress.completed else item.reading_progress.position }}" aria-hidden="true"></progress>
     <span class="sr-only" id="video-progress-{{ item.id }}">{{ video_progress_label }}</span>
     {% endif %}
+    {% if album_progress and item.image_count %}
+    <progress class="gallery-video-progress album-cover-progress" max="{{ item.image_count }}" value="{{ item.image_count if album_progress.completed else [album_progress.position, item.image_count]|min }}" aria-hidden="true"></progress>
+    {% endif %}
   </{{ cover_element }}>
+  {% if item.catalog_item and item.has_bookmark_origin %}
+  <a data-bookmark-copy="{{ item.id }}" hidden></a>
+  {% endif %}
   <div class="gallery-card-body">
-    {% if item.catalog_item and item.bookmark_archived %}<span class="workbench-only bookmark-archive-label">書籤來源已封存</span>{% endif %}
+    {% if item.catalog_item and item.bookmark_archived %}<span class="bookmark-archive-label">書籤來源已封存</span>{% endif %}
+    {% if eagle_management %}{% include 'components/_eagle_type.html' %}
+    {% elif not video_browse and not album_browse and not mixed_browse %}
     <div class="gallery-card-source" title="{{ item.launch_source_label }}{% if item.site_domain %} · {{ item.site_domain }}{% endif %}">{% if item.site_domain %}<span class="gallery-site-domain">{{ item.site_domain }}</span>{% endif %}<span class="gallery-card-source-label{% if item.watch_uri %} video-playback-label{% endif %}">{{ item.video_option.label if item.watch_uri else item.launch_source_label }}</span></div>
-    <h3><{{ cover_element }} title="{{ item.title }}" {% if album_image %}type="button" data-album-image class="album-image-title"{% else %}href="{{ cover_url }}" {% if preview_on_click %}data-gallery-detail-open{% endif %} {% if new_tab %}target="_blank" rel="noopener noreferrer"{% endif %}{% endif %}>{{ item.title }}</{{ cover_element }}></h3>
-    {% if item.is_eagle_album and not album_index %}<p class="gallery-album-count">{{ item.image_count }} 張圖片</p>{% endif %}
-    {% if item.reading_progress and not video_browse %}<p class="gallery-album-count"><a class="reading-resume-link" href="{{ url_for('catalog.reading_resume',item_id=item.id,return_to=item.album_list_uri or (request.full_path.rstrip('?') ~ '#item-' ~ item.id if item.watch_uri else request.full_path.rstrip('?'))) }}">{{ item.reading_label }}</a></p>{% endif %}
+    {% endif %}
+    <h3><{{ cover_element }} title="{{ item.title }}" {% if image_button %}type="button"{% else %}href="{{ cover_url }}" {% if preview_on_click %}data-gallery-detail-open{% endif %} {% if new_tab %}target="_blank" rel="noopener noreferrer"{% endif %}{% endif %} {% if zoom_image %}data-gallery-image aria-haspopup="dialog" class="gallery-image-title"{% endif %}>{{ item.title }}</{{ cover_element }}></h3>
+    {% if video_browse %}
+    <div class="gallery-card-source video-card-meta" title="{{ item.launch_source_label }}{% if item.site_domain %} · {{ item.site_domain }}{% endif %}">
+      <span class="gallery-card-source-label">{{ item.launch_source_label }}</span>
+      {% if video_progress_label or item.site_domain or item.captured_at %}<span aria-hidden="true">·</span>{% endif %}
+      {% if video_progress_label %}<span class="video-card-progress">{{ video_progress_label }}</span>
+      {% elif item.site_domain %}<span class="gallery-site-domain">{{ item.site_domain }}</span>
+      {% elif item.captured_at %}<time datetime="{{ item.captured_at }}">{{ item.captured_at[:10] }}</time>{% endif %}
+    </div>
+    {% endif %}
+    {% if mixed_browse or album_browse %}
+    <p class="gallery-album-count album-card-meta" id="album-count-{{ item.id }}">
+      {% if mixed_browse %}{{ {'image':'圖片', 'video':'影片', 'album':'圖集'}.get(item.media_category, '網頁') }} · {% endif %}{{ item.launch_source_label }}
+      {% if mixed_browse and video_progress_label %} · <a class="reading-resume-link" href="{{ cover_url }}">{{ video_progress_label }}</a>{% endif %}{% if album_progress or item.image_count %} · {% endif %}
+      {% if album_progress %}<a class="reading-resume-link" href="{{ url_for('catalog.reading_resume', item_id=item.id, return_to=item.album_list_uri) }}">{% if album_progress.completed %}已讀完{% elif item.image_count %}讀到 {{ '{:,}'.format([album_progress.position|int, item.image_count]|min) }}／{{ '{:,}'.format(item.image_count) }} 張{% else %}{{ item.reading_label }}{% endif %}</a>
+      {% elif item.image_count %}{{ '{:,}'.format(item.image_count) }} 張{% endif %}
+    </p>
+    {% endif %}
+    {% if item.is_eagle_album and not album_index and not mixed_browse %}<p class="gallery-album-count">{{ item.image_count }} 張圖片</p>{% endif %}
+    {% if item.reading_progress and not video_browse and not album_browse and not mixed_browse %}<p class="gallery-album-count"><a class="reading-resume-link" href="{{ url_for('catalog.reading_resume',item_id=item.id,return_to=item.album_list_uri or (request.full_path.rstrip('?') ~ '#item-' ~ item.id if item.watch_uri else request.full_path.rstrip('?'))) }}">{{ item.reading_label }}</a></p>{% endif %}
     {% if item.catalog_item and query and query.sort == 'website_views' %}
     {% set metric = item.website_metrics %}
     <p class="gallery-website-views">原站觀看：{{ '{:,}'.format(metric.view_count) if metric and metric.view_count is not none else '未知' }}</p>
@@ -50,51 +78,49 @@
     {% include 'components/_preference_controls.html' %}
     {% endif %}
     {% if item.member_tag_matches %}<p class="gallery-album-count">成員包含：{% for tag in item.member_tag_matches %}{{ tag.name }} {{ tag.count }}／{{ tag.total }}{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}
+    {% if item.catalog_item and item.media_category == 'page' %}
+    <div class="bookmark-row-info">
+      <span>{{ item.site_domain or item.launch_source_label }}</span>
+      {% if item.collection_label %}<span>{{ item.collection_label }}</span>{% endif %}
+      {% if item.captured_at %}<time>{{ item.captured_at[:10] }}</time>{% endif %}
+      {% if item.open_count %}<span>開啟 {{ item.open_count }} 次</span>{% endif %}
+    </div>
+    {% set row_tags = item.card_tags|reject('equalto', item.collection_label)|join(' · ') %}
+    {% if item.card_description or row_tags %}<p class="bookmark-row-note">{{ item.card_description or row_tags }}</p>{% endif %}
+    {% endif %}
     {% if item.collection_label %}<p class="gallery-card-location" title="{{ item.collection_path }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3Z"/></svg><span>{{ item.collection_label }}</span></p>{% endif %}
   </div>
   <div class="gallery-card-actions">
     {% if collection and item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}
     {% if item.catalog_item %}
     {% from 'components/_favorite_button.html' import favorite_button with context %}
-    {{ favorite_button(item, compact=true) }}
+    {{ favorite_button(item, compact=true, show_label=album_browse or mixed_browse) }}
     {% endif %}
     {% if item.original_uri %}<a class="{{ 'action-button' if collection else 'gallery-icon-button' }} gallery-original-link" href="{{ item.original_uri }}" target="_blank" rel="noopener noreferrer" aria-label="開啟原站：{{ item.title }}" title="開啟原站">{% if collection %}開原站{% else %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3h7v7m0-7L10 14M10 3H3v18h18v-7"/></svg>{% endif %}</a>{% endif %}
-    {% if direct_open and not item.album_detail_uri and not album_image and (not item.watch_uri or query.channel != 'video') %}
+    {% set external_media_preview = item.catalog_item and item.launch_source in ['bookmarks', 'resources'] and (item.album_detail_uri or item.watch_uri) %}
+    {% if external_media_preview or (direct_open and not item.album_detail_uri and not zoom_image and (not item.watch_uri or query.channel != 'video')) %}
     <button class="gallery-icon-button" type="button" data-gallery-detail-open aria-label="快速預覽：{{ item.title }}" title="快速預覽">
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
     </button>
     {% endif %}
     <details class="gallery-card-more" name="gallery-card-more">
       <summary class="gallery-icon-button" aria-label="項目資訊與操作：{{ item.title }}" title="更多資訊與操作"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="sr-only">更多</span></summary>
-      <div class="gallery-card-more-actions">
-        <p class="gallery-item-name">{{ item.title }}</p>
-        {% if video_browse %}<p class="gallery-card-description">{{ item.video_option.label if item.watch_uri else item.launch_source_label }}{% if item.site_domain %} · {{ item.site_domain }}{% endif %}</p>{% endif %}
-        {% if item.catalog_item and query and query.mode and query.sort != 'personalized' %}{% include 'components/_preference_controls.html' %}{% endif %}
-        {% if item.website_metrics %}{% set metric = item.website_metrics %}
-        <p class="gallery-card-description">觀看數據來源：<a href="{{ metric.source_url }}" target="_blank" rel="noopener noreferrer">{{ metric.platform }}</a><br>
-          {{ '匯入快照' if metric.provenance == 'eagle_snapshot' else '網站抓取' if metric.provenance else '尚無數據' }} · {{ metric.observed_at or '原始取得時間未知' }}
-          {% if metric.status == 'error' %}<br>更新失敗，保留既有快照。{% elif metric.status == 'unsupported' %}<br>原站未提供可讀取的觀看次數，保留既有快照。{% endif %}
-        </p>{% endif %}
-        {% if item.match_reason %}<p class="navigator-match-reason"><strong>命中：{{ item.match_reason.label }}</strong><span>{{ item.match_reason.excerpt }}</span></p>{% endif %}
-        {% if item.card_description %}<p class="gallery-card-description">{{ item.card_description }}</p>{% endif %}
-        {% if item.content_excerpt and not (item.match_reason and item.match_reason.field == 'content') %}<p class="navigator-content-excerpt">{{ item.content_excerpt }}</p>{% endif %}
-        {% if item.collection_label %}<p class="gallery-card-context" title="{{ item.collection_path }}">資料夾：<span class="gallery-card-collection">{{ item.collection_label }}</span></p>{% endif %}
-        {% if item.card_tags %}<div class="gallery-tags" aria-label="Tags">{% for tag in item.card_tags %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
-        <div class="action-row">
-          {% if item.catalog_item %}<a class="action-button" href="{{ url_for('local.inventory_detail', item_id=item.id) }}">分類與標籤</a>{% endif %}
-          {% if item.catalog_item and item.has_bookmark_origin %}<button type="button" class="action-button workbench-only" data-bookmark-archive="{{ item.id }}" data-bookmark-archived="{{ 1 if item.bookmark_archived else 0 }}" aria-label="{{ '還原書籤來源' if item.bookmark_archived else '封存書籤來源' }}">{{ '還原書籤來源' if item.bookmark_archived else '封存書籤來源' }}</button>{% endif %}
-          {% if 'resources' in item.sources and item.resource_detail_uri and item.launch_uri != item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}
-          {% if item.original_uri %}<a class="action-button gallery-card-open" href="{{ item.original_uri }}" target="_blank" rel="noopener noreferrer">開原站 ↗</a>{% endif %}
-          {% if item.catalog_item and item.item_type == 'image' %}<button class="action-button" type="button" data-catalog-similar-item="{{ item.id }}">找相似圖片</button>{% endif %}
-        </div>
-        {% if item.open_count %}<span class="gallery-card-open-count">開啟 {{ item.open_count }} 次</span>{% endif %}
-        {% if item.thumbnail_id %}
-        <div class="thumbnail-card-tools">
-          <button class="action-button" type="button" data-thumbnail-retry="{{ item.thumbnail_id }}" aria-label="強制重爬縮圖：{{ item.title }}">強制重爬縮圖</button>
-          <small data-thumbnail-state role="status">{{ {'ready':'縮圖已就緒','queued':'排隊中','fetching':'重爬中','retry':'待重試','failed':'上次重爬失敗','missing':'尚未爬取'}.get(item.thumbnail_status, '尚未爬取') }}</small>
-        </div>
-        {% endif %}
-      </div>
+      {% include 'components/_card_actions.html' %}
     </details>
+  </div>
+  <div hidden data-card-info>
+    {% if video_browse %}<p class="gallery-card-description">{{ item.video_option.label if item.watch_uri else item.launch_source_label }}{% if item.site_domain %} · {{ item.site_domain }}{% endif %}</p>{% endif %}
+
+    {% if item.website_metrics %}{% set metric = item.website_metrics %}
+    <p class="gallery-card-description">觀看數據來源：<a href="{{ metric.source_url }}" target="_blank" rel="noopener noreferrer">{{ metric.platform }}</a><br>
+      {{ '匯入快照' if metric.provenance == 'eagle_snapshot' else '網站抓取' if metric.provenance else '尚無數據' }} · {{ metric.observed_at or '原始取得時間未知' }}
+      {% if metric.status == 'error' %}<br>更新失敗，保留既有快照。{% elif metric.status == 'unsupported' %}<br>原站未提供可讀取的觀看次數，保留既有快照。{% endif %}
+    </p>{% endif %}
+    {% if item.match_reason %}<p class="navigator-match-reason"><strong>命中：{{ item.match_reason.label }}</strong><span>{{ item.match_reason.excerpt }}</span></p>{% endif %}
+    {% if item.card_description %}<p class="gallery-card-description" data-preview-description>{{ item.card_description }}</p>{% endif %}
+    {% if item.content_excerpt and not (item.match_reason and item.match_reason.field == 'content') %}<p class="navigator-content-excerpt">{{ item.content_excerpt }}</p>{% endif %}
+    {% if item.collection_label %}<p class="gallery-card-context" title="{{ item.collection_path }}">資料夾：<span class="gallery-card-collection">{{ item.collection_label }}</span></p>{% endif %}
+    {% if item.card_tags %}<div class="gallery-tags" aria-label="Tags">{% for tag in item.card_tags %}<span>{{ tag }}</span>{% endfor %}</div>{% endif %}
+    {% if item.open_count %}<span class="gallery-card-open-count">開啟 {{ item.open_count }} 次</span>{% endif %}
   </div>
 </article>

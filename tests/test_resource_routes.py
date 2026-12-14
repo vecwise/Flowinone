@@ -313,3 +313,46 @@ def test_detail_file_manager_accepts_current_eagle_library_and_rejects_other_pat
     monkeypatch.setattr(eagle_integration, '_get_eagle_library_path', unavailable)
     assert client.post('/open_path/', data={'csrf_token': 'detail-file-manager-test', 'path': str(eagle / 'image.jpg')}).status_code == 403
     assert client.post('/open_path/', data={'csrf_token': 'detail-file-manager-test', 'path': str(external / 'image.jpg')}).status_code == 302
+
+
+def test_failed_chrome_projection_reports_error_then_allows_same_file_retry(resource_app, monkeypatch):
+    import json
+    from src.flowinone.catalog.sync import CatalogSyncService
+
+    path = Path(resource_app.config['CHROME_BOOKMARK_PATH'])
+    path.write_text(json.dumps({'roots': {'bookmark_bar': {'children': [
+        {'type': 'url', 'name': 'Retry', 'url': 'https://example.org/retry'}
+    ]}}}), encoding='utf-8')
+    client = resource_app.test_client()
+
+    def submit():
+        page = BeautifulSoup(client.get('/resources/').data, 'html.parser')
+        form = page.select_one('form[action="/resources/import/chrome"]')
+        token = form.select_one('[name="csrf_token"]')['value']
+        return client.post(form['action'], data={'csrf_token': token}, follow_redirects=True).get_data(as_text=True)
+
+    def fail(*args):
+        raise RuntimeError('synthetic failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(CatalogSyncService, '_sync_resources', fail)
+        page = submit()
+        assert 'Catalog 同步失敗' in page and '同步完成' not in page
+        result = resource_app.test_cli_runner().invoke(args=['resources-sync', '--no-enqueue'])
+        assert result.exit_code != 0 and 'Catalog 同步失敗' in result.output
+    assert '同步完成' in submit()
+    assert 'Chrome 書籤沒有變更' in submit()
+
+
+def test_resource_search_rebuild_command_after_import(resource_app):
+    client = resource_app.test_client()
+    created = client.post('/api/resources', json={
+        'url': 'https://example.org/rebuild', 'title': 'Reindex', 'enqueue': False,
+    }).get_json()['resource']
+    db = get_resource_database(Path(resource_app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql('DELETE FROM resource_fts')
+    result = resource_app.test_cli_runner().invoke(args=['resources-rebuild-fts'])
+    assert result.exit_code == 0, result.exception
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT resource_id, title FROM resource_fts').all() == [(created['id'], 'Reindex')]

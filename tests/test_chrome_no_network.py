@@ -15,6 +15,12 @@ def test_chrome_page_never_fetches_remote_http(monkeypatch, tmp_path):
     bookmarks_path.write_text(
         json.dumps({
             "roots": {
+                "synced": {
+                    "id": "3",
+                    "name": "Mobile Bookmarks",
+                    "type": "folder",
+                    "children": [],
+                },
                 "bookmark_bar": {
                     "id": "1",
                     "name": "Bookmarks bar",
@@ -51,9 +57,12 @@ def test_chrome_page_never_fetches_remote_http(monkeypatch, tmp_path):
     app = Flask(
         __name__, template_folder=str(Path(__file__).resolve().parents[1] / "templates")
     )
-    app.config.update(TESTING=True)
+    app.config.update(TESTING=True, FLOWINONE_RESOURCE_DB_PATH=str(tmp_path / "catalog.db"))
     routes.register_routes(app)
 
-    response = app.test_client().get("/chrome/bookmark_bar/")
+    # The public entry must land on the bookmark bar even when another root comes first.
+    response = app.test_client().get("/chrome/", follow_redirects=True)
     assert response.status_code == 200
+    assert response.request.path == "/chrome/bookmark_bar/"
+    assert b"A public article" in response.data
     assert b"data-thumbnail-id" in response.data

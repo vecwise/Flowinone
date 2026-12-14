@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = fs.readFileSync(new URL('../../static/js/browse_presentation.js', import.meta.url), 'utf8');
+const source = ['templates/components/_browse_paths.js', 'static/js/browse_presentation.js']
+  .map(path => fs.readFileSync(new URL('../../' + path, import.meta.url), 'utf8'))
+  .join('\n');
 function harness(shape = 'auto', extraLinks = [], reading = false) {
   const gallery = {dataset: {galleryShape: 'auto', mediaScope: 'album'}};
   const control = {value: shape, addEventListener(name, fn) { this[name] = fn; }};
@@ -90,4 +92,17 @@ test('album pagination changes shape without overwriting its cover return contex
   state.control.change();
   assert.equal(new URL(batch.href, 'http://localhost').searchParams.has('shape'), false);
   assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('return_to'), outer);
+});
+
+test('shape and view share legacy Navigator and source return destinations', () => {
+  const paths = ['/navigator', '/navigator/', '/navigator/views/saved/', '/search', '/EAGLE_folder/abc/', '/folders/demo/'];
+  const links = paths.map(path => ({
+    href: 'http://localhost/resources/demo/?return_to=' + encodeURIComponent(path + '?tags=one#item-7'),
+    hasAttribute: () => false,
+  }));
+  harness('square', links);
+  links.forEach((link, index) => {
+    const value = new URL(link.href, 'http://localhost').searchParams.get('return_to');
+    assert.equal(value, paths[index] + '?tags=one&shape=square#item-7');
+  });
 });

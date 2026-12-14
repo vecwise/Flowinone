@@ -1,5 +1,4 @@
 """Read-only folder identities shared by the sidebar and Catalog predicates."""
-import json
 from pathlib import Path
 
 from flask import g, has_request_context, url_for
@@ -8,7 +7,7 @@ from sqlalchemy import text
 from src.flowinone import config
 from src.file_handler.eagle_integration import get_eagle_catalog_folders
 
-from .query import CatalogQuery, _json
+from .query import _json
 
 
 def local_root(root):
@@ -40,10 +39,8 @@ def eagle_folders(database, *, allow_unindexed=False):
     return library, cache[key]
 
 
-def eagle_folder_paths(catalog, folder_ids, query):
+def eagle_folder_paths(catalog, folder_ids):
     """Build one root-to-folder path per direct membership."""
-    from .albums import album_source_key
-
     if not folder_ids or not catalog._eagle_allowed():
         return []
     library, folders = eagle_folders(catalog.database, allow_unindexed=True)
@@ -56,40 +53,19 @@ def eagle_folder_paths(catalog, folder_ids, query):
             if snapshot.get('library') == library:
                 folders = snapshot.get('folders', {})
 
-        paths = []
-        for leaf in dict.fromkeys(folder_ids):
-            chain = {}
-            folder_id = leaf
-            while folder_id and folder_id not in chain:
-                folder = folders.get(folder_id, {})
-                chain[folder_id] = folder.get('name') or folder_id
-                folder_id = folder.get('parent_id')
-            paths.append(list(reversed(chain.items())))
-
-        keys = {album_source_key(library, folder_id): folder_id for chain in paths for folder_id, _ in chain}
-        albums = {}
-        if 'eagle' in query.sources:
-            albums = {keys[key]: item_id for key, item_id in conn.execute(text("""
-                SELECT source_key, catalog_item_id FROM catalog_origins
-                WHERE source_kind='eagle' AND stale=0
-                  AND source_key IN (SELECT value FROM json_each(:keys))
-            """), {'keys': json.dumps(list(keys))})}
-
-    scope = CatalogQuery.create(channel='album', mode=query.mode, sources=query.sources, archive=query.archive)
-    visible = catalog.matching_ids(scope, list(albums.values()))
-    root = {'name': 'Eagle', 'url': url_for('eagle.list_all_eagle_folder', mode=query.mode)}
+    root = {'name': 'Eagle', 'url': url_for('eagle.list_all_eagle_folder')}
     result = []
-    for chain in paths:
-        crumbs = [root]
-        for folder_id, name in chain:
-            album_id = albums.get(folder_id)
-            if album_id in visible:
-                url = url_for('catalog.album_page', item_id=album_id, mode=query.mode, source=query.sources,
-                              archive=query.archive if query.archive != 'active' else None)
-            else:
-                url = url_for('eagle.view_eagle_folder', eagle_folder_id=folder_id, mode=query.mode)
-            crumbs.append({'name': name, 'url': url})
-        result.append(crumbs)
+    for leaf in dict.fromkeys(folder_ids):
+        chain = {}
+        folder_id = leaf
+        while folder_id and folder_id not in chain:
+            folder = folders.get(folder_id, {})
+            chain[folder_id] = {
+                'name': folder.get('name') or folder_id,
+                'url': url_for('eagle.view_eagle_folder', eagle_folder_id=folder_id),
+            }
+            folder_id = folder.get('parent_id')
+        result.append([root, *reversed(chain.values())])
     return result
 
 

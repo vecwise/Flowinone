@@ -10,7 +10,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from pydantic import Field, model_validator
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 from src.flowinone.web.api import ApiInput, api_error, parse_json
 
 from .http import bp, _database
@@ -34,13 +34,13 @@ def with_recommendation(url, token):
     return parts._replace(query=urlencode([*pairs, ('rec', token)])).geturl()
 
 
-def prepare_cards(cards, scope, anchor_id, media, link_field, *, ranking=WEIGHTED_TAGS):
+def prepare_cards(cards, scope, anchor_id, media, link_field, *, ranking=WEIGHTED_TAGS, rank_offset=0):
     if not cards:
         return
     batch = uuid4().hex
     signer = _signer()
     scope_key = scope.filter_signature()
-    for rank, card in enumerate(cards, start=1):
+    for rank, card in enumerate(cards, start=rank_offset + 1):
         token = signer.dumps({
             'batch_id': batch, 'rank': rank, 'anchor_id': anchor_id, 'item_id': card['id'],
             'media': media, 'mode': scope.mode, 'sources_json': json.dumps(scope.sources),

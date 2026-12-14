@@ -11,7 +11,7 @@ from collections import defaultdict
 from sqlalchemy import text
 
 from src.file_handler.eagle_integration import get_eagle_catalog_folders, get_eagle_catalog_source
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 from .album_credit_rules import change_rules, filename_credits
 from .albums import album_source_key
@@ -88,6 +88,15 @@ def active_scan(conn):
     raw = conn.execute(text("SELECT metadata_json FROM runtime_state WHERE component=:component"),
                        {"component": SCAN_COMPONENT}).scalar()
     return json.loads(raw) if raw else {}
+
+
+def pending_count(conn):
+    signature = active_scan(conn).get("library_signature")
+    if not signature:
+        return 0
+    return conn.execute(text("SELECT count(*) " + _REVIEW_SCOPE +
+                             " AND r.decision='pending' AND p.person_id IS NULL"),
+                        {"library": signature}).scalar_one()
 
 
 class AlbumCreditReviewService:

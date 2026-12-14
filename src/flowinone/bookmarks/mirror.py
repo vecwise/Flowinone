@@ -25,7 +25,8 @@ from .node_fingerprint import SNAPSHOT_FIELDS, record_snapshot_fields, snapshot_
 from src.flowinone.catalog.fts import CatalogSearchIndex
 from src.flowinone.resource_library.canonical import classify_resource, normalize_resource_url, normalize_tag
 from src.flowinone.resource_library.fts import ResourceSearchIndex
-from src.flowinone.resource_library.models import Resource, utc_now_text
+from src.flowinone.identifiers import utc_now_text
+from src.flowinone.resource_library.models import Resource
 
 
 def mirror_enabled(conn, source_path: str | None = None) -> bool:

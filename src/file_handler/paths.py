@@ -2,7 +2,8 @@
 
 import hashlib
 import os
-from urllib.parse import quote
+from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 from src.flowinone.paths import data_dir
 
@@ -87,6 +88,77 @@ def _media_thumbnail_candidates(abs_path):
             yield f"{base}.{ext}"
         hashed_name = hashlib.sha1(os.path.abspath(abs_path).encode("utf-8", "ignore")).hexdigest()
         yield os.path.abspath(os.path.join(GENERATED_THUMBNAIL_DIR, f"{hashed_name}.jpg"))
+
+
+def _thumbnail_mimetype(path: Path) -> str | None:
+    """Eagle sometimes saves JPEG or WebP bytes under a PNG filename."""
+    try:
+        with path.open('rb') as thumbnail:
+            header = thumbnail.read(32)
+    except OSError:
+        return None
+    if header.startswith(b'\x89PNG\r\n\x1a\n'):
+        return 'image/png'
+    if header.startswith(b'\xff\xd8\xff'):
+        return 'image/jpeg'
+    if header.startswith((b'GIF87a', b'GIF89a')):
+        return 'image/gif'
+    if header.startswith(b'RIFF') and header[8:12] == b'WEBP':
+        return 'image/webp'
+    if header[4:8] == b'ftyp' and any(header[offset:offset + 4] in (b'avif', b'avis')
+                                     for offset in (8, 16, 20, 24, 28)):
+        return 'image/avif'
+    return None
+
+
+def _resolve_cover_source(source: Path, root: Path) -> Path:
+    """Recover an original from an older thumbnail URL within its library."""
+    from_sidecar = source.stem.lower().endswith('_thumbnail')
+    if source.is_file() and (not from_sidecar or _thumbnail_mimetype(source)):
+        return source
+    if from_sidecar:
+        stem = source.stem[:-len('_thumbnail')]
+        for ext in (*sorted(IMAGE_EXTENSIONS), *sorted(VIDEO_EXTENSIONS)):
+            candidate = source.with_name(f'{stem}.{ext}')
+            if candidate.is_file() and candidate.resolve().is_relative_to(root):
+                return candidate
+    # An indexed Eagle name can lag a rename. Each .info directory owns one item.
+    eagle_item = (source.parent.suffix == '.info' and source.parent.parent.name == 'images'
+                  and source.parent.parent.parent.suffix == '.library')
+    if eagle_item and source.parent.is_dir():
+        matches = _is_video_file if _is_video_file(source) else _is_image_file
+        for candidate in sorted(source.parent.iterdir()):
+            if candidate.name.startswith('.') or candidate.stem.lower().endswith('_thumbnail'):
+                continue
+            if matches(candidate) and candidate.is_file() and candidate.resolve().is_relative_to(root):
+                return candidate
+    return source
+
+
+def _usable_cover_thumbnail(reference: str | None, root: Path) -> bool:
+    """Check that an indexed Eagle cover can supply a thumbnail from this library."""
+    if not reference or not reference.startswith('/serve_thumbnail/'):
+        return False
+    path = unquote(urlsplit(reference).path.removeprefix('/serve_thumbnail/'))
+    source = Path(path if os.name == 'nt' else '/' + path.lstrip('/'))
+    try:
+        if not source.resolve().is_relative_to(root):
+            return False
+        source = _resolve_cover_source(source, root)
+        if _is_image_file(source) and source.is_file() and _thumbnail_mimetype(source):
+            return True
+        if _is_video_file(source) and source.is_file():
+            return True
+        generated_root = data_dir().resolve() / 'thumbnails' / 'items'
+        for candidate in _media_thumbnail_candidates(source):
+            thumbnail = Path(candidate).resolve()
+            if not (thumbnail.is_relative_to(root) or thumbnail.is_relative_to(generated_root)):
+                continue
+            if thumbnail.is_file() and _thumbnail_mimetype(thumbnail):
+                return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return False
 
 
 def _find_video_thumbnail(abs_video_path, src):

@@ -14,13 +14,16 @@ class ClassificationUpdate(ApiInput):
     tags: list[StrictStr] | None = Field(default=None, max_length=100)
 
 
+def _alias_scope():
+    from .query import CatalogQuery
+    from src.flowinone.web.browse_sources import current_sources
+    return CatalogQuery.create(sources=current_sources())
+
+
 def _settings(error=None,alias_preview=None):
     from .aliases import AliasService
-    from .query import CatalogQuery
-    from src.flowinone.web.browse_modes import current_mode
-    from src.flowinone.web.browse_sources import current_sources
     aliases=AliasService(_database())
-    query=CatalogQuery.create(mode=current_mode(),sources=current_sources())
+    query=_alias_scope()
     return render_template('manage.html', management='classification', title='分類欄位 · Flowinone',
                            alias_rows=aliases.mapping().rows,alias_choices=aliases.choices(query),alias_preview=alias_preview,
                            classification=ClassificationService(_database()).settings(), classification_error=error)
@@ -38,18 +41,17 @@ def classification_settings_update():
     try:
         if action in {'alias_preview','alias_save','alias_delete'}:
             from .aliases import AliasService
-            from .reading_web import scope
             aliases=AliasService(_database())
             kind,alias,canonical=(request.form.get(key,'') for key in ('alias_kind','alias_name','canonical_name'))
             if action=='alias_preview':
-                return _settings(alias_preview=aliases.preview(kind,alias,canonical,scope()))
+                return _settings(alias_preview=aliases.preview(kind,alias,canonical,_alias_scope()))
             if action=='alias_save':
                 aliases.save(kind,alias,canonical)
                 flash('別名已套用至查詢與主題；來源原文與人工欄位仍保留。','classification')
             else:
                 aliases.delete(kind,alias)
                 flash('已移除名稱對應，原始名稱恢復各自查詢。','classification')
-            return redirect(url_for('catalog.classification_settings')+'#classification-aliases')
+            return redirect(request.full_path.rstrip('?') + '#classification-aliases')
         elif action == 'field':
             service.save_field(request.form.get('key', ''), request.form.get('label', ''),
                                request.form.get('kind', ''), request.form.get('options', '').splitlines())
@@ -66,7 +68,7 @@ def classification_settings_update():
         return _settings(str(exc)), 400
     if action != 'reparse':
         flash('分類設定已儲存。網站對應變更已套用至保存的原文。', 'classification')
-    return redirect(url_for('catalog.classification_settings'))
+    return redirect(request.full_path.rstrip('?'))
 
 
 def save_classification_form(service, item_id, field_keys, *, default_tags=None):

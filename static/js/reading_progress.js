@@ -5,16 +5,18 @@
   const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
   function writer(config, status, accepted) {
     let pending = null, busy = false, failed = null, retry, running;
+    const endpoint = () => config.progress_url || `/api/catalog/items/${encodeURIComponent(config.item_id)}/progress`;
+    const body = value => JSON.stringify({...value, query: config.query, context: config.context});
     const pump = async () => {
       if (busy || !pending) return;
       busy = true;
       const value = pending; pending = null;
       const itemId = config.item_id;
       try {
-        const response = await fetch(config.progress_url || `/api/catalog/items/${encodeURIComponent(config.item_id)}/progress`, {
+        const response = await fetch(endpoint(), {
           method: 'POST', credentials: 'same-origin', keepalive: true,
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({...value, query: config.query, context: config.context}),
+          body: body(value),
         });
         if (!response.ok) throw new Error('save failed');
         const result = await response.json();
@@ -40,6 +42,11 @@
       if (!busy) running = pump();
       return running;
     }
+    enqueue.sendPending = () => {
+      if (pending && navigator.sendBeacon?.(endpoint(), new Blob([body(pending)], {type: 'application/json'}))) {
+        pending = null;
+      }
+    };
     return enqueue;
   }
 
@@ -62,12 +69,20 @@
   if (album && config?.pages.length) {
     const status = album.querySelector('[data-reading-status]');
     const complete = album.querySelector('[data-reading-complete]');
-    let member = config.progress?.member_id || config.pages[0], timer;
+    const singlePage = root.querySelector('[data-single-album-reader]');
+    const pageStatus = singlePage?.querySelector('[data-album-page-status]');
+    let member = singlePage?.dataset.itemId || config.progress?.member_id || config.pages[0];
+    let timer, saving;
     let touched = false;
-    let resuming = Boolean(config.resume_page && !history.state?.albumMetadataReturn);
-    const save = writer(config, status, progress => {
+    let resuming = Boolean(!singlePage && config.resume_page && !history.state?.albumMetadataReturn);
+    const save = writer(config, pageStatus || status, progress => {
       status.textContent = progress.completed ? '已讀完' : `已保存第 ${progress.position}／${progress.duration} 頁`;
-      complete.textContent = progress.completed ? '標記未讀完' : '標記讀完';
+      const label = complete.querySelector('span') || complete;
+      label.textContent = progress.completed ? '標記未讀完' : '標記讀完';
+      if (pageStatus && singlePage.dataset.itemId === progress.member_id) {
+        pageStatus.textContent = '進度已保存';
+        pageStatus.classList.add('is-saved');
+      }
       album.dispatchEvent(new CustomEvent('flowinone:album-progress-saved', {detail: progress.member_id}));
     });
     const current = () => {
@@ -76,13 +91,21 @@
         const r = card.getBoundingClientRect(); return r.top <= middle && r.bottom > middle;
       });
     };
-    const flush = () => { clearTimeout(timer); if (touched) save({member_id: member}); };
+    const flush = () => {
+      clearTimeout(timer);
+      if (touched) {
+        touched = false;
+        saving = save({member_id: member});
+      }
+      return saving;
+    };
     root.addEventListener('flowinone:album-image-shown', (event) => {
       if (!config.pages.includes(event.detail)) return;
+      if (event.target === singlePage && pageStatus.classList.contains('is-saved')) return;
       member = event.detail; touched = true; flush();
     });
     addEventListener('scroll', () => {
-      if (resuming || root.querySelector('[data-album-image-dialog][open]')) return;
+      if (resuming || root.querySelector('[data-gallery-image-dialog][open]')) return;
       if (root.querySelector('[data-gallery-view]')?.dataset.galleryView !== 'list') return;
       const card = current();
       if (!card || !config.pages.includes(card.dataset.navigatorItem)) return;
@@ -91,14 +114,26 @@
     }, {passive: true});
     root.querySelector('[data-gallery-view]')?.addEventListener('click', event => {
       const card = event.target.closest('[data-navigator-item]');
-      if (card && !event.target.closest('[data-album-image]')
+      if (card && !event.target.closest('[data-gallery-image]')
           && event.target.closest('a[data-gallery-detail-open],button[data-gallery-detail-open],.gallery-card-media')) {
         member = card.dataset.navigatorItem; touched = true; flush();
       }
     });
-    complete.addEventListener('click', () => save({member_id: member, completed: !config.progress?.completed}));
-    addEventListener('pagehide', flush);
+    complete.addEventListener('click', () => { saving = save({member_id: member, completed: !config.progress?.completed}); });
+    addEventListener('pagehide', () => { flush(); save.sendPending(); });
     root.addEventListener('visibilitychange', () => { if (root.hidden) flush(); });
+    singlePage?.querySelector('[data-album-return]').addEventListener('click', async event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const write = flush();
+      if (!write) return;
+      event.preventDefault();
+      const destination = event.currentTarget.href;
+      let deadline;
+      await Promise.race([write, new Promise(resolve => { deadline = setTimeout(resolve, 1500); })]);
+      clearTimeout(deadline);
+      save.sendPending();
+      location.assign(destination);
+    });
     if (resuming) {
       const align = () => requestAnimationFrame(() => {
         if (!resuming) return;
@@ -139,6 +174,11 @@
       const restore = () => {
         if (restored || !Number.isFinite(video.duration)) return;
         restored = true;
+        if (Number.isFinite(settings.start_time) && settings.start_time >= 0 && settings.start_time < video.duration) {
+          video.currentTime = settings.start_time;
+          if (status) status.textContent = `已跳至 ${clock(settings.start_time)}`;
+          return;
+        }
         const old = settings.progress;
         if (old && !old.completed && old.position > 0 && old.position < video.duration - 1) {
           video.currentTime = old.position;
@@ -153,6 +193,14 @@
       const watch = stage?.closest('[data-video-watch]');
       let leaving = false;
       watch?.addEventListener('click', async (event) => {
+        const seek = event.target.closest('button[data-video-face-seek]');
+        if (seek) {
+          settings.start_time = Number(seek.dataset.videoFaceSeek);
+          restored = false;
+          restore();
+          video.scrollIntoView({block: 'nearest'});
+          return;
+        }
         const link = event.target.closest('a[data-video-leave]');
         if (!link) return;
         if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -176,7 +224,11 @@
         played = false; last = 0; restored = false;
         const itemId = settings.item_id;
         if (provided || selected.progress === undefined) {
-          void fetch(`/api/catalog/items/${encodeURIComponent(itemId)}/progress`).then(response => response.ok ? response.json() : null).then(data => {
+          const params = new URLSearchParams();
+          if (settings.query?.mode) params.set('mode', settings.query.mode);
+          for (const source of settings.query?.sources || []) params.append('source', source);
+          const url = `/api/catalog/items/${encodeURIComponent(itemId)}/progress?${params}`;
+          void fetch(url).then(response => response.ok ? response.json() : null).then(data => {
             if (data && settings.item_id === itemId && !played) {
               settings.progress = data.progress; restored = false; restore();
             }

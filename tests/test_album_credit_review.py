@@ -214,8 +214,13 @@ def test_review_desktop(review_library, width, tmp_path):
             playwright.expect(page.get_by_text('圖集名稱包含「攝影圖集」')).to_be_visible()
             page.locator('#filename-rules').screenshot(path=tmp_path / f'album-rule-{width}.png')
             page.get_by_label('核對狀態').select_option('approved')
-            page.get_by_role('button', name='套用篩選').click()
-            page.get_by_role('textbox', name='模特甲的同人代號或人物 ID').fill('')
+            with page.expect_navigation():
+                page.get_by_role('button', name='套用篩選').click()
+            person = page.get_by_role('textbox', name='模特甲的同人代號或人物 ID')
+            playwright.expect(person).to_have_value('P001')
+            person.select_text()
+            person.press('Backspace')
+            playwright.expect(person).to_have_value('')
             page.get_by_role('button', name='寫入人物關聯').click()
             playwright.expect(page.locator('.album-credit-review').get_by_role('status')).to_contain_text(
                 '已寫入人物關聯')

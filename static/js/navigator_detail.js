@@ -20,6 +20,7 @@
     }
     if (query.album_reading || query.target?.startsWith('collection:topic-')) params.set('target', query.target);
     (query.sources || []).forEach((source) => params.append('source', source));
+    if (query.bookmark_group) params.set('bookmark_group', query.bookmark_group);
     if (query.folder) params.set('folder', query.folder);
     if (query.archive === 'archived') params.set('archive', 'archived');
     const itemSuffix = params.toString() ? `?${params}` : '';
@@ -59,6 +60,7 @@
     const foldersGroup = dialog.querySelector('[data-gallery-detail-folders-group]');
     const launch = dialog.querySelector('[data-gallery-detail-launch]');
     const read = dialog.querySelector('[data-gallery-detail-read]');
+    const bookmarkMedia = dialog.querySelector('[data-gallery-detail-bookmark-media]');
     const related = dialog.querySelector('[data-gallery-detail-related]');
     const topicSection = dialog.querySelector('[data-gallery-topic-collections]');
     const relatedHint = dialog.querySelector('[data-gallery-related-hint]');
@@ -262,6 +264,19 @@
         folder.href = filterUrl('folder', item.folder_path);
       }
       title.textContent = item.title;
+      const clues = dialog.querySelector('[data-preview-clues]');
+      if (clues) {
+        clues.replaceChildren();
+        const card = root.getElementById('item-' + item.id);
+        const info = card?.querySelector('[data-card-info]');
+        if (info) {
+          const copy = info.cloneNode(true);
+          copy.querySelectorAll('.gallery-tags, .gallery-card-context').forEach(node => node.remove());
+          if (item.description) copy.querySelector('[data-preview-description]')?.remove();
+          copy.hidden = false;
+          clues.append(copy);
+        }
+      }
       description.textContent = item.description || '';
       description.hidden = !item.description;
       if (management) management.open = false;
@@ -322,6 +337,27 @@
           destination.searchParams.set('return_to', current.pathname + current.search);
           read.href = destination.pathname + destination.search;
         }
+      }
+      const download = dialog.querySelector("[data-preview-download]");
+      if (download) {
+        download.hidden = !item.has_bookmark_origin;
+        download.dataset.downloadBookmark = item.id;
+      }
+      if (bookmarkMedia) {
+        const current = new URL(global.location.href);
+        const links = (item.bookmark_media_links || []).map((entry) => {
+          const destination = new URL(entry.url, current);
+          destination.searchParams.set('return_to', current.pathname + current.search + current.hash);
+          if (current.searchParams.has('ui')) destination.searchParams.set('ui', current.searchParams.get('ui'));
+          const link = root.createElement('a');
+          link.className = 'action-button';
+          link.dataset.bookmarkMediaLink = '';
+          link.textContent = entry.label;
+          link.href = destination.pathname + destination.search;
+          return link;
+        });
+        bookmarkMedia.replaceChildren(...links);
+        bookmarkMedia.hidden = !links.length;
       }
       if (topicSection) {
         const entries = item.topic_collections || [];
@@ -384,7 +420,7 @@
     }
 
     const boundLinks = new WeakSet();
-    const bindLinks = (scope) => scope.querySelectorAll('[data-gallery-detail-open]').forEach((link) => {
+    const bindLinks = (scope) => scope.querySelectorAll('[data-gallery-detail-open], [data-card-preview]').forEach((link) => {
       if (boundLinks.has(link)) return;
       boundLinks.add(link);
       link.addEventListener('click', (event) => {
@@ -392,7 +428,9 @@
         const item = link.closest('[data-navigator-item]');
         if (!item) return;
         event.preventDefault();
-        returnFocus = link;
+        const menu = link.dataset.cardPreview !== undefined ? link.closest('details.gallery-card-more') : null;
+        returnFocus = menu?.querySelector('summary') || link;
+        if (menu) menu.open = false;
         const pageScroll = global.scrollY;
         trail.length = 0;
         if (typeof dialog.showModal === 'function') dialog.showModal();

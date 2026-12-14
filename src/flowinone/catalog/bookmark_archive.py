@@ -6,7 +6,7 @@ The key survives sync, folder moves and accepted GUID-bound URL changes.
 from sqlalchemy import text
 from .user_state import write_user_action, user_state_transaction
 
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 
 def origin_archive_sql(alias: str, archive: str = "active") -> str:

@@ -1,0 +1,25 @@
+<section class="browse-results media-gallery" aria-labelledby="navigator-results-heading">
+  {% if album_detail and request.endpoint == 'catalog.navigator_page' %}{% include 'components/_catalog_filters.html' %}{% endif %}
+  <div class="gallery-results-heading">
+    <h2 id="navigator-results-heading">{% if eagle_management %}檔案 · {% endif %}{% if browse.batch_only %}已載入 <span data-gallery-loaded-count>{{ browse.total }}</span>{% else %}{{ browse.total }}{% endif %} 個項目</h2>
+    {% if eagle_management %}
+    <div class="eagle-types" role="group" aria-label="篩選已載入的檔案">
+      {% for key, label in [('all','全部'), ('image','圖片'), ('video','影片')] %}
+      <button type="button" data-eagle-type="{{ key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="browse-display-controls">
+      {% include 'components/_browse_view_switch.html' %}
+      {% include 'components/_gallery_columns.html' %}
+      {% include 'components/_catalog_result_options.html' %}
+    </div>
+  </div>
+  {% if album_detail and filter_chips and not (filter_chips|length == 1 and query.item_type == 'image' and request.args.get('resume_page')) %}
+  <a class="catalog-clear" href="{{ reset_url|ui_href }}">查看整本圖集</a>
+  {% endif %}
+  {% include 'components/_browse_grid.html' %}
+  {% if not browse['items'] %}<section class="gallery-empty" data-gallery-empty><h3>目前沒有可顯示的{{ '頁面' if album_detail else '項目' }}</h3></section>{% endif %}
+  <p data-browse-empty hidden role="status">這批項目沒有符合的結果。</p>
+  {% include 'components/_browse_pagination.html' %}
+</section>

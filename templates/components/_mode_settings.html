@@ -1,7 +1,4 @@
 <section class="resource-surface mode-settings" aria-labelledby="mode-rules-title">
-  <h2 id="mode-rules-title">三個模式，同一套分類</h2>
-  <p>單筆人工指定優先。Chrome 書籤在 hin 資料夾或其子資料夾中歸 H，其餘歸 non-H。其他來源依下列設定分類。</p>
-  <p>在收藏總覽開啟項目的「分類與標籤」，可用「瀏覽模式」人工指定或還原。管理收藏始終保留全部模式，方便整理。</p>
   {% for message in get_flashed_messages(category_filter=['classification']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
   {% if mode_error %}<p class="resource-alert is-error" role="alert">{{ mode_error }}</p>{% endif %}
   {% if eagle_mode_library != 'legacy' %}
@@ -9,23 +6,34 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="library"><input type="hidden" name="library_signature" value="{{ eagle_mode_library }}">
     <fieldset><legend>目前 Eagle 資源庫的整庫瀏覽模式</legend>
-      <p>綁定目前資源庫，覆蓋來源自動分類；單筆與所屬圖集的人工指定仍優先。不修改 Eagle 檔案。</p>
+      <p>綁定目前資源庫，預設全部 H。選擇整庫模式後，單筆設定不會覆蓋整庫分類。不修改 Eagle 檔案。</p>
       <label for="eagle-library-mode">資源庫模式</label>
-      <select id="eagle-library-mode" name="library_mode"><option value="">依原有規則分類</option>{% for key, label in mode_options %}<option value="{{ key }}" {% if eagle_library_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <select id="eagle-library-mode" name="library_mode"><option value="" {% if eagle_mode_library=="auto" %}selected{% endif %}>依原有規則分類</option>{% for key, label in mode_options %}<option value="{{ key }}" {% if eagle_library_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       <button class="action-button" type="submit">儲存資源庫模式</button>
     </fieldset>
   </form>
   {% endif %}
   <form method="post" class="mode-rules-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    {% for key, label in [('h','H'), ('music','music')] %}
+    <fieldset><legend>Chrome 書籤</legend>
+      <p>H 資料夾以外皆為 non-H。Music 是獨立集合，不會從 non-H 移除。資料夾包含所有子層，忽略大小寫。</p>
+      <div class="mode-rule-fields">
+        {% for key, label in [('h','H 資料夾'),('music','Music 資料夾')] %}
+          <label>{{ label }}<input name="bookmark_{{ key }}" value="{{ bookmark_folders[key] }}" list="bookmark-folders" required maxlength="500"></label>
+        {% endfor %}
+      </div>
+      <datalist id="bookmark-folders">{% for path in folders %}<option value="{{ path }}"></option>{% endfor %}</datalist>
+      <p>輸入單層名稱可比對任意層級，也可以選擇完整路徑。標籤、網域及人工指定不影響書籤分類。</p>
+    </fieldset>
+    <details {% if mode_error %} open{% endif %}><summary>進階分類規則 · 本機、新增網址與自動分類的 Eagle</summary>
+    {% for key, label in [('h','H')] %}
     <fieldset><legend>{{ label }} 收錄規則</legend><p>每行一筆。標籤精確比對；資料夾填一層完整名稱，包含子資料夾；網站只填完整網域。</p>
       <div class="mode-rule-fields">
       {% for kind, name in [('tags','標籤'),('folders','資料夾名稱'),('domains','網站網域')] %}<label for="{{ key }}-{{ kind }}">{{ name }}<textarea id="{{ key }}-{{ kind }}" name="{{ key }}_{{ kind }}" rows="7">{{ mode_rules[key][kind]|join('\n') }}</textarea></label>{% endfor %}
       </div>
     </fieldset>
     {% endfor %}
-    <p>有明確有碼／無碼分類的內容會歸 H；音訊檔與明確音樂來源會歸 music。規則僅影響 Flowinone，不修改原始資料。</p>
+    </details>
     <button class="action-button primary" type="submit">儲存模式規則</button>
   </form>
 </section>

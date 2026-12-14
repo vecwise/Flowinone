@@ -110,7 +110,7 @@ def test_candidates_can_open_and_keep_live_scopes(discovery_library):
     assert client.get('/api/catalog/items',query_string={'presentation':'works','source':'eagle','mode':'h'}).status_code==200
 
 
-def test_library_mode_is_bound_to_signature_and_manual_wins(discovery_library):
+def test_library_mode_is_bound_to_signature_and_overrides_manual(discovery_library):
     _,_,db,ids = discovery_library
     signature='a'*64
     with db.write_transaction() as conn:
@@ -125,9 +125,12 @@ def test_library_mode_is_bound_to_signature_and_manual_wins(discovery_library):
                      {'metadata':'{"browse_mode":"music"}','id':ids['eagle-5']})
     assert service.resolved(ids['eagle-5'])=='non-H'
     ClassificationService(db).update(ids['eagle-0'],{'browse_mode':['H']})
-    assert service.resolved(ids['page-0'])=='H'
+    assert service.resolved(ids['page-0'])=='non-H'
     ClassificationService(db).update(ids['eagle-4'],{'browse_mode':['H']})
+    assert service.resolved(ids['eagle-4'])=='non-H'
+    service.set_library_mode(signature,'')
     assert service.resolved(ids['eagle-4'])=='H'
+    service.set_library_mode(signature,'non-h')
     with db.write_transaction() as conn:
         conn.execute(text("UPDATE catalog_sync_state SET source_signature=:s"),{'s':'b'*64})
     assert service.resolved(ids['eagle-3'])=='H'
@@ -172,22 +175,20 @@ def test_home_statistics_match_catalog_and_source_intersections(discovery_librar
 def test_home_directory_search_types_and_no_item_cards(discovery_library):
     from bs4 import BeautifulSoup
     _,client,_,_=discovery_library
-    client.set_cookie('flowinone_browse_sources','eagle')
-    page=BeautifulSoup(client.get('/home/h/').data,'html.parser')
+    page=BeautifulSoup(client.get('/home/h/?source=eagle').data,'html.parser')
     assert page.select_one('#home-featured')
     assert not page.select('[data-navigator-item],.gallery-card')
     assert len(page.select('#global-source-form'))==1
     keys=[c['data-collection'] for c in page.select('[data-collection]')]
     assert len(keys)==len(set(keys))
-    directory=BeautifulSoup(client.get('/home/h/collections/?q=Artist').data,'html.parser')
+    directory=BeautifulSoup(client.get('/home/h/collections/?q=Artist&source=eagle').data,'html.parser')
     assert directory.select('[data-collection]')
     assert all('Artist' in card.text for card in directory.select('[data-collection]'))
     empty=BeautifulSoup(client.get('/home/h/?q=missing-topic').data,'html.parser')
     assert not empty.select('[data-collection]') and empty.select_one('.home-empty')
     assert client.get('/home/h/?kind=invalid').status_code==400
     assert client.get('/home/h/?batch=invalid').status_code==400
-    client.set_cookie('flowinone_browse_sources','local')
-    local=BeautifulSoup(client.get('/home/h/?q=Artist').data,'html.parser')
+    local=BeautifulSoup(client.get('/home/h/?q=Artist&source=local').data,'html.parser')
     assert not local.select('[data-collection]')
 
 

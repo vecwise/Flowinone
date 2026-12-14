@@ -33,10 +33,12 @@ def library(tmp_path, monkeypatch):
                 ('match', 'Quiet arrangement', 'synth', '02'), ('opposite', 'Rhythmic composition', 'drums', '03'),
                 ('neutral', 'Landscape study', 'photo', '04'), ('untagged', 'Ambient practice', '', '05')]:
                 key = f'{mode}-{name}'
-                ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind='local',
+                ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key,
+                    source_kind='bookmarks' if mode == 'music' else 'local',
                     source_key=key, title=title, item_type='web_page', original_url='https://example.test/' + key,
                     detail_uri='https://example.test/' + key, tags=((tag, 'manual'),) if tag else (),
-                    thumbnail_ref='/static/default_thumbnail.svg', metadata={'browse_mode': mode},
+                    thumbnail_ref='/static/default_thumbnail.svg',
+                    metadata={'folder_path': 'Music'} if mode == 'music' else {'browse_mode': mode},
                     captured_at='2026-10-' + date)
     CatalogService.mark_browse_data_changed(db)
     return app, db, ids
@@ -48,7 +50,8 @@ def profile(db, mode):
 
 
 def ranked(db, mode, **kwargs):
-    return CatalogService(db).list(CatalogQuery.create(mode=mode, sources=['local'], sort='personalized', **kwargs))
+    return CatalogService(db).list(CatalogQuery.create(mode=mode, sources=['bookmarks' if mode == 'music' else 'local'],
+                                                       sort='personalized', **kwargs))
 
 
 def test_modes_learn_independently_and_explicit_negative_remains_visible(library):
@@ -137,15 +140,20 @@ def test_feedback_snapshot_stays_in_original_mode_after_reclassification(library
     service.set_feedback(ids['non-h-seed'], 'non-h', 'like')
     revision = profile(db, 'non-h').revision
     with db.write_transaction() as conn:
-        conn.execute(text("UPDATE catalog_origins SET metadata_json=:metadata WHERE catalog_item_id=:id"),
-                     {'metadata': json.dumps({'browse_mode': 'music'}), 'id': ids['non-h-seed']})
+        conn.execute(text("UPDATE catalog_origins SET source_kind='bookmarks', metadata_json=:metadata WHERE catalog_item_id=:id"),
+                     {'metadata': json.dumps({'folder_path': 'Music'}), 'id': ids['non-h-seed']})
     CatalogService.mark_browse_data_changed(db)
     assert profile(db, 'non-h').revision == revision
     assert profile(db, 'music').count == 0
     service.set_feedback(ids['non-h-seed'], 'music', 'dislike')
     assert profile(db, 'non-h').likes == 1 and profile(db, 'music').dislikes == 1
-    with pytest.raises(LookupError):
-        service.set_feedback(ids['non-h-seed'], 'non-h', 'none')
+    # Music membership overlaps non-H. Moving under hin then removes access to both.
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_origins SET metadata_json=:data WHERE catalog_item_id=:id"),
+                     {'data': json.dumps({'folder_path': 'hin / Music'}), 'id': ids['non-h-seed']})
+    for mode in ('non-h','music'):
+        with pytest.raises(LookupError):
+            service.set_feedback(ids['non-h-seed'], mode, 'none')
 
 
 def test_scope_search_and_favorites_still_filter_before_ranking(library):
@@ -165,14 +173,12 @@ def test_api_rejects_cross_mode_stale_tabs_hidden_and_unselected_sources(library
     url = f"/api/catalog/items/{ids['non-h-seed']}/preference?source=local&mode=non-h"
     response = client.post(url, json={'mode': 'non-h', 'value': 'like'})
     assert response.status_code == 200 and response.json['profile']['likes'] == 1
-    client.set_cookie('flowinone_browse_mode', 'music')
-    assert client.post(url, json={'mode': 'non-h', 'value': 'dislike'}).status_code == 409
+    assert client.post(url.replace('mode=non-h', 'mode=music'),
+                       json={'mode': 'non-h', 'value': 'dislike'}).status_code == 409
     wrong_item = f"/api/catalog/items/{ids['non-h-seed']}/preference?source=local&mode=music"
     assert client.post(wrong_item, json={'mode': 'music', 'value': 'like'}).status_code == 404
-    client.set_cookie('flowinone_browse_mode', 'non-h')
-    client.set_cookie('flowinone_browse_sources', 'resources')
-    assert client.post(url, json={'mode': 'non-h', 'value': 'like'}).status_code == 404
-    client.delete_cookie('flowinone_browse_sources')
+    assert client.post(url.replace('source=local', 'source=resources'),
+                       json={'mode': 'non-h', 'value': 'like'}).status_code == 404
     CatalogService(db).record_event(ids['non-h-seed'], 'hide')
     assert client.post(url, json={'mode': 'non-h', 'value': 'none'}).status_code == 404
     assert client.post(url, json={'mode': 'non-h', 'value': 'guess'}).status_code == 400
@@ -217,8 +223,14 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.on('pageerror', lambda error: errors.append(str(error)))
             base = f'http://127.0.0.1:{server.server_port}'
-            listing = base + '/navigator/?source=local&sort=personalized'
-            page.goto(listing + '&mode=non-h', wait_until='networkidle')
+
+            def open_listing(mode):
+                source = 'bookmarks' if mode == 'music' else 'local'
+                page.goto(f'{base}/navigator/?mode={mode}&source={source}&sort=personalized',
+                          wait_until='networkidle')
+                playwright.expect(page.locator('body')).to_have_attribute('data-browse-mode', mode)
+
+            open_listing('non-h')
             seed = page.locator('#item-' + ids['non-h-seed'])
             like = seed.get_by_role('button', name='喜歡這類：Ambient arrangement', exact=True)
             initial_url = page.url
@@ -239,7 +251,7 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
             playwright.expect(like).to_have_attribute('aria-pressed', 'true')
             for mode in ('music', 'h'):
                 page.goto(base + f'/home/{mode}/', wait_until='domcontentloaded')
-                page.goto(listing, wait_until='networkidle')
+                open_listing(mode)
                 playwright.expect(page.locator('[data-preference-summary]')).to_contain_text('尚無回饋')
                 current = page.locator('#item-' + ids[mode + '-seed'])
                 current.get_by_role('button', name='少看這類：Ambient arrangement', exact=True).click()
@@ -250,7 +262,7 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 page.screenshot(path=str(captures / f'preferences-{mode}-{width}.png'), full_page=True)
             page.goto(base + '/home/non-h/', wait_until='domcontentloaded')
-            page.goto(listing, wait_until='networkidle')
+            open_listing('non-h')
             playwright.expect(page.locator('#item-' + ids['non-h-seed'] + ' [data-preference-value=like]')).to_have_attribute('aria-pressed', 'true')
             assert errors == []
             browser.close()

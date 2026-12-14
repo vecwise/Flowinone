@@ -101,6 +101,9 @@
         const links = Array.from(row?.querySelectorAll('a[data-explore-choice]') || []);
         const target = links.find(link => link.dataset.exploreChoice === saved.choice)
           || links[0] || explore.querySelector('h3');
+        for (let menu = explore.closest('details'); menu; menu = menu.parentElement.closest('details')) {
+          menu.open = true;
+        }
         target.focus({preventScroll: true});
       }
     } catch (_) {}

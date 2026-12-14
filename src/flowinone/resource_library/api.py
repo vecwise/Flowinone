@@ -13,7 +13,7 @@ from src.flowinone.web.schemas import (
     ResourceCreateOutput, ResourceCreateRequest, ResourceItemsOutput, ResourceListQuery,
     ResourceListOutput, ResourceOutput, ResourcePatchRequest, ResourceSearchRequest,
     ResourceTagDeleteQuery, ResourceTagsRequest, ResourceVersionCompareQuery,
-    ResourceVersionDiffOutput, ResourceVersionLimitQuery, ResourceVersionsOutput, LimitQuery,
+    ResourceVersionDiffOutput, ResourceVersionLimitQuery, ResourceVersionsOutput, ResourceSimilarQuery,
 )
 
 from .http import bp, _database, _list_params, _service, decorate_resource, import_uploaded_bookmarks
@@ -174,7 +174,7 @@ def api_resource_retry(resource_id: str):
 
 @bp.get("/api/resources/<resource_id>/similar")
 def api_resource_similar(resource_id: str):
-    query = parse_query(LimitQuery)
+    query = parse_query(ResourceSimilarQuery, list_fields=('source',))
     from src.flowinone.web.browse_modes import current_mode
     from src.flowinone.web.browse_sources import current_sources
     from src.flowinone.catalog.modes import ModeService

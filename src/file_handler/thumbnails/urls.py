@@ -5,15 +5,9 @@ from __future__ import annotations
 import ipaddress
 import socket
 from typing import Callable
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
-
-TRACKING_QUERY_KEYS = {
-    "fbclid",
-    "gclid",
-    "igshid",
-    "si",
-}
+from src.allinone_core.urls import BOOKMARK_TRACKING_KEYS as TRACKING_QUERY_KEYS, normalize_page_url
 
 
 class UnsafeURLError(ValueError):
@@ -26,30 +20,7 @@ def canonicalize_url(url: str) -> str:
 
     url = canonicalize_local_url(url) or url
 
-    try:
-        parsed = urlsplit(url.strip())
-    except ValueError:
-        return url.strip()
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
-        return url.strip()
-
-    scheme = parsed.scheme.lower()
-    host = parsed.hostname.lower().rstrip(".")
-    port = parsed.port
-    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
-        netloc = f"{host}:{port}"
-    else:
-        netloc = host
-
-    clean_query = []
-    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
-        key_lower = key.lower()
-        if key_lower.startswith("utm_") or key_lower in TRACKING_QUERY_KEYS:
-            continue
-        clean_query.append((key, value))
-
-    path = parsed.path or "/"
-    return urlunsplit((scheme, netloc, path, urlencode(clean_query, doseq=True), ""))
+    return normalize_page_url(url, tracking_keys=TRACKING_QUERY_KEYS) or url.strip()
 
 
 def provider_name_for_url(url: str) -> str:

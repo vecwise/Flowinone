@@ -1,15 +1,15 @@
 """Home and paged Collection directory over the shared discovery service."""
 from contextlib import nullcontext
 
-from flask import abort, make_response, render_template, request, url_for
+from flask import abort, render_template, request, url_for
 from .home_cache import has, on_demand
 from .http import bp, _database
 from .home_discovery import HomeDiscoveryService, TYPE_OPTIONS
 from .modes import MODE_LABELS
 from .home_modes import HOME_MODES
 from .reading_web import continuing_works
-from src.flowinone.web.browse_modes import current_mode, mode_preference, remember_mode
-from src.flowinone.web.browse_sources import current_sources
+from src.flowinone.web.browse_modes import current_mode
+from src.flowinone.web.browse_sources import current_sources, explicit_sources
 
 
 def _integer(name, default=0):
@@ -22,7 +22,6 @@ def _integer(name, default=0):
 def render_home(mode=None, *, directory=False):
     if mode is not None and mode not in MODE_LABELS:
         abort(404,description='不支援的瀏覽模式。')
-    explicit = mode is not None
     mode = mode or current_mode()
     service = HomeDiscoveryService(_database())
     sources = current_sources()
@@ -60,18 +59,18 @@ def render_home(mode=None, *, directory=False):
     covers = service.covers(displayed,active)
 
     def home_url(**changes):
-        values = {'mode':mode,'q':term or None,'kind':kind or None,'batch':batch or None,**changes}
+        values = {'mode':mode,'q':term or None,'kind':kind or None,'batch':batch or None,
+                  'source':explicit_sources(),**changes}
         return url_for('catalog.collection_directory' if directory else 'catalog.collection_home',**values)
 
     template = 'components/_home_shelves_fragment.html' if fragment else 'collection_home.html'
-    response = make_response(render_template(template,title=f'{MODE_LABELS[mode]} · Flowinone',
+    return render_template(template,title=f'{MODE_LABELS[mode]} · Flowinone',
         continuing_works=continuing_works(mode,active) if active and not home_deferred else [],
         mode=mode,mode_label=MODE_LABELS[mode],collections=entries,shelves=shelves,cover_map=covers,
         listing=listing,directory=directory,shown=shown,filtered_count=len(filtered),term=term,kind=kind,
         type_options=TYPE_OPTIONS,home_url=home_url,page=page,pages=pages,batch=batch,
         eagle_available=eagle_available,home_scope=mode+':'+','.join(sources),home_mode=HOME_MODES[mode],
-        home_deferred=home_deferred))
-    return remember_mode(response,mode) if explicit or not mode_preference() else response
+        home_deferred=home_deferred)
 
 
 @bp.get('/home/<mode>/collections/')

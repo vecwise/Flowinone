@@ -18,6 +18,7 @@ from .canonical import classify_resource, hash_text, normalize_tag, resource_ide
 from .database import ResourceDatabase
 from .fts import ResourceSearchIndex
 from .importers import BookmarkRecord
+from src.flowinone.identifiers import new_id, utc_now_text
 from .models import (
     ProcessingJob,
     Resource,
@@ -25,8 +26,6 @@ from .models import (
     ResourceOrigin,
     ResourceTag,
     Tag,
-    new_id,
-    utc_now_text,
 )
 
 
@@ -328,6 +327,8 @@ class ResourceRepository:
                     )
                 )
 
+            if catalog_mode == 'music':
+                return ResourcePage([], 0, page, per_page)
             if catalog_mode:
                 from src.flowinone.catalog.modes import ModeService
                 mode_clause, mode_params = ModeService(self.database).predicate(catalog_mode, alias='ci')

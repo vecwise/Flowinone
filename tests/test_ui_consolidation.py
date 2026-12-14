@@ -143,14 +143,14 @@ def test_version_comparison_belongs_to_detail_and_duplicate_review_to_management
     versions = BeautifulSoup(ui_client.get(created["detail_url"] + "versions/").data, "html.parser")
     assert versions.select_one('[data-page-family="detail"].resource-versions-page')
     assert versions.select_one('#version-from')
-    assert versions.select_one('.nav-links a[aria-current="page"]')["href"] == "/navigator/?scope=all"
+    assert parse_qs(urlsplit(versions.select_one('.nav-links a[aria-current="page"]')["href"]).query)['entry'] == ['library']
     assert versions.select_one('nav[aria-label="資源詳情檢視"]') is None
     assert versions.select_one('h1').get_text() == "內容版本與差異"
     assert detail.select_one('#resource-management a[href$="versions/"]')
     assert versions.select_one('.ui-detail-main') is None
     duplicates = BeautifulSoup(ui_client.get("/catalog/duplicate-review/").data, "html.parser")
     assert duplicates.select_one('[data-page-family="manage"][data-duplicate-review]')
-    assert duplicates.select_one('.nav-links a[aria-current="page"]')["href"] == "/library/"
+    assert duplicates.select_one('a.app-settings[aria-current="page"]')["href"] == "/library/"
     assert duplicates.select_one('.mode-tabs a[aria-current="page"]')["href"] == "/catalog/duplicate-review/"
     assert duplicates.select_one('script[src="/static/js/duplicate_review.js"]')
     assert duplicates.select_one('a[href="/library/sources/#catalog-similarity-rebuild"]')
@@ -163,18 +163,18 @@ def test_navigation_exposes_all_enabled_source_views(ui_client, monkeypatch):
     page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
     links = [(link.get_text(strip=True), link["href"]) for link in page.select('.nav-links a')]
     channels = {"non-H": "non-h", "Music": "music", "影片": "video", "漫畫／圖集": "album"}
-    assert [label for label, _ in links] == ["首頁", "我的收藏", *channels, "管理收藏"]
+    assert [label for label, _ in links] == ["首頁", "我的收藏", *channels]
     destinations = dict(links)
     for label, channel in channels.items():
         target = urlsplit(destinations[label])
         assert target.path == "/navigator/"
-        assert parse_qs(target.query)["channel"] == [channel]
-    assert page.select_one('.app-settings a[href="/route-guide/"]')
-    assert page.select_one('.app-settings a[data-ui-lab-entry]')
-    assert page.select_one('.nav-links a[aria-current="page"]')["href"] == "/library/"
+        assert parse_qs(target.query)["entry"] == [channel]
+    assert page.select_one('.mode-tabs a[href="/route-guide/"]')
+    assert not page.select_one('[data-ui-lab-entry]')
+    assert page.select_one('a.app-settings[aria-current="page"]')["href"] == "/library/"
     expected = {"/folders/", "/chrome/", "/chrome_youtube/", "/EAGLE_folders/", "/EAGLE_tags/",
                 "/EAGLE_smart_folders/", "/EAGLE_stream/", "/resources/", "/item_db", "/catalog/duplicate-review/"}
-    assert expected <= {link.get("href") for link in page.select('main a[href]')}
+    assert expected <= {link.get("href") for link in page.select('main a[href], .mode-tabs a[href]')}
     assert ui_client.get("/library/?return_to=//example.com/").status_code == 200
     assert not BeautifulSoup(ui_client.get("/library/?return_to=//example.com/").data, "html.parser").find('a', href='//example.com/')
 

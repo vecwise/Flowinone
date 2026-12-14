@@ -3,7 +3,7 @@ import json
 from dataclasses import replace
 from sqlalchemy import text
 from .query import _normalize_tag, CatalogQuery
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 PEOPLE_FIELDS=('people','author','artist')
 
 

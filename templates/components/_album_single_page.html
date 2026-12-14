@@ -1,0 +1,50 @@
+{% set current = album_single_page %}
+{% set image_channel = 'music' if query.mode == 'music' else 'album' %}
+{% set image_url = url_for('catalog.catalog_image_content', item_id=current.item_id, source='eagle', mode=query.mode, channel=image_channel) %}
+<section class="album-single-reader" aria-labelledby="album-title" data-single-album-reader
+         data-item-id="{{ current.item_id }}"
+         data-image-url="{{ url_for('catalog.catalog_image_content', item_id='IMAGE_ID', source='eagle', mode=query.mode, channel=image_channel) }}">
+  <header class="album-reader-toolbar">
+    <a class="detail-back" data-album-return href="{{ album_detail.back|ui_href }}">← 返回列表</a>
+    <h1 id="album-title">{{ album_detail.item.title }}</h1>
+    <button class="action-button album-overview-button" type="button" data-album-overview-open aria-haspopup="dialog">
+      <span class="album-overview-icon" aria-hidden="true"></span>縮圖總覽
+    </button>
+  </header>
+  <div class="album-reader-stage">
+    <button class="action-button album-reader-step" type="button" data-album-page-step="-1" aria-label="上一頁"
+            aria-keyshortcuts="ArrowLeft" aria-disabled="{{ 'true' if current.position == 1 else 'false' }}">
+      <span aria-hidden="true"></span>
+    </button>
+    <figure class="album-reader-image">
+      <img src="{{ image_url }}" alt="{{ album_detail.item.title }}，第 {{ current.position }} 頁" draggable="false">
+      <div class="album-reader-message" data-album-page-message hidden>
+        <span role="status"></span>
+        <button class="action-button" type="button" data-album-page-retry hidden>重試載入</button>
+      </div>
+    </figure>
+    <button class="action-button album-reader-step" type="button" data-album-page-step="1" aria-label="下一頁"
+            aria-keyshortcuts="ArrowRight" aria-disabled="{{ 'true' if current.position == current.total else 'false' }}">
+      <span aria-hidden="true"></span>
+    </button>
+    <div class="album-reader-progress">
+      <span data-album-page-counter>第 {{ current.position }}／{{ current.total }} 頁</span>
+      <label class="sr-only" for="album-page-position">閱讀進度</label>
+      <input id="album-page-position" type="range" min="1" max="{{ current.total }}" value="{{ current.position }}"
+             aria-valuetext="第 {{ current.position }} 頁，共 {{ current.total }} 頁"
+             style="--album-page-progress: {{ 100 * (current.position - 1) / ([1, current.total - 1]|max) }}%"
+             {% if current.total == 1 %}disabled{% endif %}>
+      <span class="album-reader-saved{% if current.item_id == current.saved %} is-saved{% endif %}" data-album-page-status role="status">{% if current.item_id == current.saved %}進度已保存{% else %}載入後自動保存{% endif %}</span>
+    </div>
+  </div>
+</section>
+<dialog class="album-overview-dialog" aria-labelledby="album-overview-title" data-album-overview>
+  <header>
+    <h2 id="album-overview-title">縮圖總覽</h2>
+    <div class="album-overview-actions">
+      {% if current.overview_first %}<a class="action-button" href="{{ current.overview_first|ui_href }}">從第一批瀏覽縮圖</a>{% endif %}
+      <form method="dialog"><button class="action-button">關閉</button></form>
+    </div>
+  </header>
+  <div data-album-overview-content></div>
+</dialog>

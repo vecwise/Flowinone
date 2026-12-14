@@ -1,0 +1,63 @@
+/* Keep management controls and source previews local to Eagle. */
+html[data-ui] .eagle-management > .eagle-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 16px 16px;
+  min-width: 0;
+}
+.eagle-tabs, .eagle-path, .eagle-title, .eagle-types, .eagle-kind {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.eagle-tabs {
+  gap: 20px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--fo-border);
+  font-size: .9rem;
+}
+.eagle-tabs a:first-of-type { order: 1; margin-left: auto; }
+.eagle-tabs [aria-current], .eagle-kind a { color: var(--fo-primary); font-weight: 700; }
+.eagle-path { font-size: .88rem; color: var(--fo-muted-text); }
+.eagle-path a:hover, .eagle-tabs a:hover, .eagle-kind a:hover { text-decoration: underline; }
+.eagle-path strong { color: var(--fo-text); }
+.eagle-path > *, .eagle-title h1 { overflow-wrap: anywhere; }
+.eagle-title h1 { flex: 1; max-width: none; min-width: 12em; margin: 0; }
+.eagle-title .compact-menu-panel { right: 0; left: auto; }
+.eagle-children { padding-bottom: 20px; margin-bottom: 12px; border-bottom: 1px solid var(--fo-border); }
+.eagle-children h2, .eagle-management .gallery-results-heading h2 { font-size: 1rem; }
+.eagle-types { gap: 2px; background: var(--fo-muted); border-radius: 7px; padding: 3px; }
+.eagle-types button {
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: .85rem;
+  color: var(--fo-muted-text);
+  cursor: pointer;
+}
+.eagle-types button[aria-pressed="true"] { background: var(--fo-surface); color: var(--fo-primary); font-weight: 700; }
+html[data-ui] .eagle-management .gallery-grid[data-eagle-children] { gap: 18px 14px; }
+html[data-ui] .eagle-management .gallery-grid .gallery-card[hidden] { display: none; }
+html[data-ui] .eagle-management .gallery-grid .gallery-card .gallery-card-media img { object-fit: contain; transform: none; }
+html[data-ui] .eagle-management .gallery-grid .gallery-card[data-card-type="folder"] .gallery-card-media {
+  background: color-mix(in srgb, var(--fo-surface) 55%, transparent);
+  box-shadow: inset 0 0 0 1px var(--fo-border);
+}
+html[data-ui] .eagle-management .gallery-grid .gallery-card[data-card-type="folder"] .gallery-card-media img[src^="/static/collection_"] {
+  visibility: hidden;
+}
+.eagle-management [data-card-type="folder"] .gallery-card-media:has(img[src^="/static/collection_"])::before {
+  content: "";
+  position: absolute;
+  inset: 29% 31%;
+  background: #efd299;
+  clip-path: polygon(0 0, 40% 0, 50% 16%, 100% 16%, 100% 100%, 0 100%);
+}
+html[data-ui] .eagle-management .gallery-grid[data-gallery-names="auto"] .gallery-card[data-card-type="image"] .gallery-card-body { display: grid; }
+.eagle-management .gallery-grid:not([data-gallery-names="hide"]) .gallery-type-badge { display: none; }
+.eagle-kind { gap: 5px; color: var(--fo-muted-text); font-size: .78rem; }
+.eagle-kind a { margin-left: auto; padding: 2px 5px; }

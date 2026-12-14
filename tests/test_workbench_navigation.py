@@ -15,7 +15,7 @@ from src.flowinone.web.browse_sources import source_return_url
 
 
 @pytest.fixture
-def navigation(tmp_path, monkeypatch):
+def navigation(tmp_path, monkeypatch, automatic_eagle):
     external, internal = tmp_path/'external', tmp_path/'internal'
     for base in (external, internal):
         (base/'Design'/'Child').mkdir(parents=True)
@@ -30,7 +30,7 @@ def navigation(tmp_path, monkeypatch):
     monkeypatch.setattr(BrowseTargetService,'eagle_library',lambda self:library)
     monkeypatch.setattr('src.flowinone.catalog.folders.get_eagle_catalog_folders',lambda **kwargs:(library,folders))
     monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available',lambda:True)
-    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags',lambda:{'eagle':True,'chrome':True,'youtube':True,'db':True})
+    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags',lambda **kwargs:{'eagle':True,'chrome':True,'youtube':True,'db':True})
     monkeypatch.setattr('src.flowinone.catalog.presentation.resolve_bookmark_ids',lambda *args:[])
     app=create_app({'TESTING':True,'FLOWINONE_RESOURCE_DB_PATH':str(tmp_path/'nav.db'),
                     'FLOWINONE_RESOURCE_LINK_THUMBNAILS':False,'FLOWINONE_CATALOG_SYNC_INLINE':False})
@@ -59,14 +59,18 @@ def test_all_galleries_share_ordered_selected_source_blocks_and_folder_range_lin
         assert response.status_code==200
         page=BeautifulSoup(response.data,'html.parser')
         assert [node['data-folder-section'] for node in page.select('[data-folder-section]')]==['bookmarks','eagle','local']
-        assert [b['data-gallery-columns-option'] for b in page.select('[data-gallery-columns-option]')]==['2','4','5','7']
+        expected = ['1', 'auto', '2', '4', '5', '6', '7'] if path == '/navigator/' else ['1', '2', '4', '5', '7']
+        assert [b['data-gallery-columns-option'] for b in page.select('[data-gallery-columns-option]')] == expected
         parent=page.select_one(f'[data-folder-key="eagle_tree:{library}:parent"]')
         assert parent.select_one('small').text=='1'  # Duplicate parent/child membership counts once.
-        values=parse_qs(urlsplit(parent.select_one('a')['href']).query)
-        assert values['favorite']==['1']
-        assert values['target']==[f'eagle_tree:{library}:parent']
-    client.set_cookie('flowinone_browse_sources','bookmarks,local')
-    page=BeautifulSoup(client.get('/EAGLE_folders/?ui=workbench').data,'html.parser')
+        link = urlsplit(parent.select_one('a')['href'])
+        values = parse_qs(link.query)
+        if path == '/EAGLE_folders/':
+            assert link.path == '/EAGLE_folder/parent/' and 'mode' not in values
+        else:
+            assert values['favorite']==['1']
+            assert values['target']==[f'eagle_tree:{library}:parent']
+    page=BeautifulSoup(client.get('/EAGLE_folders/?ui=workbench&source=bookmarks&source=local').data,'html.parser')
     assert [n['data-folder-section'] for n in page.select('[data-folder-section]')]==['bookmarks','local']
 
 
@@ -92,7 +96,6 @@ def test_large_gallery_loads_folders_and_statistics_separately(navigation, monke
     assert tree.select_one(f'[data-folder-key="eagle_tree:{library}:parent"] small').text == '1'
     counts = client.get(path, headers={'X-Flowinone-Fragment': 'sidebar-counts'})
     assert counts.json['favorites'] == 3
-    client.set_cookie('flowinone_browse_sources', 'local')
     assert client.get('/navigator/?source=local', headers={'X-Flowinone-Fragment': 'sidebar-eagle'}).status_code == 404
 
 
@@ -124,8 +127,7 @@ def test_local_lazy_children_include_unindexed_directories_and_reject_escape(nav
     assert values['target']==['local_folder:external:Design']
     for path in ['../outside','/etc','escape']:
         assert client.get('/api/workbench/local-folders',query_string={'root':'external','path':path}).status_code in {400,404}
-    client.set_cookie('flowinone_browse_sources','bookmarks')
-    assert client.get('/api/workbench/local-folders?root=external').status_code==403
+    assert client.get('/api/workbench/local-folders?root=external&source=bookmarks').status_code==403
 
 
 def test_source_removal_clears_invalid_folder_only_and_keeps_range(navigation):

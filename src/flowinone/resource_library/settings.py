@@ -7,13 +7,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-
-
-def _path_from_env(name: str, default: Path) -> Path:
-    raw = os.environ.get(name)
-    return Path(raw).expanduser().resolve() if raw else default.resolve()
+from src.flowinone.paths import PROJECT_ROOT, data_dir as default_data_dir, path_from_env
 
 
 @dataclass(frozen=True)
@@ -23,16 +17,16 @@ class ResourceSettings:
     data_dir: Path
     database_path: Path
     content_dir: Path
-    llm_base_url: Optional[str]
-    llm_api_key: Optional[str]
-    llm_model: Optional[str]
+    llm_base_url: str | None
+    llm_api_key: str | None
+    llm_model: str | None
     user_context: str
     http_timeout_seconds: int
     max_download_bytes: int
 
     @classmethod
     def from_environment(cls) -> "ResourceSettings":
-        data_dir = _path_from_env("FLOWINONE_DATA_DIR", PROJECT_ROOT / "data")
+        data_dir = default_data_dir()
         timeout_raw = os.environ.get("HTTP_TIMEOUT_SECONDS", "30")
         bytes_raw = os.environ.get("MAX_DOWNLOAD_BYTES", "20000000")
         try:
@@ -46,11 +40,11 @@ class ResourceSettings:
 
         return cls(
             data_dir=data_dir,
-            database_path=_path_from_env(
+            database_path=path_from_env(
                 "FLOWINONE_RESOURCE_DB_PATH",
                 data_dir / "flowinone.sqlite3",
             ),
-            content_dir=_path_from_env(
+            content_dir=path_from_env(
                 "FLOWINONE_RESOURCE_CONTENT_DIR",
                 data_dir / "content",
             ),

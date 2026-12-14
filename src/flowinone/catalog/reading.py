@@ -14,7 +14,7 @@ from .query_params import query_pairs
 from .targets import BrowseTarget, BrowseTargetService
 from .video_durations import video_duration_label
 from src.flowinone.ordering import natural_sort_key
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 
 def ordered_rows(catalog, query):

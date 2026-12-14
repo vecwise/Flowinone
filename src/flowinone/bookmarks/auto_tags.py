@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlsplit
 from sqlalchemy import text
 
 from src.allinone_core.providers import PROFILE
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 AUTO_TAG_SOURCE = 'bookmark_auto'
 FOLDER_TAG_PREFIX = 'folder:'

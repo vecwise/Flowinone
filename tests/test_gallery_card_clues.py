@@ -89,8 +89,12 @@ def test_gallery_cards_show_bookmark_identity_and_keep_images_visual(monkeypatch
         assert not card.select_one('.gallery-card-body .gallery-card-description')
         assert not card.select_one('.gallery-card-body .thumbnail-card-tools')
         assert card.select_one('.gallery-card-body h3 a[title]')
-        for secondary in card.select('.gallery-card-description, .navigator-match-reason, .gallery-tags, [data-thumbnail-retry]'):
-            assert secondary.find_parent('details') is more
+        assert more.select_one('[data-card-preview]')
+        for retry in card.select('[data-thumbnail-retry]'):
+            assert retry.find_parent('details') is more
+        for secondary in card.select('.gallery-card-description, .navigator-match-reason, .gallery-tags'):
+            assert secondary.find_parent(attrs={'data-card-info': True}) is not None
+            assert not secondary.find_parent('details')
     assert 'open' not in soup.select_one('.navigator-theme-entry').attrs
     assert 'open' not in soup.select_one('[data-thumbnail-tools]').attrs
 

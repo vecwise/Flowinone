@@ -1,23 +1,16 @@
-"""Presentation-only UI variants; Catalog queries and APIs remain independent."""
+"""Preserve legacy presentation parameters on local page URLs only."""
 
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import current_app, render_template, request, url_for
+from flask import current_app, request, url_for
 from werkzeug.exceptions import HTTPException
 
 
-UI_VARIANTS = (
-    {"key": "baseline", "label": "目前基準", "number": "00", "tagline": "熟悉的收藏入口",
-     "description": "沿用熟悉的配色，以緊密縮圖、精簡標題與收合資訊快速瀏覽。",
-     "layouts": ("緊密縮圖網格與精簡搜尋列", "內容與接著看雙欄", "來源卡片與維護分區")},
-    {"key": "workbench", "label": "素材工作台", "number": "02", "tagline": "看得多，做得快",
-     "description": "左側收藏範圍與書籤資料夾、頂部搜尋，適合整理與探索收藏。",
-     "layouts": ("左側導覽、頂部搜尋與密集網格", "主體與資訊工具並排", "側邊功能列與密集狀態列")},
-)
-UI_KEYS = frozenset(item["key"] for item in UI_VARIANTS)
+# Old bookmarks may include these keys. Neither selects a different layout.
+UI_KEYS = frozenset(('baseline', 'workbench'))
 # Only HTML pages and their legacy redirects participate. Never decorate assets or APIs.
 UI_ENDPOINTS = frozenset({
-    "local.index", "local.content_library", "local.source_management", "local.collection_overview", "local.inventory_detail", "local.route_guide", "local.ui_lab",
+    "local.index", "local.content_library", "local.source_management", "local.collection_overview", "local.inventory_detail", "local.route_guide",
     "local.view_source_folders", "local.view_both", "local.view_grid", "local.view_slide",
     "local.view_item_db", "media.view_image", "media.view_video",
     "chrome.view_chrome_root", "chrome.view_chrome_folder", "chrome.view_chrome_youtube",
@@ -28,7 +21,7 @@ UI_ENDPOINTS = frozenset({
     "catalog.classification_settings",
     "catalog.preference_settings",
     "catalog.media_review", "catalog.album_credit_review", "catalog.series_preview",
-    "catalog.mode_settings", "catalog.collection_settings", "catalog.collection_editor", "catalog.topic_collection_members",
+    "catalog.navigation_settings", "catalog.mode_settings", "catalog.collection_settings", "catalog.collection_editor", "catalog.topic_collection_members",
     "resource_library.resource_index", "resource_library.resource_detail", "resource_library.resource_versions",
     "eagle.list_all_eagle_folder", "eagle.view_eagle_folder", "eagle.list_eagle_tags",
     "eagle.view_images_by_tag", "eagle.list_eagle_smart_folders", "eagle.view_eagle_smart_folder",
@@ -61,7 +54,7 @@ def is_ui_url(value):
 
 
 def ui_href(value, variant=None):
-    """Keep all query pairs, nested return paths and anchors when selecting a UI."""
+    """Keep all query pairs, nested return paths and anchors in legacy links."""
     if not is_ui_url(value):
         return value
     if variant is None and "ui" not in request.values:
@@ -82,7 +75,7 @@ def register_ui_variants(app):
         def presentation_url_for(endpoint, **values):
             return ui_href(url_for(endpoint, **values))
 
-        return {"ui_key": current_ui(), "ui_variants": UI_VARIANTS,
+        return {"ui_key": current_ui(),
                 "url_for": presentation_url_for}
 
     @app.after_request
@@ -90,24 +83,3 @@ def register_ui_variants(app):
         if 300 <= response.status_code < 400 and "Location" in response.headers and "ui" in request.values and not request.path.startswith("/api/"):
             response.headers["Location"] = ui_href(response.headers["Location"])
         return response
-
-
-def render_ui_lab(database):
-    from .route_guide import build_route_guide
-
-    groups = build_route_guide(database)
-    return_to = request.args.get("return_to", "")
-    if not is_ui_url(return_to) or urlsplit(return_to).path == "/ui-lab/":
-        return_to = url_for("catalog.navigator_page", scope="all")
-    scenarios = []
-    for family, label in (("browse", "瀏覽"), ("detail", "詳情"), ("manage", "管理")):
-        rows = next(group["rows"] for group in groups if group["id"] == family)
-        # Prefer a readable Resource detail, then an available media example.
-        ready = [row for row in rows if row["status"] == "可測試" and row["links"]]
-        if family == "detail":
-            ready.sort(key=lambda row: row["endpoint"] != "resource_library.resource_detail")
-        target = ready[0]["links"][0]["url"] if ready else url_for("resource_library.resource_index")
-        scenarios.append({"family": family, "label": label, "template": f"{family}.html",
-                          "url": target, "ready": bool(ready)})
-    return render_template("manage.html", management="lab", title="UI Lab · Flowinone",
-                           lab_scenarios=scenarios, lab_return_url=return_to)

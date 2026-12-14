@@ -136,7 +136,7 @@ def album_website_library(albums, tmp_path, monkeypatch):
 
 def test_quick_choices_replace_one_row_and_preserve_other_filters(video_library):
     client = video_library.test_client()
-    soup = page(client, '/navigator/?channel=video&source=local&sort=title&duration_min=10')
+    soup = page(client, '/navigator/?media=video&source=local&sort=title&duration_min=10')
     assert soup.select_one('[data-quick-explore] h3').get_text(strip=True) == '快速探索'
     assert not option(soup, 'tags', 'source-import')
     assert not option(soup, 'people', 'Alias A')
@@ -167,7 +167,7 @@ def test_quick_choices_replace_one_row_and_preserve_other_filters(video_library)
 
     clear = switched.select_one('[data-explore-clear]')['href']
     params = parse_qs(urlsplit(clear).query)
-    assert params['channel'] == ['video'] and params['source'] == ['local']
+    assert params['media'] == ['video'] and params['source'] == ['local']
     assert params['sort'] == ['title'] and params['duration_min'] == ['10.0']
     assert 'tags' not in params and 'attribute' not in params
     assert len(titles(page(client, clear))) == 4
@@ -205,7 +205,7 @@ def test_counts_apply_effective_classification_and_album_collapse(albums):
 
 def test_video_website_choices_match_exact_domains_and_scope(video_library):
     client = video_library.test_client()
-    initial = '/navigator/?channel=video&source=local&sort=title&duration_min=10'
+    initial = '/navigator/?media=video&source=local&sort=title&duration_min=10'
     listing = page(client, initial)
     website = option(listing, 'site_domain', 'example.test')
     assert website['data-explore-count'] == '2'
@@ -230,12 +230,13 @@ def test_video_website_choices_match_exact_domains_and_scope(video_library):
 
     clear = switched.select_one('[data-explore-clear]')['href']
     params = parse_qs(urlsplit(clear).query)
-    assert params['source'] == ['local'] and params['channel'] == ['video']
+    assert params['source'] == ['local'] and params['media'] == ['video']
     assert params['sort'] == ['title'] and params['duration_min'] == ['10.0']
     assert 'site_domain' not in params and 'tags' not in params
     assert len(titles(page(client, clear))) == 4
 
-    paged = page(client, initial + '&site_domain=WWW.EXAMPLE.TEST.&limit=1')
+    video_channel = '/navigator/?channel=video&source=local&sort=title&duration_min=10'
+    paged = page(client, video_channel + '&site_domain=WWW.EXAMPLE.TEST.&limit=1')
     assert titles(paged) == {'Street A'}
     next_url = paged.select_one('[data-browse-next]')['href']
     assert parse_qs(urlsplit(next_url).query)['site_domain'] == ['example.test']
@@ -250,7 +251,8 @@ def test_video_website_choices_match_exact_domains_and_scope(video_library):
     reopened = client.get(f'/navigator/views/{saved.json["id"]}/', follow_redirects=True)
     assert titles(BeautifulSoup(reopened.data, 'html.parser')) == {'Street A', 'Studio A'}
 
-    editor = page(client, picked.select_one('a[href*="capture=1"]')['href'])
+    video_site = page(client, video_channel + '&site_domain=example.test')
+    editor = page(client, video_site.select_one('a[href*="capture=1"]')['href'])
     form = {'csrf_token': editor.select_one('input[name="csrf_token"]')['value'], 'action': 'preview',
             'label': 'Original website', 'collection_mode': 'non-h', 'sources': ['local'], 'media': 'video',
             'site_domain': editor.select_one('input[name="site_domain"]')['value']}
@@ -288,7 +290,7 @@ def test_original_website_uses_work_url_across_eagle_and_local_origins(albums):
             sync._upsert(conn, identity_key=title, source_kind=source, source_key=title,
                 item_type='video', title=title, original_url=original_url,
                 detail_uri='https://launch-target.test/redirect')
-    path = '/navigator/?channel=video'
+    path = '/navigator/?media=video'
     listing = page(client, path + '&source=local&source=eagle')
     publisher = option(listing, 'site_domain', 'publisher.test')
     assert publisher['data-explore-count'] == '2'
@@ -373,6 +375,11 @@ def test_site_domain_uses_only_the_http_hostname(value, expected):
     assert site_domain_from_url(value) == expected
 
 
+def open_album_filters(tab):
+    tab.locator('.catalog-result-options > summary').click()
+    tab.locator('.navigator-advanced > summary').click()
+
+
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
 def test_album_website_desktop(album_website_library, width, ui):
     from playwright.sync_api import expect, sync_playwright
@@ -386,6 +393,22 @@ def test_album_website_desktop(album_website_library, width, ui):
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             tab = browser.new_page(viewport={'width': width, 'height': 900})
             tab.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel=album&source=eagle&ui={ui}')
+            gallery = tab.locator('.album-browse .gallery-grid')
+            columns = '5' if width == 1280 else '6'
+            expect(gallery).to_have_attribute('data-gallery-view', 'masonry')
+            expect(gallery).to_have_attribute('data-gallery-columns', columns)
+            expect(gallery.locator('.gallery-card-media').first).to_have_css('aspect-ratio', 'auto')
+            expect(gallery.locator('.navigator-favorite').first).to_have_css('opacity', '0')
+            tab.locator('.catalog-result-options > summary').click()
+            tab.get_by_role('button', name='網格', exact=True).press('Enter')
+            assert parse_qs(urlsplit(tab.url).query)['view'] == ['grid']
+            tab.reload()
+            expect(gallery).to_have_attribute('data-gallery-view', 'grid')
+            tab.locator('.catalog-result-options > summary').click()
+            tab.get_by_role('button', name='瀑布流', exact=True).press('Enter')
+            assert 'view' not in parse_qs(urlsplit(tab.url).query)
+            tab.keyboard.press('Escape')
+            open_album_filters(tab)
             panel = tab.get_by_role('navigation', name='快速探索')
             website = panel.locator('[data-explore-choice="publisher.test"]')
             expect(website).to_be_visible()
@@ -403,6 +426,7 @@ def test_album_website_desktop(album_website_library, width, ui):
             tab.locator('[data-navigator-item] .gallery-card-media').click()
             expect(tab.locator('#navigator-results-heading')).to_have_text('101 個項目')
             tab.locator('[data-album-return]').click()
+            open_album_filters(tab)
             expect(website).to_have_attribute('aria-current', 'true')
             assert urlsplit(tab.url).fragment.startswith('item-')
             assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -424,8 +448,9 @@ def test_quick_explore_desktop(video_library, width, ui):
             tab = browser.new_page(viewport={'width': width, 'height': 900})
             errors = []
             tab.on('pageerror', lambda error: errors.append(str(error)))
-            video_url = f'http://127.0.0.1:{server.server_port}/navigator/?channel=video&source=local&ui={ui}'
+            video_url = f'http://127.0.0.1:{server.server_port}/navigator/?media=video&source=local&ui={ui}'
             tab.goto(video_url)
+            open_album_filters(tab)
             panel = tab.get_by_role('navigation', name='快速探索')
             street = panel.locator('[data-explore-choice="street"]')
             expect(panel.get_by_role('heading', name='快速探索')).to_be_visible()
@@ -446,6 +471,7 @@ def test_quick_explore_desktop(video_library, width, ui):
             expect(tab.locator('[data-navigator-item] h3')).to_have_text('Studio B')
 
             tab.goto(video_url)
+            open_album_filters(tab)
             website = panel.locator('[data-explore-choice="example.test"]')
             website.focus()
             expect(website).to_be_focused()
@@ -466,7 +492,8 @@ def test_quick_explore_desktop(video_library, width, ui):
                     sync._upsert(conn, identity_key=title, source_kind='local', source_key=title,
                         title=title, item_type='video', original_url=f'https://site{index}.test/video',
                         detail_uri='/static/default_thumbnail.svg', thumbnail_ref='/static/default_thumbnail.svg')
-            tab.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel=video&source=local&ui={ui}&q=Additional')
+            tab.goto(video_url + '&q=Additional')
+            open_album_filters(tab)
             panel.get_by_label('更多原始網站').click()
             site_search = panel.get_by_role('searchbox', name='搜尋原始網站')
             expect(site_search).to_be_focused()
@@ -477,6 +504,7 @@ def test_quick_explore_desktop(video_library, width, ui):
             assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
             tab.goto(f'http://127.0.0.1:{server.server_port}/navigator/?scope=all&source=local&tags=street&ui={ui}')
+            open_album_filters(tab)
             expect(website).to_be_in_viewport()
             website.click()
             expect(website).to_have_attribute('aria-current', 'true')
@@ -565,8 +593,8 @@ def test_album_detail_metadata_recommendations_and_resume_keep_scope(album_detai
         'member_id': member, 'query': config['query'], 'context': config['context'],
     }).status_code == 200
     detail = page(client, cover['href'])
-    resume = detail.find('a', string='繼續看')
-    client.set_cookie('flowinone_media_scope', 'h')
+    resume = detail.select_one('a[data-album-resume]:not([hidden])')
+    assert resume.get_text(strip=True) == '繼續看'
     resumed = client.get(resume['href'])
     assert resumed.status_code == 302
     assert urlsplit(resumed.location).path == f'/albums/{book}/'
@@ -694,9 +722,10 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             expect(topic.locator('option[value="topics=Browser topic"]')).to_have_count(0)
             url = root + f'/navigator/?channel=album&source=eagle&source=bookmarks&site_domain=publisher.test&q={TITLE}&limit=1&ui={ui}'
             tab.goto(url)
-            tab.locator('[data-gallery-view-option="list"]').click()
+            tab.locator('.catalog-result-options > summary').click()
+            tab.locator('[data-gallery-columns-option="1"]').click()
             tab.locator('#navigator-q').press('Enter')
-            expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'grid')
+            expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'masonry')
             tab.locator('.catalog-result-options > summary').click()
             tab.locator('[data-gallery-columns-option="2"]').click()
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-columns', '2')
@@ -705,6 +734,8 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             grid = tab.locator('[data-gallery-view]')
             assert grid.evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length") == 4
             expect(tab.locator('.navigator-advanced')).to_have_count(0)
+            expect(tab.locator('.album-info')).not_to_have_attribute('open', '')
+            tab.locator('.album-info > summary').click()
             expect(tab.locator('.album-info')).to_have_attribute('open', '')
             for label, condition, result_title in (
                 ('Shared person', {'attribute': ['people=Shared person'], 'attribute_scope': ['effective']}, 'Photo essay 0'),
@@ -730,7 +761,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
                 assert abs(link.bounding_box()['y'] - original_top) <= 2
             tab.locator('[data-gallery-columns-option="2"]').click()
             assert grid.evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length") == 2
-            assert tab.locator('.album-reading').bounding_box()['y'] < tab.locator('.album-related').bounding_box()['y']
+            assert tab.locator('.media-gallery').bounding_box()['y'] < tab.locator('.album-related').bounding_box()['y']
             tab.get_by_role('link', name='接著看 ↓').click()
             more = tab.get_by_text('更多推薦', exact=True)
             more.press('Enter')
@@ -759,7 +790,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
             tab.locator('[data-gallery-columns-option="5"]').click()
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-columns', '5')
-            tab.locator('[data-gallery-view-option="list"]').click()
+            tab.locator('[data-gallery-columns-option="1"]').click()
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'list')
             expect(tab.locator(f'#item-{member} [data-continuous-media]')).to_be_visible()
             expect(tab.locator(f'#item-{member} .gallery-card-media')).to_be_hidden()
@@ -771,17 +802,18 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             tab.locator('[name=personal_tags]').fill('Browser publisher')
             tab.get_by_role('button', name='儲存作品資料').click()
             expect(tab.get_by_role('status').filter(has_text='作品資料已儲存。')).to_be_visible()
+            tab.locator('.album-info > summary').click()
             expect(tab.locator('.album-metadata').get_by_role('link', name='Browser publisher')).to_be_visible()
             tab.locator(f'#item-{member}').evaluate("(card) => card.scrollIntoView({block: 'center'})")
             expect(tab.locator('[data-reading-status]')).to_have_text('已保存第 1／100 頁')
             tab.reload()
             tab.get_by_role('link', name='繼續看').click()
-            expect(tab.get_by_role('dialog', name='圖集圖片')).to_be_visible()
+            expect(tab.get_by_role('dialog', name='圖片檢視器')).to_be_visible()
             tab.keyboard.press('Escape')
             expect(tab.locator(f'#item-{member}')).to_be_in_viewport()
             tab.locator('[data-album-return]').click()
             expect(tab.locator(f'#item-{book}')).to_be_in_viewport()
-            expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'grid')
+            expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'masonry')
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-columns', '2')
             assert urlsplit(tab.url).fragment == f'item-{book}'
             assert 'cursor' not in parse_qs(urlsplit(tab.url).query)
@@ -789,6 +821,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             results = tab.locator('[data-navigator-item]')
             count = tab.locator('#navigator-results-heading')
             tab.goto(browse_url)
+            open_album_filters(tab)
             expect(person).to_have_attribute('data-explore-count', '1')
             person.press('Enter')
             expect(person).to_have_attribute('aria-current', 'true')
@@ -797,6 +830,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             expect(results).to_have_attribute('data-navigator-item', book)
 
             tab.goto(browse_url)
+            open_album_filters(tab)
             expect(tag).to_have_attribute('data-explore-count', '1')
             tag.click()
             expect(tag).to_have_attribute('aria-current', 'true')
@@ -805,6 +839,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             expect(results).to_have_attribute('data-navigator-item', book)
 
             tab.goto(browse_url)
+            open_album_filters(tab)
             shared = explore.locator('[data-explore-row=people] [data-explore-choice="Shared person"]')
             expect(shared).to_have_attribute('data-explore-count', '2')
             shared.click()
@@ -818,7 +853,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             expect(results).to_have_attribute('data-navigator-item', book)
 
             tab.goto(browse_url)
-            tab.locator('.navigator-advanced > summary').click()
+            open_album_filters(tab)
             topic.select_option('topics=Browser topic')
             tab.get_by_role('button', name='套用篩選').click()
             expect(topic).to_have_value('topics=Browser topic')

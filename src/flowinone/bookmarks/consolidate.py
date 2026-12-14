@@ -19,7 +19,7 @@ from .mirror import _refresh_titles_tags
 from src.flowinone.catalog.fts import CatalogSearchIndex
 from src.flowinone.resource_library.canonical import hash_url, normalize_resource_url
 from src.flowinone.resource_library.fts import ResourceSearchIndex
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 
 def _rows(conn, sql, params=None):

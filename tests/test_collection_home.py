@@ -6,6 +6,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import pytest
+from card_menu_checks import check_card_menu
 from sqlalchemy import text
 
 from run import create_app
@@ -14,11 +15,10 @@ from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
-from src.flowinone.web.browse_sources import COOKIE_NAME
 
 
 @pytest.fixture
-def career_library(tmp_path, monkeypatch):
+def career_library(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags',
                         lambda: {'eagle': False, 'chrome': False, 'youtube': False, 'db': False})
     monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: True)
@@ -126,7 +126,7 @@ def test_collection_survives_search_sort_clear_sources_and_saved_search(career_l
     assert response.status_code == 303
     assert parse_qs(urlsplit(response.location).query)['target'] == ['collection:career']
     assert result_ids(soup(client, response.location)) == {ids['tag']}
-    assert result_ids(soup(client, '/collections/career/')) == {ids['tag']}
+    assert result_ids(soup(client, '/collections/career/?source=resources')) == {ids['tag']}
 
 
 def test_folder_rules_require_selected_active_origin(career_library):
@@ -135,9 +135,7 @@ def test_folder_rules_require_selected_active_origin(career_library):
     with db.write_transaction() as conn:
         CatalogSyncService(db)._upsert(conn, identity_key='folder', source_kind='resources', source_key='merged',
             item_type='web_page', title='Useful checklist', detail_uri='https://example.test/merged')
-    client.set_cookie(COOKIE_NAME, 'resources')
-    assert result_ids(soup(client, career_url())) == {ids['tag']}
-    client.delete_cookie(COOKIE_NAME)
+    assert result_ids(soup(client, career_url(source='resources'))) == {ids['tag']}
     assert ids['archived'] not in result_ids(soup(client, career_url()))
     assert result_ids(soup(client, career_url(archive='archived'))) == {ids['archived']}
 
@@ -206,8 +204,8 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             assert page.locator('h1').inner_text() == '履歷與求職'
             assert page.locator('#navigator-q').get_attribute('placeholder') == '搜尋履歷與求職內的資源'
             assert page.get_by_label('集合內搜尋', exact=True).is_visible()
-            assert page.locator('.collection-browse #navigator-query').is_visible()
-            assert page.locator('#navigator-q').bounding_box()['y'] > page.locator('h1').bounding_box()['y']
+            assert page.locator('.app-nav #navigator-query').is_visible()
+            assert page.locator('#navigator-q').bounding_box()['y'] < page.locator('h1').bounding_box()['y']
             assert page.locator('.browse-results').bounding_box()['x'] < 50
             # Use a small page size to exercise appended batches rather than a first-page-only return.
             current = urlsplit(page.url)
@@ -245,6 +243,7 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             page.locator('[data-browse-next]').click()
             page.wait_for_function('document.querySelectorAll("[data-navigator-item]").length === 8')
             card = page.locator('[data-navigator-item]').nth(6)
+            check_card_menu(page, card)
             title_link = card.locator('h3 a[data-gallery-detail-open]')
             title_link.scroll_into_view_if_needed()
             title_link.click()
@@ -293,7 +292,7 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             page.wait_for_load_state('networkidle')
             assert page.locator('[data-navigator-item]').count() == 4
             assert page.evaluate('window.scrollY') < 100
-            page.locator('[data-gallery-view-option="list"]').click()
+            page.locator('[data-gallery-columns-option="1"]').click()
             assert page.locator('[data-navigator-item] h3').first.is_visible()
             assert page.locator('[data-navigator-item] .gallery-original-link').first.is_visible()
             if review_dir:

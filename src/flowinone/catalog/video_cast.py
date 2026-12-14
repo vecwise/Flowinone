@@ -7,7 +7,7 @@ import re
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 CAST_MARKER = "\n\n[Flowinone Cast v1]\n"
 _PERSON_ID = re.compile(r"[0-9a-f]{32}")

@@ -123,15 +123,14 @@ def test_existing_pins_and_hidden_rules_follow_alias_equivalence(discovery_libra
 
 def test_alias_forms_preview_are_read_only_errors_preserve_input(discovery_library):
     _,client,db,_=discovery_library
-    client.set_cookie('flowinone_browse_sources','eagle');client.set_cookie('flowinone_browse_mode','h')
-    page=BeautifulSoup(client.get('/library/classification/').data,'html.parser')
+    page=BeautifulSoup(client.get('/library/classification/?mode=h').data,'html.parser')
     token=page.select_one('[data-alias-form] [name=csrf_token]')['value']
     data={'action':'alias_preview','alias_kind':'tag','alias_name':'studio','canonical_name':'nature','csrf_token':token}
-    response=client.post('/library/classification/',data=data)
+    response=client.post('/library/classification/?mode=h',data=data)
     assert response.status_code==200 and '合併後' in response.get_data(as_text=True)
     assert AliasService(db).mapping().rows==[]
-    assert client.post('/library/classification/',data={**data,'action':'alias_save'},follow_redirects=True).status_code==200
-    bad=client.post('/library/classification/',data={**data,'action':'alias_save','canonical_name':'Other'})
+    assert client.post('/library/classification/?mode=h',data={**data,'action':'alias_save'},follow_redirects=True).status_code==200
+    bad=client.post('/library/classification/?mode=h',data={**data,'action':'alias_save','canonical_name':'Other'})
     assert bad.status_code==400 and 'Other' in bad.get_data(as_text=True)
-    assert client.post('/library/classification/',data={**data,'action':'alias_delete'},follow_redirects=True).status_code==200
+    assert client.post('/library/classification/?mode=h',data={**data,'action':'alias_delete'},follow_redirects=True).status_code==200
     assert not AliasService(db).mapping().rows

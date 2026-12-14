@@ -7,6 +7,7 @@ from pathlib import Path
 import click
 from flask import Flask
 
+from .album_face_scan import DEFAULT_SAMPLES
 from .artifacts import CatalogArtifactService
 from .discovery import DiscoveryService
 from .http import _database
@@ -16,6 +17,65 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-refresh-album-face-groups')
+    @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)
+    @click.option('--samples', type=click.IntRange(min=3), default=DEFAULT_SAMPLES, show_default=True,
+                  help='Maximum evenly spaced originals per album.')
+    @click.option('--all-photos', is_flag=True, help='Use every indexed original instead of sampling.')
+    @click.option('--workers', type=click.IntRange(1, 8), default=4, show_default=True)
+    def catalog_refresh_album_face_groups(model_dir, samples, all_photos, workers):
+        """Find same-person album candidates offline and update only Flowinone."""
+        import json
+
+        from .album_face_groups import refresh_album_face_groups
+
+        try:
+            from filelock import Timeout
+
+            def progress(done, total):
+                click.echo(f'{done}/{total} 本相簿已掃描', err=True)
+
+            result = refresh_album_face_groups(_database(), model_dir, 0 if all_photos else samples,
+                                               workers, progress)
+        except ImportError as exc:
+            raise click.ClickException('請先在 py3.11 安裝 face-groups 選用套件。') from exc
+        except Timeout as exc:
+            raise click.ClickException('已有相簿人臉掃描正在執行。') from exc
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(json.dumps(result, ensure_ascii=False))
+
+    @app.cli.command('catalog-refresh-video-face-groups')
+    @click.option('--eagle-id', 'eagle_ids', multiple=True, help='Eagle video item ID, repeatable.')
+    @click.option('--selection', type=click.Path(path_type=Path, exists=True, dir_okay=False),
+                  help='Local JSON report with Eagle item IDs and exact sampling windows.')
+    @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)
+    @click.option('--workers', type=click.IntRange(1,8), default=4, show_default=True)
+    def catalog_refresh_video_face_groups(eagle_ids, selection, model_dir, workers):
+        """Compare selected Eagle originals offline and save only Flowinone results."""
+        import json
+        from shutil import which
+
+        try:
+            from filelock import Timeout
+            from .video_face_groups import refresh_video_face_groups
+            from .video_face_scan import selection_from_report
+            if bool(eagle_ids) == bool(selection):
+                raise click.UsageError('請指定 --eagle-id 或 --selection 其中一種。')
+            ffmpeg = which('ffmpeg')
+            if not ffmpeg:
+                raise click.ClickException('找不到本機 FFmpeg。')
+            choices = selection_from_report(selection) if selection else dict.fromkeys(eagle_ids, ())
+            result = refresh_video_face_groups(_database(), choices, model_dir, ffmpeg, workers,
+                                               lambda done,total: click.echo(f'{done}/{total} 部已掃描', err=True))
+        except ImportError as exc:
+            raise click.ClickException('請先在 py3.11 安裝 face-groups 選用套件。') from exc
+        except Timeout as exc:
+            raise click.ClickException('已有影片人臉掃描正在執行。') from exc
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError, IndexError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(json.dumps(result,ensure_ascii=False))
+
     @app.cli.command('catalog-refresh-topic-collections')
     def catalog_refresh_topic_collections():
         """Build the evidence-based Collections from locally indexed metadata."""

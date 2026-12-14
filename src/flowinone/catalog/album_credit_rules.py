@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import new_id
+from src.flowinone.identifiers import new_id
 
 from .video_cast import cast_name
 

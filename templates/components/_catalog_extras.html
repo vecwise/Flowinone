@@ -92,7 +92,7 @@
     cleanUrl.searchParams.delete('resume_scroll');
     history.replaceState(history.state, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
   }
-  if (!history.state?.albumMetadataReturn) {
+  if (!history.state?.albumMetadataReturn && (!page.classList.contains('album-reader-page') || target)) {
     if (target) requestAnimationFrame(() => target.scrollIntoView({block: 'center'}));
     else if (restoredScroll) requestAnimationFrame(() => window.scrollTo({top: Number(restoredScroll), behavior: 'instant'}));
   }
@@ -153,3 +153,6 @@
 <script src="{{ url_for('static', filename='js/navigator_detail.js') }}"></script>
 <script src="{{ url_for('static', filename='js/navigator_similarity.js') }}"></script>
 <script src="{{ url_for('static', filename='js/catalog_preferences.js') }}"></script>
+{% include 'components/_bookmark_downloads.html' %}
+<script defer src="{{ url_for('static', filename='js/bookmark_downloads.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/bookmark_copies.js') }}"></script>

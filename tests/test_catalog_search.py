@@ -1,6 +1,7 @@
 """Keyword matching shared by Catalog, saved views, and Smart Collections."""
 import json
 from threading import Thread
+from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup
 import pytest
@@ -83,6 +84,36 @@ def test_terms_match_across_fields_with_source_filters_and_paging(search_library
     result = app.test_client().get('/api/catalog/items', query_string={'q': SEARCH, 'source': 'local'}).json
     assert result['total_estimate'] == 1
     assert [item['id'] for item in result['items']] == [ids['local']]
+
+
+@pytest.mark.parametrize('channel', ['', 'non-h', 'video', 'album'])
+def test_empty_navigator_search_can_retry_in_another_mode(search_library, channel):
+    app, db, _ids = search_library
+    with db.write_transaction() as conn:
+        match = CatalogSyncService(db)._upsert(
+            conn, identity_key='trail-work', source_kind='local', source_key='trail-work',
+            item_type='album' if channel == 'album' else 'video', title='古道紀錄', tags=[('Travel', 'local')],
+            metadata={'browse_mode': 'h'},
+        )
+
+    client = app.test_client()
+    response = client.get('/navigator/', query_string={
+        'mode': 'non-h', 'channel': channel, 'q': '古道', 'source': ['local', 'resources'],
+        'attribute': ['', ''], 'tags': 'Travel', 'limit': 12,
+    })
+    page = BeautifulSoup(response.data, 'html.parser')
+    assert not page.select('[data-navigator-item]')
+    empty = page.select_one('.gallery-empty')
+    assert 'non-H' in empty.get_text()
+    links = {link.get_text(strip=True): link['href'] for link in empty.select('a')}
+    assert '改用 music 搜尋' not in links
+    retry = links['改用 H 搜尋']
+    args = parse_qs(urlsplit(retry).query)
+    assert args['q'] == ['古道'] and args['mode'] == ['h']
+    assert args['source'] == ['local', 'resources'] and args['tags'] == ['travel'] and args['limit'] == ['12']
+    assert args.get('channel', []) == ([channel] if channel in ('video', 'album') else [])
+    result = BeautifulSoup(client.get(retry).data, 'html.parser')
+    assert [item['data-navigator-item'] for item in result.select('[data-navigator-item]')] == [match]
 
 
 def test_phrase_stays_within_one_value_and_metadata_respects_manual_overrides(search_library):
@@ -344,14 +375,16 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             expect(search).to_be_visible()
             search.fill(QUALIFIED_SEARCH)
             form = page.locator('#navigator-query')
-            syntax = form.locator('summary', has_text='搜尋語法')
-            panel = form.locator('.search-syntax-panel')
+            options = page.locator('.catalog-result-options > summary')
+            syntax = page.locator('.search-syntax > summary')
+            panel = page.locator('.search-syntax-panel')
             expect(panel).to_be_hidden()
             search.press('Tab')
-            expect(form.locator('button[type=submit]')).to_be_focused()
+            expect(form.get_by_role('button', name='搜尋', exact=True)).to_be_focused()
             page.keyboard.press('Tab')
-            expect(syntax).to_be_focused()
-            page.keyboard.press('Space')
+            expect(form.get_by_role('button', name='H', exact=True)).to_be_focused()
+            options.press('Enter')
+            syntax.press('Space')
             expect(panel.locator('dt')).to_have_text(['空格代表 AND', '雙引號搜尋片語', '指定欄位'])
             expect(panel.locator('dd').first).to_contain_text('可分別命中標題、標籤、國家或人物')
             mixed_example = '夜景 tag:街拍 country:日本 person:"Alex Lee"'
@@ -362,17 +395,16 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             assert 0 <= box['y'] < box['y'] + box['height'] <= 900
             page.keyboard.press('Escape')
             expect(panel).to_be_hidden()
-            expect(syntax).to_be_focused()
-            syntax.click()
+            expect(options).to_be_focused()
+            options.press('Enter')
             expect(panel).to_be_visible()
             search.click()
             expect(panel).to_be_hidden()
             expect(search).to_have_value(QUALIFIED_SEARCH)
 
-            syntax.focus()
-            page.keyboard.press('Enter')
+            options.press('Enter')
             expect(panel).to_be_visible()
-            page.keyboard.press('Tab')
+            syntax.press('Tab')
             expect(examples.nth(0)).to_be_focused()
             page.keyboard.press('Space')
             expect(panel).to_be_hidden()
@@ -402,6 +434,8 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             expect(page.locator(f'[data-navigator-item="{ids["local"]}"]')).to_be_visible()
             expect(page.locator(f'[data-navigator-item="{ids["split"]}"]')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            options.click()
+            page.locator('.navigator-advanced > summary').click()
             with page.expect_navigation():
                 page.locator('a.catalog-clear').click()
             expect(search).to_have_value('')

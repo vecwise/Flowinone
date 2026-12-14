@@ -35,7 +35,7 @@ def test_settings_and_validation_errors_keep_management_navigation(management_ap
     assert [result.status_code for result in responses] == [200, 400, 400]
     for result in responses:
         page = BeautifulSoup(result.data, 'html.parser')
-        assert page.select_one('.nav-links [aria-current="page"]').get_text() == '管理收藏'
+        assert page.select_one('a.app-settings[aria-current=page]')['aria-label'] == '設定與管理'
         assert page.select_one('script[src$="/classification_editor.js"]')
 
 

@@ -1,23 +1,38 @@
 (() => {
   'use strict';
 
-  const dialog = document.querySelector('[data-album-image-dialog]');
+  const dialog = document.querySelector('[data-gallery-image-dialog]');
   if (!dialog) return;
-  const gallery = document.querySelector('.album-reading [data-gallery-view]');
+  const gallery = document.querySelector('.media-gallery [data-gallery-view]');
+  const sourceGallery = !dialog.dataset.sequenceUrl;
+  const nextBatch = sourceGallery && document.querySelector('[data-browse-next]');
   const reader = document.querySelector('[data-album-reader]');
-  const frame = dialog.querySelector('[data-album-image-frame]');
-  const position = dialog.querySelector('[data-album-image-position]');
-  const status = dialog.querySelector('[data-album-image-status]');
-  const close = dialog.querySelector('[data-album-image-close]');
-  const nextBook = dialog.querySelector('[data-album-image-next-book]');
-  const seeRelated = dialog.querySelector('[data-album-image-related]');
+  const frame = dialog.querySelector('[data-gallery-image-frame]');
+  const position = dialog.querySelector('[data-gallery-image-position]');
+  const status = dialog.querySelector('[data-gallery-image-status]');
+  const close = dialog.querySelector('[data-gallery-image-close]');
+  const nextBook = dialog.querySelector('[data-gallery-image-next-book]');
+  const seeRelated = dialog.querySelector('[data-gallery-image-related]');
   const relatedHeading = document.getElementById('album-related-heading');
-  const related = relatedHeading.closest('.album-related');
-  const steps = [...dialog.querySelectorAll('[data-album-image-step]')];
+  const related = relatedHeading?.closest('.album-related');
+  const steps = [...dialog.querySelectorAll('[data-gallery-image-step]')];
   const start = reader?.querySelector('[data-album-start]');
   const resume = reader?.querySelector('[data-album-resume]');
   const config = reader && JSON.parse(reader.dataset.albumReader);
   const viewport = createImageViewport({root: dialog, move, shortcutsEnabled: () => dialog.open});
+  const gridFirst = gallery.closest('[data-album-grid-first]');
+  if (gridFirst || document.querySelector('[data-single-album-reader]')) {
+    const numbers = new Map(config.pages.map((id, index) => [id, index + 1]));
+    function numberThumbnails(cards) {
+      for (const card of cards) {
+        const number = numbers.get(card.dataset.navigatorItem);
+        const button = card.querySelector('.gallery-card-media[data-gallery-image]');
+        if (button && number) button.dataset.albumThumbPage = number;
+      }
+    }
+    numberThumbnails(gallery.querySelectorAll('[data-navigator-item]'));
+    document.addEventListener('flowinone:items-added', event => numberThumbnails(event.detail.cards));
+  }
   const images = new Map();
   let savedId = config?.progress?.member_id;
   let displayedImage;
@@ -26,6 +41,7 @@
   let sequence;
   let sequenceRequest;
   let sequenceError = false;
+  let loadingBatch = false;
   let requestId = 0;
   let opener;
 
@@ -38,11 +54,22 @@
     return document.getElementById(`item-${id}`);
   }
 
+  function imageIds() {
+    if (!sourceGallery) return sequence || [];
+    return [...gallery.querySelectorAll('.gallery-card[data-card-type="image"]:not([hidden])')]
+      .filter(item => item.querySelector('[data-gallery-image]'))
+      .map(item => item.id.slice('item-'.length));
+  }
+
+  function hasNextBatch() {
+    return nextBatch && !nextBatch.hidden;
+  }
+
   function imageButton(id) {
     const item = card(id);
-    const inline = item?.querySelector('.album-image-inline');
+    const inline = item?.querySelector('.gallery-image-inline');
     if (inline?.getClientRects().length) return inline;
-    return item?.querySelector('.gallery-card-media[data-album-image]');
+    return item?.querySelector('.gallery-card-media[data-gallery-image]');
   }
 
   function focusImageButton(button) {
@@ -51,18 +78,22 @@
   }
 
   function updateControls() {
-    const index = sequence?.indexOf(currentId) ?? -1;
-    const displayedIndex = sequence?.indexOf(displayedId) ?? -1;
-    position.textContent = displayedIndex >= 0 ? `第 ${displayedIndex + 1}／${sequence.length} 張`
+    const ids = imageIds();
+    const index = ids.indexOf(currentId);
+    const displayedIndex = ids.indexOf(displayedId);
+    position.textContent = displayedIndex >= 0 ? `第 ${displayedIndex + 1}${hasNextBatch() ? '' : `／${ids.length}`} 張`
       : sequenceError && displayedId ? '無法載入換圖順序' : sequenceRequest ? '正在載入換圖順序…' : '';
     for (const button of steps) {
-      const target = index + Number(button.dataset.albumImageStep);
-      button.setAttribute('aria-disabled', String(index < 0 || target < 0 || target >= sequence.length));
+      const offset = Number(button.dataset.galleryImageStep);
+      const target = index + offset;
+      const enabled = !loadingBatch && index >= 0 && (Boolean(ids[target]) || (offset > 0 && hasNextBatch()));
+      button.setAttribute('aria-disabled', String(!enabled));
     }
     updateContinuation();
   }
 
   function updateContinuation() {
+    if (!related) return;
     const atEnd = displayedId && displayedId === currentId &&
       displayedId === sequence?.at(-1) && displayedId === config?.pages.at(-1);
     const link = atEnd && related.querySelector('[data-reading-next]');
@@ -82,21 +113,23 @@
     const cached = images.get(id);
     if (cached) return cached;
     const picture = new Image();
-    picture.alt = card(id)?.querySelector('h3')?.textContent.trim() || '圖集圖片';
+    picture.alt = card(id)?.querySelector('h3')?.textContent.trim() || '圖片';
     const ready = new Promise(resolve => {
       picture.addEventListener('load', () => resolve(true), {once: true});
       picture.addEventListener('error', () => resolve(false), {once: true});
     });
     const entry = {picture, ready};
     images.set(id, entry);
-    picture.src = dialog.dataset.imageUrl.replace('IMAGE_ID', encodeURIComponent(id));
+    picture.src = sourceGallery ? card(id).querySelector('[data-media-src]').dataset.mediaSrc
+      : dialog.dataset.imageUrl.replace('IMAGE_ID', encodeURIComponent(id));
     return entry;
   }
 
   function preloadNeighbors() {
-    const index = sequence?.indexOf(displayedId) ?? -1;
+    const ids = imageIds();
+    const index = ids.indexOf(displayedId);
     if (index < 0) return;
-    const neighbors = [sequence[index - 1], sequence[index + 1]].filter(Boolean);
+    const neighbors = [ids[index - 1], ids[index + 1]].filter(Boolean);
     for (const id of images.keys()) {
       if (id !== displayedId && id !== currentId && !neighbors.includes(id)) images.delete(id);
     }
@@ -108,7 +141,7 @@
     currentId = id;
     updateControls();
     if (id === config?.pages.at(-2) || id === config?.pages.at(-1)) {
-      related.dispatchEvent(new Event('flowinone:load-fragment'));
+      related?.dispatchEvent(new Event('flowinone:load-fragment'));
     }
     message('正在載入圖片…');
     const {picture, ready} = loadImage(id);
@@ -128,6 +161,7 @@
     updateControls();
     message('');
     preloadNeighbors();
+    if (sourceGallery) return;
     document.dispatchEvent(new CustomEvent('flowinone:album-image-shown', {detail: id}));
     // Keep the sequence stable before recording an open in history-filtered views.
     void Promise.resolve(sequenceRequest).then(() => {
@@ -137,6 +171,7 @@
   }
 
   function loadSequence() {
+    if (sourceGallery) return Promise.resolve(imageIds());
     if (sequence) return Promise.resolve(sequence);
     sequenceError = false;
     sequenceRequest ??= fetch(dialog.dataset.sequenceUrl)
@@ -185,15 +220,61 @@
     }
   }
 
-  function move(offset) {
-    const index = sequence?.indexOf(currentId) ?? -1;
-    const target = index >= 0 && sequence[index + offset];
-    if (target) void show(target);
+  async function move(offset) {
+    if (loadingBatch) return;
+    const ids = imageIds();
+    const index = ids.indexOf(currentId);
+    if (index < 0) return;
+    const target = ids[index + offset];
+    if (target) {
+      void show(target);
+      return;
+    }
+    if (offset < 0 || !hasNextBatch()) return;
+
+    const request = requestId;
+    loadingBatch = true;
+    updateControls();
+    message('正在載入下一批…');
+    try {
+      while (hasNextBatch()) {
+        const loaded = await window.FlowinoneGalleryMedia.loadNext();
+        if (!dialog.open || request !== requestId) return;
+        if (!loaded) {
+          message('無法載入下一批。可按下一張重試。');
+          return;
+        }
+        const updated = imageIds();
+        const next = updated[updated.indexOf(currentId) + 1];
+        if (next) {
+          void show(next);
+          return;
+        }
+      }
+      message('');
+    } finally {
+      loadingBatch = false;
+      if (dialog.open) updateControls();
+    }
   }
 
   gallery.addEventListener('click', event => {
-    const button = event.target.closest('[data-album-image]');
-    if (button) void open(button, button.closest('[data-navigator-item]').dataset.navigatorItem);
+    const button = event.target.closest('[data-gallery-image]');
+    if (!button || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const id = button.closest('.gallery-card').id.slice('item-'.length);
+    if (gridFirst && gallery.dataset.galleryView === 'grid' && config.pages.includes(id)) {
+      const url = new URL(location.href);
+      url.hash = '';
+      url.searchParams.delete('view');
+      url.searchParams.set('resume_page', id);
+      location.assign(url);
+      return;
+    }
+    void open(button, id);
+  });
+  if (sourceGallery) document.addEventListener('flowinone:items-added', () => {
+    if (dialog.open) updateControls();
   });
   start?.addEventListener('click', () => { void open(start); });
   resume?.addEventListener('click', event => {
@@ -207,8 +288,8 @@
   });
 
   close.addEventListener('click', () => dialog.close());
-  seeRelated.addEventListener('click', () => dialog.close('related'));
-  dialog.querySelector('[data-album-image-collections]')?.addEventListener('click', () => dialog.close('collections'));
+  seeRelated?.addEventListener('click', () => dialog.close('related'));
+  dialog.querySelector('[data-gallery-image-collections]')?.addEventListener('click', () => dialog.close('collections'));
   document.addEventListener('flowinone:fragment-loaded', event => {
     if (event.detail === related) updateContinuation();
   });
@@ -238,7 +319,7 @@
     }
   });
   for (const button of steps) {
-    button.addEventListener('click', () => move(Number(button.dataset.albumImageStep)));
+    button.addEventListener('click', () => move(Number(button.dataset.galleryImageStep)));
   }
 
   document.addEventListener('DOMContentLoaded', () => {

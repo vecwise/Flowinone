@@ -6,13 +6,9 @@
 {% block page_content %}
 <main id="main-content" class="container collection-home discovery-home" data-home-scope="{{ home_scope }}">
   <div class="home-heading"><div><h1>{{ mode_label }}<span>{{ home_mode.question }}</span></h1><p>{{ home_mode.description }}</p></div>
-    <div class="home-search-controls">
-      <form class="home-search" method="get" role="search" aria-label="主題集合搜尋"><label class="sr-only" for="home-q">搜尋主題集合</label><input id="home-q" name="q" type="search" placeholder="搜尋主題集合" value="{{ term }}">{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}<button class="action-button" type="submit">搜尋</button></form>
-      {% include 'components/_browse_mode_form.html' %}
-    </div>
   </div>
   {% include 'components/_browse_sources.html' %}
-  <nav class="home-types" aria-label="集合類型">{% for key, label in type_options %}<a href="{{ home_url(kind=key or None,page=None,batch=None) }}" {% if kind == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}<a class="home-directory-link" href="{{ url_for('catalog.collection_directory') }}">全部集合</a></nav>
+  <nav class="home-types" aria-label="集合類型">{% for key, label in type_options %}<a href="{{ home_url(kind=key or None,page=None,batch=None) }}" {% if kind == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}<a class="home-directory-link" href="{{ url_for('catalog.collection_directory',mode=mode,source=browse_explicit_sources) }}">全部集合</a></nav>
   {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
   {% if 'eagle' in browse_selected_sources and not eagle_available %}<p class="resource-alert" role="status">Eagle 目前不可用或不是已固定的主要庫，暫時只顯示其他所選來源。<a href="{{ url_for('local.source_management') }}">檢查來源與同步</a></p>{% endif %}
   <div{% if home_deferred %} data-load-fragment="home-shelves"{% endif %}>

@@ -20,7 +20,7 @@ from src.flowinone import config
 
 
 @pytest.fixture
-def library(tmp_path, monkeypatch):
+def library(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags',
                         lambda: {'db': True, 'eagle': True, 'chrome': True, 'youtube': True})
     monkeypatch.setattr('src.flowinone.catalog.eagle_library.EagleLibraryService.visibility',
@@ -52,7 +52,7 @@ def library(tmp_path, monkeypatch):
                         source_path=path if source == 'local' else None,
                         title='Indexed ' + status, item_type='web_page' if source == 'bookmarks' else 'image',
                         original_url=normalize_resource_url(url) if source == 'bookmarks' else None,
-                        detail_uri=url, metadata={'folder_path': 'Work / Live'})
+                        detail_uri=url, metadata={'folder_path': 'hin' if status == 'wrong-mode' else 'Work / Live'})
         catalog = CatalogService(db)
         catalog.record_event(ids[f'{source}-hidden'], 'hide')
         ClassificationService(db).update(ids[f'{source}-wrong-mode'], {'browse_mode': ['H']})
@@ -106,6 +106,9 @@ def test_live_pages_use_catalog_visibility_and_keep_source_links(library, source
     page = BeautifulSoup(response.data, 'html.parser')
     content = [card for card in page.select('.gallery-card') if card['data-card-type'] != 'folder']
     expected = ['Live active', 'Live fresh'] if source == 'bookmarks' else ['Live active', 'Live archived', 'Live fresh']
+    if source == 'eagle':
+        expected.insert(1, 'Live wrong-mode')
+        assert not page.select('#browse-mode-form, #media-browse-scope')
     assert [card.h3.text for card in content] == expected
     # Only indexed candidates use Catalog policy; fresh source items remain available.
     catalog_ids = CatalogService(db).matching_ids(CatalogQuery.create(sources=[source], mode='non-h'),
@@ -117,6 +120,8 @@ def test_live_pages_use_catalog_visibility_and_keep_source_links(library, source
         live_url = next(record['url'] for record in batches[source] if record['name'] == title)
         link = card.h3.a['href']
         assert urlsplit(link).path == urlsplit(live_url).path
+        if source == 'eagle':
+            assert parse_qs(urlsplit(link).query)['mode'] == ['h' if title == 'Live wrong-mode' else 'non-h']
         if source in {'local', 'eagle'}:
             assert parse_qs(urlsplit(link).query)['return_to'] == [path]
         else:
@@ -134,14 +139,16 @@ def test_live_pages_use_catalog_visibility_and_keep_source_links(library, source
 def test_source_exclusion_and_empty_page_keep_safe_paging(library):
     app, db, _, ids, _ = library
     client = app.test_client()
-    client.set_cookie('flowinone_browse_sources', 'bookmarks')
-    page = BeautifulSoup(client.get('/EAGLE_tag/art/?limit=7').data, 'html.parser')
+    page = BeautifulSoup(client.get('/EAGLE_tag/art/?limit=7&source=bookmarks').data, 'html.parser')
     assert not page.select('.gallery-card') and not page.select('[data-browse-next]')
-    client.delete_cookie('flowinone_browse_sources')
-    client.set_cookie('flowinone_browse_mode', 'music')
-    page = BeautifulSoup(client.get('/EAGLE_tag/art/?offset=7&limit=7&ui=workbench').data, 'html.parser')
-    assert not page.select('.gallery-card')
-    assert parse_qs(urlsplit(page.select_one('[data-browse-next]')['href']).query)['offset'] == ['14']
+    page = BeautifulSoup(client.get('/EAGLE_tag/art/?offset=7&limit=7&ui=workbench&source=eagle&source=local&mode=music').data,
+                         'html.parser')
+    assert [card.h3.text for card in page.select('.gallery-card')] == [
+        'Live active', 'Live wrong-mode', 'Live archived', 'Live fresh']
+    next_params = parse_qs(urlsplit(page.select_one('[data-browse-next]')['href']).query)
+    assert next_params['offset'] == ['14']
+    assert next_params['mode'] == ['music']
+    assert set(next_params['source']) == {'eagle', 'local'}
 
 
 def test_local_root_binding_and_alias_do_not_bypass_hidden_state(library, monkeypatch):
@@ -190,17 +197,27 @@ def test_desktop_live_source_filter_view_and_paging_keep_old_urls(library, width
                 content_type='image/svg+xml', body='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>'))
             path = '/EAGLE_tag/art/?offset=7&limit=7&ui=workbench'
             page.goto(f'http://127.0.0.1:{server.server_port}' + path, wait_until='networkidle')
-            assert page.locator('.gallery-card').count() == 3
+            assert page.locator('.gallery-card').count() == 4
+            assert page.locator('#browse-mode-form').count() == 0
+            h_link = page.locator('.gallery-card h3 a', has_text='Live wrong-mode').get_attribute('href')
+            assert parse_qs(urlsplit(h_link).query)['mode'] == ['h']
             assert page.locator('.gallery-card', has_text='Live hidden').count() == 0
             page.locator('[data-browse-filter]').fill('fresh')
             assert page.locator('.gallery-card:visible').count() == 1
             page.locator('[data-browse-filter]').fill('')
-            with page.expect_response(lambda response: '/EAGLE_tag/art/' in response.url and 'offset=14' in response.url):
+            grid = page.locator('[data-gallery-view]')
+            playwright.expect(grid).to_have_css('gap', '4px')
+            playwright.expect(grid).to_have_css('grid-auto-rows', 'auto')
+            page.get_by_role('button', name='瀑布流').press('Enter')
+            playwright.expect(grid).to_have_css('gap', '4px')
+            playwright.expect(grid).to_have_css('grid-auto-rows', '4px')
+            with page.expect_response(lambda response: '/EAGLE_tag/art/' in response.url and
+                                      'offset=14' in response.url and 'view=masonry' in response.url):
                 page.locator('[data-browse-next]').click()
             page.locator('.gallery-card h3', has_text='Live next').wait_for(state='attached')
-            assert page.locator('.gallery-card').count() == 4
+            assert page.locator('.gallery-card').count() == 5
             assert page.locator('[data-browse-next]').is_hidden()
-            page.locator('[data-gallery-view-option="list"]').click()
+            page.locator('[data-gallery-columns-option="1"]').click()
             assert page.locator('[data-gallery-view]').get_attribute('data-gallery-view') == 'list'
             uri = page.locator('.gallery-card h3 a').first.get_attribute('href')
             assert parse_qs(urlsplit(parse_qs(urlsplit(uri).query)['return_to'][0]).query)['view'] == ['list']
@@ -211,7 +228,7 @@ def test_desktop_live_source_filter_view_and_paging_keep_old_urls(library, width
             appended = page.locator('.gallery-card h3', has_text='Live next').locator('a').get_attribute('href')
             context = parse_qs(urlsplit(parse_qs(urlsplit(appended).query)['return_to'][0]).query)
             assert context['offset'] == ['7'] and context['view'] == ['list']
-            assert page.locator('.gallery-card').count() == 4
+            assert page.locator('.gallery-card').count() == 5
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert not errors
             browser.close()

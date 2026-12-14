@@ -34,7 +34,7 @@ def library(tmp_path, monkeypatch):
             ('folder', 'bookmarks', 'Practice notes', [], 'Learning / Sketch / Notes', ''),
             ('local-folder', 'local', 'Quiet practice', [], '', 'sketch/session/one.mp4'),
             ('h', 'eagle', '水彩 H', ['h'], '', ''),
-            ('music', 'eagle', '寫生 music', ['music'], '', ''),
+            ('music', 'bookmarks', '寫生 music', ['music'], 'Music', ''),
             ('other', 'resources', 'Resume unrelated', [], '', ''),
         ]:
             ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind=source, source_key=key,
@@ -82,30 +82,28 @@ def test_union_membership_sources_modes_paging_and_live_updates(library):
     smart, catalog = SmartCollectionService(db), CatalogService(db)
     entry = smart.save('水彩', 'non-h', '閱讀與練習', watercolor_rules())
     query = CatalogQuery.create(mode='non-h', target='collection:' + entry.key, sort='title', limit=2)
-    expected = {ids[key] for key in ('text','tag','folder','local-folder')}
+    expected = {ids[key] for key in ('text','tag','folder','local-folder','music')}
     found = []
     while True:
         result = catalog.list(query)
-        assert result['total_estimate'] == 4
+        assert result['total_estimate'] == 5
         found.extend(item['id'] for item in result['items'])
         if not result['next_cursor']:
             break
         query = CatalogQuery.create(**{**query.public_dict(), 'cursor': result['next_cursor']})
-    assert set(found) == expected and len(found) == 4
+    assert set(found) == expected and len(found) == 5
     assert catalog.matching_ids(CatalogQuery.create(target='collection:' + entry.key), list(ids.values())) == expected
     related = client.get(f'/api/catalog/items/{ids["tag"]}/related', query_string={'target':'collection:'+entry.key}).json['items']
     assert {item['id'] for item in related} <= expected
     assert catalog.list(CatalogQuery.create(target='collection:' + entry.key, mode='h'))['items'] == []
-    client.set_cookie('flowinone_browse_sources', 'bookmarks')
-    home = page(client, '/home/')
+    home = page(client, '/home/?source=bookmarks')
     card = home.select_one(f'[data-collection="{entry.key}"]')
-    assert '1 筆網頁／其他' in card.text and card.select_one('img')['src'] in {'/static/collection_non_h.svg'}
-    client.delete_cookie('flowinone_browse_sources')
+    assert '2 筆網頁／其他' in card.text and card.select_one('img')['src'] in {'/static/collection_non_h.svg'}
     with db.write_transaction() as conn:
         new = CatalogSyncService(db)._upsert(conn, identity_key='new', source_kind='resources', source_key='new',
             item_type='web_page', title='每天調色的練習', original_url='https://example.test/new')
     CatalogService.mark_browse_data_changed(db)
-    assert catalog.list(CatalogQuery.create(target='collection:' + entry.key))['total_estimate'] == 5
+    assert catalog.list(CatalogQuery.create(target='collection:' + entry.key))['total_estimate'] == 6
     # Editing the stored rules invalidates already-cached counts for this same target.
     smart.save(entry.label, entry.mode, entry.description, {**empty_rules(), 'tags':['watercolors']}, key=entry.key)
     assert [item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + entry.key))['items']] == [ids['tag']]
@@ -162,7 +160,7 @@ def test_eagle_folder_rules_fail_closed_after_library_switch_and_state_changes(l
         conn.execute(text("INSERT INTO catalog_sync_state(source_kind,source_signature,status,item_count,synced_at) VALUES('eagle',:sig,'complete',1,'now')"), {'sig':signature})
         item = CatalogSyncService(db)._upsert(conn, identity_key='nested', source_kind='eagle', source_key='nested',
             item_type='image',title='Nested practice',metadata={'folders':['child']})
-    entry = SmartCollectionService(db).save('資料夾', 'non-h', '',
+    entry = SmartCollectionService(db).save('資料夾', 'h', '',
         {**empty_rules(),'folders':['eagle_tree:'+signature+':root']})
     query, catalog = CatalogQuery.create(target='collection:'+entry.key), CatalogService(db)
     assert [row['id'] for row in catalog.list(query)['items']] == [item]
@@ -249,7 +247,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             page.locator('#collection-folders').select_option('bookmarks_folder:Learning / Sketch')
             page.get_by_role('button', name='預覽符合數量', exact=True).click()
             page.wait_for_load_state('networkidle')
-            assert '3 個符合項目' in page.locator('[data-collection-preview]').inner_text()
+            assert '4 個符合項目' in page.locator('[data-collection-preview]').inner_text()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.evaluate('window.scrollTo(0,0)')
             if capture:
@@ -278,7 +276,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
                 page.screenshot(path=str(capture/f'home-{ui}-{width}.png'), full_page=True)
             page.locator(f'[data-collection="{entry.key}"]').click()
             page.wait_for_load_state('networkidle')
-            assert page.locator('[data-navigator-item]').count() == 3
+            assert page.locator('[data-navigator-item]').count() == 4
             page.locator('#navigator-q').fill('Practice')
             page.locator('#navigator-q').press('Enter')
             page.wait_for_load_state('networkidle')

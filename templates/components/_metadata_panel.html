@@ -59,7 +59,7 @@
         </option>
         {% endfor %}
       </select>
-      {% for key, value in request.args.items() if key != 'mode' %}
+      {% for key, value in request.args.items(multi=true) if key != 'mode' %}
       <input type="hidden" name="{{ key }}" value="{{ value }}">
       {% endfor %}
     </form>

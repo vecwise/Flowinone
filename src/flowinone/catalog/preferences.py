@@ -10,7 +10,7 @@ import re
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 from .modes import MODES, normalize_mode
 
 ALGORITHM = 'explicit-taste-v1'
@@ -217,7 +217,8 @@ class PreferenceService:
         if value not in VALUES:
             raise ValueError('不支援的偏好回饋。')
         context = context or CatalogQuery.create(mode=mode)
-        visibility = CatalogQuery.create(mode=mode, sources=context.sources, archive=context.archive, folder=context.folder)
+        visibility = CatalogQuery.create(mode=mode, sources=context.sources, archive=context.archive, folder=context.folder,
+                                         bookmark_group=context.bookmark_group)
         catalog = CatalogService(self.database)
         joins, conditions, params, *_ = catalog._selection_plan(visibility, candidate_ids=(item_id,))
         with self.database.write_transaction() as conn:

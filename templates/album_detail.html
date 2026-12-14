@@ -7,29 +7,42 @@
 {% endblock %}
 {% block surface_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/album_detail.css') }}">
-{% if not album_detail.external %}<link rel="stylesheet" href="{{ url_for('static', filename='css/image_viewport.css') }}">{% endif %}
+{% if album_single_page %}<link rel="stylesheet" href="{{ url_for('static', filename='css/album_reader.css') }}">{% endif %}
+{% if media_gallery %}{% include 'components/_gallery_image_styles.html' %}{% endif %}
 {% endblock %}
 {% block page_content %}
-<main id="main-content" class="container gallery-page album-page{% if not album_detail.external %} navigator-page{% endif %}"
-      data-page-family="album" data-album-detail data-album-search-url="{{ album_detail.search_url|ui_href }}"
+{% set can_continue = defer_related or album_detail.related or album_detail.related_sections or album_detail.next_card %}
+<main id="main-content" class="container gallery-page album-page{% if not album_detail.external %} navigator-page{% endif %}{% if album_single_page %} album-reader-page{% endif %}"
+      data-page-family="album" data-album-detail{% if album_grid_first %} data-album-grid-first{% endif %} data-album-search-url="{{ album_detail.search_url|ui_href }}"
       {% if recommendation_visit %}data-recommendation-visit='{{ recommendation_visit|tojson }}'{% endif %}
       {% if not album_detail.external %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
-  <nav class="album-page-links" aria-label="圖集導覽">
+  {% if album_single_page %}
+  {% include 'components/_album_single_page.html' %}
+  {% else %}<nav class="album-page-links" aria-label="圖集導覽">
     <a class="detail-back" data-album-return href="{{ album_detail.back|ui_href }}">← 返回列表</a>
-    {% if defer_related or album_detail.related or album_detail.related_sections or album_detail.next_card %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
-  </nav>
+    {% if can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
+  </nav>{% endif %}
   <header class="album-heading">
-    <h1 id="album-title">{{ album_detail.item.title }}</h1>
-    {% from 'components/_favorite_button.html' import favorite_button with context %}
-    {{ favorite_button(album_detail.item) }}
-    {% if not album_detail.external %}
-    {% with album_return_url=album_detail.back %}{% include 'components/_reading_controls.html' %}{% endwith %}
-    {% endif %}
-    {% with eagle_paths=album_detail.eagle_paths, eagle_path_current=true %}{% include 'components/_eagle_folder_paths.html' %}{% endwith %}
+    {% if not album_single_page %}<h1 id="album-title">{{ album_detail.item.title }}</h1>{% endif %}
+    <div class="action-row media-tools">
+      {% if not album_detail.external %}
+      {% with album_return_url=album_detail.back %}{% include 'components/_reading_controls.html' %}{% endwith %}
+      {% endif %}
+      {% from 'components/_favorite_button.html' import favorite_button with context %}
+      {{ favorite_button(album_detail.item) }}
+      {% if album_detail.original_page %}
+      <a class="action-button media-origin" data-ui-fixed href="{{ album_detail.original_page }}"
+         target="_blank" rel="noopener noreferrer" title="{{ album_detail.original_page }}">
+        開啟原站<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
+      </a>
+      {% endif %}
+    </div>
+    {% if album_single_page and can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
+    {% with eagle_paths=album_detail.eagle_paths %}{% include 'components/_eagle_folder_paths.html' %}{% endwith %}
     {% with series=album_detail.series %}{% include 'components/_series_navigation.html' %}{% endwith %}
     <div class="album-work-info">
       {% if album_detail.metadata %}
-      <details class="album-info" open>
+      <details class="album-info"{% if album_detail.external %} open{% endif %}>
         <summary>作品資料</summary>
         <dl class="album-metadata">
           {% for row in album_detail.metadata %}
@@ -44,38 +57,32 @@
       </details>
       {% endif %}
       {% with item=album_detail.item %}{% include 'components/_classification_editor.html' %}{% endwith %}
+      {% if album_detail.eagle_paths %}
+      <a class="action-button" href="{{ album_detail.eagle_folder_url|ui_href }}">EAGLE 資料夾</a>
+      {% endif %}
+      {% if cover_album %}
+      {% with cover_member='' %}{% include 'components/_album_cover_form.html' %}{% endwith %}
+      {% endif %}
     </div>
   </header>
   {% with topic_collections=album_detail.topic_collections %}{% include 'components/_topic_collections.html' %}{% endwith %}
   {% if album_detail.external %}
   <section class="album-external" aria-label="圖集來源">
+    <div class="action-row">
+      {% if album_detail.item.original_uri %}
+      <a class="action-button primary" href="{{ album_detail.item.original_uri }}" target="_blank" rel="noopener noreferrer">開啟原站</a>
+      {% elif album_detail.item.launch_uri %}
+      <a class="action-button primary" href="{{ album_detail.item.launch_uri }}">開啟來源</a>
+      {% endif %}
+      {% with bookmark_media_links=album_detail.bookmark_media_links %}{% include 'components/_bookmark_media_links.html' %}{% endwith %}
+    </div>
     {% if album_detail.item.thumbnail_ref %}<img src="{{ album_detail.item.thumbnail_ref }}" alt="">{% endif %}
-    {% if album_detail.item.original_uri %}
-    <a class="action-button primary" href="{{ album_detail.item.original_uri }}" target="_blank" rel="noopener noreferrer">開啟原站</a>
-    {% elif album_detail.item.launch_uri %}
-    <a class="action-button primary" href="{{ album_detail.item.launch_uri }}">開啟來源</a>
-    {% endif %}
   </section>
   {% else %}
-  <section class="browse-results album-reading" aria-labelledby="navigator-results-heading">
-    {% for message in get_flashed_messages(category_filter=['catalog']) %}<p class="catalog-metrics-note" role="status">{{ message }}</p>{% endfor %}
-    {% if request.endpoint == 'catalog.navigator_page' %}{% include 'components/_catalog_filters.html' %}{% endif %}
-    <div class="gallery-results-heading">
-      <h2 id="navigator-results-heading">{{ browse.total }} 個項目</h2>
-      <div class="browse-display-controls">
-        {% include 'components/_gallery_columns.html' %}
-        {% include 'components/_browse_view_switch.html' %}
-        {% include 'components/_catalog_result_options.html' %}
-      </div>
-    </div>
-    {% if filter_chips and not (filter_chips|length == 1 and query.item_type == 'image' and request.args.get('resume_page')) %}
-    <a class="catalog-clear" href="{{ reset_url|ui_href }}">查看整本圖集</a>
-    {% endif %}
-    {% include 'components/_browse_grid.html' %}
-    {% if not browse['items'] %}<section class="gallery-empty"><h3>目前沒有可顯示的頁面</h3></section>{% endif %}
-    <p data-browse-empty hidden role="status">這批項目沒有符合的結果。</p>
-    {% include 'components/_browse_pagination.html' %}
-  </section>
+  {% for message in get_flashed_messages(category_filter=['catalog']) %}<p class="catalog-metrics-note" role="status">{{ message }}</p>{% endfor %}
+  {% if album_single_page %}<div data-album-gallery-home>{% endif %}
+  {% include 'components/_media_gallery.html' %}
+  {% if album_single_page %}</div>{% endif %}
   {% endif %}
   <section class="album-related" aria-labelledby="album-related-heading"{% if defer_related %} data-load-fragment="album-related" data-fragment-on-view data-navigator-query="{{ query.signature() }}"{% endif %}>
     <h2 id="album-related-heading" tabindex="-1">接著看</h2>
@@ -92,43 +99,22 @@
 <script src="{{ url_for('static', filename='js/recommendation_activity.js') }}" defer></script>
 {% if album_detail.metadata %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
 {% if not album_detail.external %}
-<dialog class="album-image-dialog" data-album-image-dialog
-        data-sequence-url="{{ album_image_sequence_url }}"
-        data-focus-url="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_detail.back, rec=recommendation_visit.token if recommendation_visit else none)|ui_href if album_reader else '' }}"
-        data-image-url="{{ url_for('catalog.catalog_image_content', item_id='IMAGE_ID', source='eagle', mode=query.mode, channel='music' if query.mode == 'music' else 'album') }}"
-        aria-label="圖集圖片">
-  <div class="album-image-toolbar">
-    <span data-album-image-position aria-live="polite"></span>
-    {% include 'components/_image_zoom_controls.html' %}
-    <div class="album-image-continuation">
-      <a class="action-button primary" data-album-image-next-book hidden><span></span></a>
-      <button type="button" class="action-button" data-album-image-related hidden>看相關圖集</button>
-      {% if album_detail.topic_collections %}<button type="button" class="action-button" data-album-image-collections>查看主題 Collection</button>{% endif %}
-    </div>
-    <button type="button" class="action-button" data-album-image-close autofocus>關閉</button>
-  </div>
-  <div class="album-image-stage">
-    <button type="button" class="action-button" data-album-image-step="-1" aria-label="上一張" aria-keyshortcuts="ArrowLeft">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-    </button>
-    <div class="album-image-frame">
-      <div class="album-image-viewport" data-album-image-frame data-image-stage></div>
-      <p role="status" data-album-image-status hidden></p>
-    </div>
-    <button type="button" class="action-button" data-album-image-step="1" aria-label="下一張" aria-keyshortcuts="ArrowRight">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-    </button>
-  </div>
-</dialog>
+{% if album_single_page %}<script>
+  if (location.hash === {{ ('#item-' ~ album_single_page.item_id)|tojson }} && new URLSearchParams(location.search).has('resume_page')) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+  }
+</script>{% endif %}
+{% include 'components/_card_dialogs.html' %}
+<script>{% include 'components/_browse_paths.js' %}</script>
 {% include 'components/_catalog_extras.html' %}
 <script src="{{ url_for('static', filename='js/gallery_columns.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browse_controls.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browse_presentation.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browse_thumbnails.js') }}"></script>
 <script src="{{ url_for('static', filename='js/gallery_media.js') }}"></script>
-<script src="{{ url_for('static', filename='js/image_viewport.js') }}"></script>
-<script src="{{ url_for('static', filename='js/album_image_dialog.js') }}"></script>
+{% include 'components/_gallery_image_dialog.html' %}
+{% if album_single_page %}<script src="{{ url_for('static', filename='js/album_reader.js') }}" defer></script>{% endif %}
 {% endif %}
-<script src="{{ url_for('static', filename='js/album_thumbnails.js') }}" defer></script>
+{% if cover_album %}<script src="{{ url_for('static', filename='js/album_cover.js') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/classification_editor.js') }}"></script>
 {% endblock %}

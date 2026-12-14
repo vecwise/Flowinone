@@ -197,30 +197,37 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
                     playwright.expect(steps).to_contain_text('第 2／3 部')
                     next_episode = steps.get_by_role('link', name='下一部')
                     playwright.expect(next_episode).to_be_in_viewport()
-                    layout = page.locator('.video-watch-layout').bounding_box()
                     recommendations = page.get_by_role('region', name='接著看')
                     section = recommendations.bounding_box()
-                    assert section['y'] >= layout['y'] + layout['height']
-                    assert section['width'] == pytest.approx(layout['width'], abs=1)
-                    assert rail.bounding_box()['x'] > page.locator('.video-watch-stage').bounding_box()['x']
-                    assert rail.locator('[data-related-item]').count() == 0
+                    player = page.locator('.video-watch-stage').bounding_box()
+                    assert section['y'] >= player['y'] + player['height']
+                    assert section['x'] == pytest.approx(player['x'], abs=1)
+                    assert section['width'] == pytest.approx(player['width'], abs=1)
+                    sidebar = rail.bounding_box()
+                    assert sidebar['x'] > player['x'] + player['width']
+                    assert 218 <= sidebar['width'] <= 252
+                    queue_card = steps.locator('a[data-playlist-video]').first
+                    poster = queue_card.locator('img').bounding_box()
+                    assert poster['width'] >= sidebar['width'] - 16
+                    assert queue_card.locator('strong').bounding_box()['y'] >= poster['y'] + poster['height']
                     assert rail.locator('[data-playlist-video] strong').all_text_contents() == [
                         'Field Notes Episode 1', 'Field Notes Episode 2', 'Field Notes Episode 10',
                     ]
                     related = recommendations.locator('[data-related-item]')
-                    playwright.expect(related).to_have_count(8)
+                    playwright.expect(related).to_have_count(len(related_ids))
                     related.first.scroll_into_view_if_needed()
                     cover = related.first.locator('.detail-recommendation-cover').bounding_box()
                     title = related.first.locator('h3').bounding_box()
-                    assert cover['width'] == pytest.approx((layout['width'] - 24) / 4, abs=1)
+                    assert cover['width'] == pytest.approx((player['width'] - 36) / 4, abs=1)
                     assert cover['width'] / cover['height'] == pytest.approx(16 / 9, abs=.01)
                     assert title['y'] >= cover['y'] + cover['height']
+                    assert title['x'] == pytest.approx(cover['x'], abs=1)
                     second_row = related.nth(4).locator('.detail-recommendation-cover').bounding_box()
                     assert second_row['x'] == pytest.approx(cover['x'], abs=1)
                     assert second_row['y'] > cover['y'] + cover['height']
                     related.last.scroll_into_view_if_needed()
                     playwright.expect(related.last).to_be_in_viewport()
-                    assert set(related.evaluate_all('links => links.map(link => link.dataset.relatedItem)')) <= related_ids
+                    assert set(related.evaluate_all('links => links.map(link => link.dataset.relatedItem)')) == related_ids
                     assert series.locator('[data-series-step="next"]').count() == 0
                     if review:
                         page.evaluate('window.scrollTo(0, 0)')
@@ -250,11 +257,11 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
                     playwright.expect(steps).to_have_count(0)
                     page.go_back()
                     page.wait_for_url(f'**{destinations[1]}**')
-                    playlists = rail.get_by_role('region', name='Related Collections')
+                    playlists = page.get_by_role('region', name='Related Collections')
                     playlist = playlists.get_by_role('link', name='Field Notes 3 部影片')
                     playlist.scroll_into_view_if_needed()
                     playwright.expect(playlist).to_be_in_viewport()
-                    assert playlists.bounding_box()['y'] + playlists.bounding_box()['height'] <= related.first.bounding_box()['y']
+                    assert playlists.bounding_box()['y'] >= related.last.bounding_box()['y'] + related.last.bounding_box()['height']
                     if review:
                         page.screenshot(path=str(Path(review) / f'related-playlists-{width}.png'))
                     if width == 1280:

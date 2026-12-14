@@ -51,6 +51,8 @@ def query_pairs(query: CatalogQuery, *, cursor=None, return_to=None):
         pairs.append(("media", query.media))
     if query.site_domain:
         pairs.append(('site_domain', query.site_domain))
+    if query.bookmark_group:
+        pairs.append(('bookmark_group', query.bookmark_group))
     if query.folder:
         pairs.append(("folder", query.folder))
     if query.target:

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 from .inventory import display_time, safe_link
 
 DECISIONS = {'video': '影片', 'album': 'Album', 'page': '維持網頁'}

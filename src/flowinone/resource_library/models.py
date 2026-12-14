@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
 from typing import List, Optional
 
 from sqlalchemy import (
@@ -18,15 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-
-def utc_now_text() -> str:
-    """Return an ISO-8601 UTC timestamp with second precision."""
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-
-
-def new_id() -> str:
-    """Return an opaque stable identifier suitable for SQLite text keys."""
-    return uuid.uuid4().hex
+from src.flowinone.identifiers import new_id, utc_now_text
 
 
 class Base(DeclarativeBase):

@@ -12,30 +12,37 @@
 
     {% block custom_style %}{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_pages.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_variants.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/catalog_compact.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery_media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/reading_progress.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/workbench.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/browse_modes.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/classification_filters.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/catalog_surface.css') }}">
     {% block surface_style %}{% endblock %}
-
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/shell.css') }}">
 </head>
-
-<body data-browse-mode="{{ browse_mode }}"{% if scoped_browse_mode %} data-scoped-browse-mode{% endif %}>
+{% set source_page = request.blueprint in ['chrome','eagle'] or request.endpoint in ['local.view_source_folders','local.view_both'] %}
+{% set viewing = video_watch_surface or album_single_page or detail is defined or request.endpoint in ['resource_library.resource_detail','resource_library.resource_versions'] %}
+{% set shell = 'manage' if management is defined else 'viewer' if viewing else 'source' if source_page else 'browse' %}
+<body data-browse-mode="{{ browse_mode }}" data-shell="{{ shell }}" class="{{ 'management-surface' if shell == 'manage' else 'catalog-surface' }}">
+    <script src="{{ url_for('static', filename='js/shell_state.js') }}"></script>
     <a class="skip-link" href="#main-content">跳到主要內容</a>
     <header class="app-header">
       {% include '_navbar.html' %}
     </header>
     <p id="navigator-action-status" class="sr-only" role="status"></p>
+    {% include 'components/_sidebar.html' %}
     {% block page_content %}{% endblock %}
     <script src="{{ url_for('static', filename='js/favorites.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='js/album_thumbnails.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/compact_menus.js') }}"></script>
     <script src="{{ url_for('static', filename='js/search_suggestions.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/reading_progress.js') }}"></script>
     <script src="{{ url_for('static', filename='js/classification_filters.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/ui_switcher.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/legacy_urls.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/workbench_sidebar.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/shell.js') }}"></script>
     <script src="{{ url_for('static', filename='js/browse_sources.js') }}"></script>
     <script src="{{ url_for('static', filename='js/browse_modes.js') }}"></script>
     {% if defer_stats or home_deferred or defer_related %}<script src="{{ url_for('static', filename='js/browse_fragments.js') }}" defer></script>{% endif %}

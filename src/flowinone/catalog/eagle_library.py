@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle_catalog_source, get_eagle_catalog_folders, _extract_folder_ids
 from src.flowinone.resource_library.database import backup_database
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 from .classification import EAGLE_REFRESH_NOTE_PREFIX, EAGLE_REFRESH_PREFIX
 from .fts import CatalogSearchIndex

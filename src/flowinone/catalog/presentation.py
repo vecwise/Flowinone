@@ -8,9 +8,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlsplit, urlencode, urlunsplit
 
+from src.flowinone.web.browse_urls import safe_browse_return
 from flask import g, has_request_context, request
 
 from src.flowinone.bookmarks.auto_tags import FOLDER_TAG_PREFIX
+from src.file_handler.eagle_integration import _extract_folder_ids
 from src.file_handler.models import AccessDenied
 from src.file_handler.paths import (
     DEFAULT_THUMBNAIL_ROUTE, DEFAULT_VIDEO_THUMBNAIL_ROUTE,
@@ -22,6 +24,7 @@ from src.file_handler.thumbnails.retry import resolve_bookmark_ids
 from .albums import album_content_query, album_detail_link
 from .browse import CatalogService
 from .folders import local_root
+from .site_domains import site_domain_from_url
 from .query import CatalogQuery
 from .query_params import query_pairs
 
@@ -43,7 +46,8 @@ def _card_thumbnail(item, origin, metadata, *, album_reading=False):
     reference = metadata.get("thumbnail_ref") or item.get("thumbnail_ref")
     source = origin["source_kind"]
     kind = item.get("item_type")
-    if source == 'local' and kind == 'image' and reference and reference.startswith(('/serve_image/', '/serve_thumbnail/')):
+    if (source == 'local' and kind in {'image', 'video'} and reference
+            and reference.startswith(('/serve_image/', '/serve_thumbnail/'))):
         path = unquote((urlsplit(reference).path if reference.startswith('/serve_thumbnail/') else reference).split('/', 2)[2])
         stored = Path(path if os.name == 'nt' else '/' + path.lstrip('/'))
         # An indexed relative path can still resolve after moving a library root.
@@ -96,6 +100,8 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
     bookmark_thumbnails: list[tuple[dict, str]] = []
     for item in payload["items"]:
         available = origins_by_item.get(item["id"], {})
+        if query.mode == 'music':
+            available = {source: origin for source, origin in available.items() if source == 'bookmarks'}
         item['bookmark_archived'] = any(origin.get('bookmark_archived') for origin in available.values())
         item['has_bookmark_origin'] = item['bookmark_archived'] or 'bookmarks' in available
         origins = []
@@ -134,8 +140,10 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata, album_reading=query.album_reading)
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
             media_params = {"source": source}
+            if query.channel or (query.mode and query.mode != 'non-h'):
+                media_params["mode"] = query.mode
             if query.channel:
-                media_params.update(mode=query.mode, channel='music' if query.mode == 'music' else query.channel)
+                media_params["channel"] = 'music' if query.mode == 'music' else query.channel
             item["media_uri"] = f"/catalog/items/{quote(item['id'], safe='')}/{item['item_type']}?{urlencode(media_params)}"
             # Native new-tab and no-script navigation bypass the preview's
             # context decoration, so the HTML link must carry it as well.
@@ -171,6 +179,11 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             bookmark_thumbnails.append((item, thumbnail_id))
         item["folder_path"] = metadata.get("folder_path") or ""
         item["target_blank"] = source == "bookmarks"
+        original = chosen.get('original_url') or item.get('original_url')
+        item['menu_original'] = original if site_domain_from_url(original) else None
+        if source == 'eagle':
+            item['eagle_key'] = metadata.get('folder_id') or chosen['source_key']
+            item['menu_folders'] = [metadata['folder_id']] if metadata.get('folder_id') else _extract_folder_ids(metadata.get('folders'))
         item["is_eagle_album"] = source == "eagle" and metadata.get("source_object") == "folder" and item["item_type"] == "album"
         if item["is_eagle_album"]:
             item["image_count"] = int(metadata.get("image_count") or 0)
@@ -206,6 +219,7 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         elif source == "local":
             relative = str(chosen.get("source_path") or "").replace("\\", "/")
             collection_path = relative.rpartition("/")[0]
+            item['menu_root'] = parse_qs(urlsplit(chosen.get('detail_uri') or '').query).get('src', ['external'])[0]
         else:
             collection_path = ""
         item["collection_path"] = collection_path
@@ -221,7 +235,6 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             and request.endpoint in {'catalog.navigator_page', 'catalog.navigator_saved_view'}):
         from .video_durations import video_duration_label
         from .video_playback import video_option, video_watch_url
-        from src.flowinone.web.ui import safe_browse_return
 
         for item in visible_items:
             if item.get('media_category') != 'video':

@@ -20,7 +20,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def viewing_library(tmp_path, monkeypatch):
+def viewing_library(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
         'eagle': True, 'chrome': False, 'youtube': False, 'db': False})
     monkeypatch.setattr(CatalogService, '_eagle_allowed', lambda self: True)
@@ -62,9 +62,9 @@ def viewing_library(tmp_path, monkeypatch):
 def test_direct_links_and_optional_preview_keep_the_source_contract(viewing_library, selected):
     app, ids = viewing_library
     client = app.test_client()
-    if selected != 'all':
-        client.set_cookie('flowinone_browse_sources', selected)
     root = '/navigator/?q=Design&tags=design&sort=title&limit=48&view=grid'
+    if selected != 'all':
+        root += f'&source={selected}'
     soup = BeautifulSoup(client.get(root, follow_redirects=True).data, 'html.parser')
     for card in soup.select('[data-navigator-item]'):
         source = card['data-card-source']
@@ -96,6 +96,63 @@ def test_direct_links_and_optional_preview_keep_the_source_contract(viewing_libr
     assert management.select_one('[data-gallery-classification-edit]')
 
 
+@pytest.mark.parametrize('width,view', [(1280, 'grid'), (1440, 'masonry')])
+def test_bookmark_search_uses_intrinsic_cover_ratios(viewing_library, width, view):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, _ = viewing_library
+    database = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    sync = CatalogSyncService(database)
+    covers = [('web_page', (100, 170)), ('web_page', (160, 100)), ('album', (125, 200)),
+              ('video', (100, 160)), ('web_page', None)]
+    with database.write_transaction() as conn:
+        ids = [sync._upsert(conn, identity_key=f'cover:{index}', source_kind='bookmarks', source_key=f'cover:{index}',
+                           item_type=kind, title=f'Cover search {index}', original_url=f'https://example.test/cover-{index}',
+                           thumbnail_ref=f'/test-cover/{size[0]}/{size[1]}.svg' if size else None)
+               for index, (kind, size) in enumerate(covers)]
+
+    @app.get('/test-cover/<int:width>/<int:height>.svg')
+    def cover_image(width, height):
+        return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"/>',
+                200, {'Content-Type': 'image/svg+xml'})
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?source=bookmarks&q=Cover+search&view={view}')
+            frames = [page.locator(f'#item-{item_id} > .gallery-card-media') for item_id in ids]
+            for frame, (_, size) in zip(frames, covers):
+                if size:
+                    frame.scroll_into_view_if_needed()
+                    playwright.expect(frame.locator('img')).to_have_js_property('naturalWidth', size[0])
+
+            def ratio(frame):
+                box = frame.bounding_box()
+                return box['width'] / box['height']
+
+            for frame, (_, (image_width, image_height)) in zip(frames[:3], covers[:3]):
+                assert ratio(frame) == pytest.approx(image_width / image_height, abs=0.005)
+            assert ratio(frames[3]) == pytest.approx(16 / 9, abs=0.005)
+            assert ratio(frames[4]) == pytest.approx(16 / 10, abs=0.005)
+            playwright.expect(frames[4]).to_contain_text('暫無預覽圖片')
+
+            page.locator('.catalog-result-options > summary').click()
+            shape = page.locator('#browse-shape')
+            playwright.expect(page.locator('[data-gallery-shape-hint]')).to_contain_text('瀑布流依封面原比例')
+            for option, expected in [('landscape', 16 / 9), ('portrait', 3 / 4), ('square', 1)]:
+                shape.select_option(option)
+                assert ratio(frames[0]) == pytest.approx(expected, abs=0.005)
+            shape.select_option('auto')
+            assert ratio(frames[0]) == pytest.approx(100 / 170, abs=0.005)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+
+
 @pytest.mark.parametrize('width', [1280, 1440])
 @pytest.mark.parametrize('ui', ['baseline', 'curator', 'workbench'])
 def test_desktop_direct_open_preview_and_appended_return(viewing_library, width, ui):
@@ -123,7 +180,9 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             page.goto(base + f'/navigator/?source=bookmarks&q=Design&tags=design&sort=title&limit=4&ui={ui}', wait_until='networkidle')
             first = page.locator('[data-navigator-item]').first
             quick_preview = first.locator('button[data-gallery-detail-open]')
-            assert first.locator('h3').bounding_box()['y'] < first.locator('.gallery-site-domain').bounding_box()['y']
+            metadata = first.locator('.album-card-meta')
+            playwright.expect(metadata).to_contain_text('書籤')
+            assert first.locator('h3').bounding_box()['y'] < metadata.bounding_box()['y']
             page.mouse.move(0, 0)
             playwright.expect(quick_preview).to_have_css('opacity', '0')
             first.hover()
@@ -168,6 +227,7 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             page.wait_for_function('!document.querySelector("[data-gallery-detail-management]").open')
             page.keyboard.press('Escape')
             assert preview.evaluate('(el) => el === document.activeElement')
+            page.locator('.channel-source-filter > summary').click()
             page.locator('[data-source-shortcut][value=eagle]').click()
             page.wait_for_load_state('networkidle')
             assert page.locator('#navigator-q').input_value() == 'Design'

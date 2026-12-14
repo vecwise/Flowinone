@@ -16,6 +16,7 @@ from werkzeug.serving import make_server
 from src.flowinone.catalog.aliases import AliasService
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.classification import ClassificationService, import_metadata
+from src.flowinone.catalog.recommendation_activity import _decode
 from src.flowinone.catalog.smart_collections import SmartCollectionService, empty_rules
 from src.flowinone.catalog.sync import CatalogSyncService
 from test_video_channel import channel_library, soup  # noqa: F401
@@ -78,7 +79,7 @@ def test_watch_browses_members_uploader_works_by_member_id(channel_library):
                     link = tags.get_by_role('link', name='同上傳者作品 · 帳號暱稱')
                     playwright.expect(link).to_be_visible()
                     playwright.expect(link).to_have_attribute('title', '帳號暱稱 · Members 會員 #42')
-                    assert header.bounding_box()['y'] + header.bounding_box()['height'] < stage.bounding_box()['y']
+                    assert header.bounding_box()['y'] >= stage.bounding_box()['y'] + stage.bounding_box()['height']
                     assert tags.evaluate("el => new Set([...el.children].map(chip => chip.offsetTop)).size") == 1
                     assert tags.evaluate('el => el.scrollWidth > el.clientWidth')
                     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -100,7 +101,7 @@ def test_watch_browses_members_uploader_works_by_member_id(channel_library):
                         assert tags.evaluate('el => el.scrollLeft > 0')
                         link.focus()
                         link.press('Enter')
-                    playwright.expect(page.locator('#navigator-results-heading')).to_have_text('3 個項目')
+                    playwright.expect(page.locator('#navigator-results-heading')).to_have_text('3 部影片')
                     cards = page.locator('[data-navigator-item]')
                     assert set(cards.evaluate_all('cards => cards.map(card => card.dataset.navigatorItem)')) == {
                         current, renamed, unnamed,
@@ -169,7 +170,8 @@ def test_watch_ranks_people_series_and_topics_before_tags(channel_library):
             add(conn, f'botany-{index}', f'Botany study {index}', tags=[('Botany', 'user')])
     page = soup(client, f'/watch/{current}/?return_to={back}')
     cards = page.select('#related [data-related-item]')
-    assert len({a['data-related-item'] for a in cards}) == 8
+    assert len({a['data-related-item'] for a in cards}) == 9
+    assert not page.select_one('[data-video-related-more]')
 
 
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
@@ -218,7 +220,7 @@ def test_related_collections_list_playlists_containing_this_video_in_scope(chann
         page = soup(client, f'{path}?return_to={back}&ui=workbench')
         heading = page.select_one('#video-playlists-heading')
         assert heading.get_text() == 'Related Collections'
-        assert heading.find_next(id=lambda value: value in ('video-related-heading', 'detail-related-title'))
+        assert heading.find_parent('article').select_one('#video-related-heading')
         playlists = page.select('.video-collection-list [data-related-playlist]')
         assert {card['data-related-playlist'] for card in playlists} == expected_members.keys()
         for card in playlists:
@@ -269,6 +271,98 @@ def watch_test_server(app, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_load_more_watch_recommendations(channel_library, tmp_path, monkeypatch, width):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, database, ids, *_ = channel_library
+    anchor = ids['local-non-h-video']
+    tag = 'pagination-botany'
+    ClassificationService(database).replace_tags(anchor, [tag])
+    sync = CatalogSyncService(database)
+
+    def add(conn, number, *, source='local', tags=(tag,), original_number=None):
+        key = f'plant-{number}'
+        return sync._upsert(
+            conn, identity_key=key, source_kind=source, source_key=key, item_type='video',
+            title=f'Plant study {number}', detail_uri=f'/video/{key}.mp4',
+            original_url=f'https://example.test/watch/{original_number or number}',
+            tags=[(label, 'user') for label in tags], captured_at=f'2026-10-01T00:{number:02}:00',
+            thumbnail_ref='/static/collection_non_h.svg',
+        )
+
+    with database.write_transaction() as conn:
+        expected = {add(conn, number) for number in range(1, 43)}
+        add(conn, 0, original_number=42)
+        add(conn, 43, source='eagle')
+        add(conn, 44, tags=())
+        add(conn, 45, tags=(tag, 'h'))
+
+    back = f'/navigator/?channel=video&mode=non-h&source=local&tags={tag}#item-{anchor}'
+    path = f'/watch/{anchor}/' if width == 1280 else '/video/Watch/local-non-h-video.mp4'
+    path += '?return_to=' + quote(back, safe='')
+    with watch_test_server(app, tmp_path, monkeypatch) as base, playwright.sync_playwright() as p:
+        browser = p.chromium.launch(channel='chrome', headless=True)
+        page = browser.new_page(viewport={'width': width, 'height': 900})
+        assert page.goto(base + path).ok
+        cards = page.locator('#related [data-related-item]')
+        more = page.get_by_role('link', name='顯示更多', exact=True)
+
+        def read_ids():
+            return cards.evaluate_all('links => links.map(link => link.dataset.relatedItem)')
+
+        def first_added_impression(response):
+            if not response.url.endswith('/api/catalog/recommendation-activity'):
+                return False
+            activity = response.request.post_data_json
+            if activity['action'] != 'impression':
+                return False
+            with app.app_context():
+                return _decode(activity['token'])['rank'] == 21
+
+        playwright.expect(cards).to_have_count(20)
+        first_batch = read_ids()
+        watch_url = page.url
+        assert page.locator('.video-watch-back').get_attribute('href') == back
+        more.scroll_into_view_if_needed()
+        if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+            page.screenshot(path=str(Path(review) / f'video-related-{width}.png'))
+
+        if width == 1280:
+            next_url = more.get_attribute('href')
+            fallback = soup(app.test_client(), next_url)
+            assert len(fallback.select('#related [data-related-item]')) == 20
+            page.route('**/*related_page=2', lambda route: route.fulfill(status=503))
+            more.click()
+            playwright.expect(page.get_by_text('載入失敗，請再試一次。')).to_be_visible()
+            playwright.expect(cards).to_have_count(20)
+            page.unroute('**/*related_page=2')
+
+        with page.expect_response(first_added_impression) as impression:
+            if width == 1280:
+                more.click()
+            else:
+                more.press('Enter')
+            playwright.expect(cards).to_have_count(40)
+            added = cards.nth(20)
+            playwright.expect(added).to_be_focused()
+            added.scroll_into_view_if_needed()
+        assert impression.value.ok
+        assert read_ids()[:20] == first_batch
+        assert parse_qs(urlsplit(added.get_attribute('href')).query)['return_to'] == [back]
+        if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+            page.screenshot(path=str(Path(review) / f'video-related-appended-{width}.png'))
+
+        more.press('Enter')
+        playwright.expect(cards).to_have_count(42)
+        playwright.expect(cards.nth(40)).to_be_focused()
+        playwright.expect(more).to_have_count(0)
+        assert set(read_ids()) == expected
+        assert page.url == watch_url
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
 @pytest.mark.parametrize(('width', 'ui', 'order'), [
     (1280, 'baseline', 'sort=title&reverse=1'),
     (1440, 'workbench', 'sort=relevance&q=Pond'),
@@ -312,7 +406,7 @@ def test_smart_playlist_manual_steps_and_original_return(channel_library, tmp_pa
         cards = nav.locator('[data-playlist-video]')
         assert cards.locator('strong').all_text_contents() == titles
         assert cards.locator('img').count() == 3
-        playwright.expect(nav.locator('[aria-current="true"]')).to_have_text(titles[1])
+        playwright.expect(nav.locator('[aria-current="true"] strong')).to_have_text(titles[1])
         assert urlsplit(cards.nth(2).get_attribute('href')).path == paths[2]
         playwright.expect(previous).to_be_in_viewport()
         playwright.expect(following).to_be_in_viewport()
@@ -361,7 +455,11 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             item_id = ids[f'{source}-non-h-video']
             page.goto(f'{base}/navigator/?channel=video&source={source}&ui={ui}')
             card = page.locator(f'[data-navigator-item="{item_id}"]')
-            playwright.expect(card.locator('.navigator-favorite')).to_have_css('opacity', '1')
+            favorite = card.locator('.navigator-favorite')
+            if favorite.get_attribute('aria-pressed') == 'false':
+                playwright.expect(favorite).to_have_css('opacity', '0')
+            card.hover()
+            playwright.expect(favorite).to_have_css('opacity', '1')
             card.locator('.gallery-card-media').click()
             page.wait_for_url(f'**/watch/{item_id}/**')
             player = page.get_by_role('group', name='影片播放器')
@@ -373,8 +471,8 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             seek_feedback = player.locator('[data-video-seek-feedback]')
             preview = page.locator('[data-timeline-tooltip]')
             frame = preview.locator('canvas')
-            playwright.expect(page.locator('.video-metadata')).to_have_js_property('open', True)
-            assert player.bounding_box()['width'] > width * .73
+            playwright.expect(page.locator('.video-metadata')).to_have_js_property('open', False)
+            assert player.bounding_box()['width'] > width * .68
             playwright.expect(slider).to_be_enabled()
             page.keyboard.press('ArrowDown')
             playwright.expect(volume).to_have_value('0.95')
@@ -438,9 +536,6 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             playwright.expect(seek_feedback).to_have_text('−10 秒')
             playwright.expect(seek_feedback).to_be_hidden(timeout=2000)
             back.focus()
-            for link in page.locator('.video-reading-header :is(button, a)').all():
-                page.keyboard.press('Tab')
-                playwright.expect(link).to_be_focused()
             page.keyboard.press('Tab')
             playwright.expect(player).to_be_focused()
             for key, elapsed, feedback in [
@@ -509,13 +604,13 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             playwright.expect(volume).to_have_value('0.95')
             assert not video.evaluate('v => v.muted')
 
-            settings = page.locator('.app-settings > summary')
+            settings = page.locator('#sidebar-toggle')
             settings.click()
             playwright.expect(settings).to_be_focused()
             page.keyboard.press('Space')
             pause = player.get_by_role('button', name='暫停', exact=True)
             playwright.expect(pause.locator('svg:visible')).to_have_count(1)
-            assert settings.evaluate('summary => summary.parentElement.open')
+            playwright.expect(settings).to_have_attribute('aria-expanded', 'true')
             page.wait_for_function('v => v.currentTime > 10.2', arg=video.element_handle(), polling=50, timeout=5000)
             playwright.expect(page.locator('[data-reading-status]')).to_contain_text('已保存')
             with page.expect_response(lambda response: response.request.method == 'POST'
@@ -565,7 +660,7 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             playwright.expect(search).to_have_value('jkl fm5')
             assert video.evaluate('v => v.paused')
             assert not video.evaluate('v => v.muted')
-            video.click()
+            player.get_by_role('button', name='播放這部影片', exact=True).click()
             playwright.expect(pause).to_be_visible()
             playwright.expect(player).to_be_focused()
             page.keyboard.press('k')
@@ -606,6 +701,7 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             page.goto(f'{base}{legacy_path}?return_to={back}&ui={ui}')
             playwright.expect(slider).to_be_enabled()
             metadata = page.locator('.video-metadata')
+            metadata.locator(':scope > summary').click()
             playwright.expect(metadata).to_have_js_property('open', True)
             metadata.locator(':scope > summary').press('Enter')
             playwright.expect(metadata).to_have_js_property('open', False)
@@ -646,20 +742,39 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             browser.close()
 
 
-@pytest.mark.skipif(os.environ.get('FLOWINONE_REVIEW_HEADED') != '1',
-                    reason='Some Chrome versions deny native fullscreen in headless mode')
+@pytest.mark.parametrize('native', [
+    pytest.param(False, id='fullscreen-api'),
+    pytest.param(True, id='native', marks=pytest.mark.skipif(
+        os.environ.get('FLOWINONE_REVIEW_HEADED') != '1',
+        reason='Native fullscreen needs a desktop where Chrome grants the request')),
+])
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
 @pytest.mark.parametrize(('width', 'ui', 'source'), [
     (1280, 'baseline', 'local'),
     (1440, 'workbench', 'eagle'),
 ])
-def test_watch_player_fullscreen(channel_library, tmp_path, monkeypatch, width, ui, source):
+def test_watch_player_fullscreen(channel_library, tmp_path, monkeypatch, width, ui, source, native):
     playwright = pytest.importorskip('playwright.sync_api')
     app, _, ids, _, _, _ = channel_library
     item_id = ids[f'{source}-non-h-video']
     with watch_test_server(app, tmp_path, monkeypatch) as base:
-        with playwright.sync_playwright() as p, p.chromium.launch(channel='chrome', headless=False) as browser:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel='chrome', headless=not native) as browser:
             page = browser.new_page(viewport={'width': width, 'height': 900})
+            if not native:
+                # Model the browser boundary only. The real player handles keys, focus and playback.
+                page.add_init_script("""(() => {
+                    let active = null;
+                    Object.defineProperties(document, {
+                        fullscreenEnabled: {value: true},
+                        fullscreenElement: {get: () => active},
+                    });
+                    async function change(element) {
+                        active = element;
+                        document.dispatchEvent(new Event('fullscreenchange'));
+                    }
+                    Element.prototype.requestFullscreen = function () { return change(this); };
+                    document.exitFullscreen = () => change(null);
+                })()""")
             page.goto(f'{base}/watch/{item_id}/?ui={ui}')
             page.bring_to_front()
             player = page.get_by_role('group', name='影片播放器')
@@ -698,3 +813,67 @@ def test_watch_player_fullscreen(channel_library, tmp_path, monkeypatch, width, 
             assert page.url == watch_url
             page.keyboard.press('Escape')
             page.wait_for_url('**/navigator/?**')
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+@pytest.mark.parametrize(('width','ui'), [(1280, 'baseline'), (1440, 'workbench')])
+def test_same_face_candidates_show_tiers_and_seek_both_videos(channel_library, tmp_path, monkeypatch, width, ui):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, db, ids, _, library, _ = channel_library
+    current = ids['eagle-non-h-video']
+    other_mode = ids['eagle-h-video']
+    sync = CatalogSyncService(db)
+    with db.write_transaction() as conn:
+        peers = {}
+        for tier in ('strong','review'):
+            peers[tier] = sync._upsert(
+                conn, identity_key=tier, source_kind='eagle', source_key=tier, item_type='video',
+                title=tier, detail_uri=f'/EAGLE_video/{tier}/', tags=[('non-h','eagle')])
+        for item, key in [(current,'eagle-non-h-video'),(other_mode,'eagle-h-video'),*(
+            (item,key) for key,item in peers.items())]:
+            conn.execute(text("""INSERT INTO catalog_video_face_scans
+                SELECT i.id,:library,o.source_key,
+                    COALESCE(json_extract(o.metadata_json,'$.source_fingerprint'),
+                             i.content_fingerprint,i.source_updated_at,''),'ready',96,32
+                FROM catalog_items i JOIN catalog_origins o ON o.catalog_item_id=i.id
+                WHERE i.id=:id AND o.source_kind='eagle' AND o.source_key=:key
+            """), {'id':item,'library':library,'key':key})
+        for tier, peer in {**peers,'other_mode':other_mode}.items():
+            first, second = sorted((current,peer))
+            values = [[4.25,9.5,.28],[6.25,12.5,.29]] if first == current else [[9.5,4.25,.28],[12.5,6.25,.29]]
+            conn.execute(text("""INSERT INTO catalog_video_face_matches VALUES (:first,:second,:tier,:evidence)"""),
+                         {'first':first,'second':second,'tier':'review' if tier=='other_mode' else tier,
+                          'evidence':json.dumps(values)})
+    with watch_test_server(app,tmp_path,monkeypatch) as base, playwright.sync_playwright() as p:
+        browser = p.chromium.launch(channel='chrome',headless=True)
+        page = browser.new_page(viewport={'width':width,'height':900})
+        assert page.goto(f'{base}/watch/{current}/?source=eagle&mode=non-h&ui={ui}').ok
+        page.locator('.video-metadata > summary').click()
+        fold = page.locator('[data-video-face-candidates]')
+        summary = fold.locator('summary')
+        if width == 1280:
+            summary.click()
+        else:
+            summary.press('Enter')
+        playwright.expect(fold).to_have_attribute('open','')
+        playwright.expect(fold.get_by_role('heading',name='強候選 · 1 部')).to_be_visible()
+        playwright.expect(fold.get_by_role('heading',name='待複核 · 1 部')).to_be_visible()
+        playwright.expect(fold.locator(f'[data-face-candidate="{other_mode}"]')).to_have_count(0)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        strong = fold.locator(f'[data-face-candidate="{peers["strong"]}"]')
+        strong.get_by_role('button',name='本片 00:04.250').press('Enter')
+        time = 'seconds => Math.abs(document.querySelector(".video-watch-stage video").currentTime - seconds) < .08'
+        page.wait_for_function(time,arg=4.25)
+        first = strong.get_by_role('link',name='候選 00:09.500')
+        assert parse_qs(urlsplit(first.get_attribute('href')).query)['source'] == ['eagle']
+        first.click()
+        page.wait_for_url(f'**/watch/{peers["strong"]}/?**')
+        page.wait_for_function(time,arg=9.5)
+        page.locator('.video-metadata > summary').press('Enter')
+        page.locator('[data-video-face-candidates] summary').click()
+        return_link = page.get_by_role('link',name='候選 00:04.250')
+        playwright.expect(return_link).to_be_visible()
+        return_link.press('Enter')
+        page.wait_for_url(f'**/watch/{current}/?**')
+        page.wait_for_function(time,arg=4.25)
+        browser.close()

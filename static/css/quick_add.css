@@ -1,0 +1,28 @@
+.collection-shortcuts { display: flex; gap: 8px; margin-left: auto; }
+.collection-shortcuts [aria-pressed="true"] { color: var(--fo-primary); background: var(--fo-primary-soft); border-color: var(--fo-primary); }
+#quick-add {
+    width: 540px; padding: 24px; color: var(--fo-text); background: var(--fo-surface);
+    border: 1px solid var(--fo-strong-border); border-radius: 14px; box-shadow: var(--fo-shadow-md);
+}
+#quick-add::backdrop { background: rgb(0 0 0 / .62); }
+#quick-add :is(header, footer, .add-methods) { display: flex; align-items: center; gap: 8px; }
+#quick-add h2 { font-size: 1.3rem; margin: 0 auto 0 0; }
+#quick-add fieldset { padding: 0; border: none; margin: 0; min-width: 0; }
+#quick-add .add-methods { margin: 18px 0; border-bottom: 1px solid var(--fo-border); }
+#quick-add :is([data-method], [data-close]) {
+    color: var(--fo-muted-text); background: none; border: 0; padding: 9px 12px; font: inherit; cursor: pointer;
+}
+#quick-add [data-close] { font-size: 1.4rem; line-height: 1; }
+#quick-add button:hover { filter: brightness(1.2); }
+#quick-add [aria-pressed="true"] { color: var(--fo-primary); box-shadow: inset 0 -2px var(--fo-primary); }
+#quick-add :is(section, label, p, a) { font-size: .9rem; line-height: 1.55; }
+#quick-add label { display: block; margin-top: 12px; }
+#quick-add :is(input, textarea) {
+    display: block; width: 100%; margin-top: 5px; padding: 10px; border: 1px solid var(--fo-strong-border);
+    background: var(--fo-bg); color: inherit; font: inherit; border-radius: 6px; resize: vertical;
+}
+#quick-add a { margin-right: auto; color: var(--fo-primary); }
+#quick-add [role="status"] { margin: 16px 0; white-space: pre-line; }
+#quick-add [role="status"]:empty { margin: 24px 0 0; }
+#quick-add [hidden] { display: none; }
+#quick-add :disabled { opacity: .65; cursor: wait; }

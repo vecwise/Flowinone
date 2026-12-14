@@ -12,4 +12,6 @@ def refresh_resource_catalog(database: ResourceDatabase, resource_id: str) -> No
 
 
 def refresh_all_resource_catalog(database: ResourceDatabase) -> None:
-    CatalogSyncService(database).sync(("resources",))
+    state = CatalogSyncService(database).sync(("resources",))["resources"]
+    if state["status"] != "complete":
+        raise RuntimeError("資源已匯入，但 Catalog 同步失敗，請再次匯入。")

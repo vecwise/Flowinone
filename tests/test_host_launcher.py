@@ -249,6 +249,21 @@ def test_chrome_check_reads_configured_file(tmp_path, monkeypatch, capsys):
     assert "Chrome 書籤讀取成功（1 筆）" in capsys.readouterr().out
 
 
+def test_chrome_permission_denied_does_not_abort_startup(tmp_path, monkeypatch, capsys):
+    from src.file_handler import chrome_bookmarks
+
+    bookmarks = tmp_path / "AccountBookmarks"
+    bookmarks.touch()
+    monkeypatch.setattr(chrome_bookmarks, "CHROME_BOOKMARK_PATH", str(bookmarks))
+
+    def denied(*args, **kwargs):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(chrome_bookmarks, "open", denied, raising=False)
+    report_chrome_bookmarks()
+    assert "Chrome 書籤暫時無法讀取" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize('ready_status, expected', [(200, True), (503, False), (404, False), (302, False)])
 def test_web_ready_requires_the_readiness_endpoint(monkeypatch, ready_status, expected):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

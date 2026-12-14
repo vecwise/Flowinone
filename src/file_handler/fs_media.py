@@ -21,7 +21,6 @@ from .paths import (
     _build_thumbnail_route,
     _build_video_url,
     _collect_directory_entries,
-    _find_video_thumbnail,
     _human_readable_size,
     _is_image_file,
     _is_video_file,
@@ -155,7 +154,7 @@ def _get_local_media_details(path, src, kind):
     modified_time = datetime.fromtimestamp(os.path.getmtime(target_path))
     source_url = _build_file_route(target_path, normalized_src)
     if kind == "video":
-        thumbnail_route = _find_video_thumbnail(target_path, normalized_src)
+        thumbnail_route = _build_thumbnail_route(target_path)
         detail_url = _build_video_url(relative_path, normalized_src)
         filesystem_path = os.path.dirname(target_path)
         default_mime_type = "video/mp4"

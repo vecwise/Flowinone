@@ -132,11 +132,17 @@ def _get_db_connection():
 
 def _indexed_cover_route(row):
     route = row["thumbnail_route"]
+    if route in (None, '', DEFAULT_THUMBNAIL_ROUTE, DEFAULT_VIDEO_THUMBNAIL_ROUTE):
+        return _build_thumbnail_route(row["absolute_path"], fallback_to_original=False)
     path = urlsplit(route).path
     if path.startswith("/static/"):
         return route
     prefix, _, file_path = path.lstrip("/").partition("/")
     filename = Path(unquote(file_path))
+    if prefix == 'serve_image' and row['item_type'] == 'video':
+        poster = filename if os.name == 'nt' else Path('/') / filename
+        if not poster.is_file():
+            return _build_thumbnail_route(row['absolute_path'])
     # Older folder and image rows can point to an original. Only a reference
     # known to be a separate thumbnail may serve the referenced image itself.
     saved_thumbnail = prefix == "serve_image" and (
@@ -197,10 +203,11 @@ def fetch_folder_covers(base_dir: str, folders: Iterable[str], src: str) -> list
                 params["used_item"] = owner["item_id"] if owner else None
                 fallback = conn.execute(
                     media + """
-                    AND item_id IS NOT :used_item AND thumbnail_route NOT IN ('', :default, :video_default)
-                    AND (thumbnail_route GLOB '/serve_image/*' OR thumbnail_route GLOB '/serve_thumbnail/*'
+                    AND item_id IS NOT :used_item
+                    AND (COALESCE(thumbnail_route, '') = ''
+                         OR thumbnail_route GLOB '/serve_image/*' OR thumbnail_route GLOB '/serve_thumbnail/*'
                          OR thumbnail_route GLOB '/static/*')
-                    ORDER BY relative_path LIMIT 1
+                    ORDER BY COALESCE(thumbnail_route, '') IN ('', :default, :video_default), relative_path LIMIT 1
                     """, params,
                 ).fetchone()
                 for row, route in ((owner, reference), (fallback, fallback["thumbnail_route"] if fallback else None)):
@@ -678,6 +685,19 @@ def update_missing_thumbnails(base_dir: Optional[str] = None, force: bool = Fals
         "errors": errors,
         "db_path": os.path.abspath(ITEM_DB_PATH),
     }
+
+
+def local_video_source_urls() -> list[tuple[str, str]]:
+    """Read source URLs saved before the Catalog projected them."""
+    index = Path(ITEM_DB_PATH).resolve()
+    if not index.is_file():
+        return []
+    try:
+        with closing(sqlite3.connect(index.as_uri() + '?mode=ro', uri=True)) as conn:
+            return conn.execute("SELECT item_id,source_url FROM items WHERE item_type='video' AND source_url<>''").fetchall()
+    except sqlite3.OperationalError:
+        # The local index may be unavailable or predate the sidecar source_url column.
+        return []
 
 
 def fetch_items(limit: int = 500, offset: int = 0) -> Dict[str, object]:

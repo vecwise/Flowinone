@@ -10,7 +10,7 @@ from urllib.parse import quote
 from sqlalchemy import text
 
 from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle_catalog_source, get_eagle_catalog_folders
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 from .query import _json
 from .eagle_library import EagleLibraryService
@@ -475,6 +475,7 @@ class EagleSyncMixin:
                     "Eagle returned an unstable item order; the next run will restart safely"
                 )
             album_count = sync_albums(self, conn, folders=folders, library=source_signature,
+                                      library_path=locked_source.get("path"),
                                       scan_id=cursor["scan_id"], full_rescan=cursor["mode"] == "full")
             deleted = conn.execute(
                 text(

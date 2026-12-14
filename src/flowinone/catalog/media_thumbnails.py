@@ -1,4 +1,4 @@
-"""Bounded background generation for missing Gallery image covers."""
+"""Generate cached covers for local and Eagle media."""
 
 from contextlib import closing
 from hashlib import sha256
@@ -7,18 +7,21 @@ import os
 from pathlib import Path
 import sqlite3
 from stat import S_ISREG
+import subprocess
 from tempfile import NamedTemporaryFile
+from threading import BoundedSemaphore
 
 from PIL import Image, ImageOps
 
 from src.file_handler.paths import IMAGE_EXTENSIONS
 from src.file_handler.thumbnails.images import MAX_IMAGE_EDGE, WEBP_QUALITY
 from src.flowinone.paths import data_dir
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 JOB_TYPE = 'catalog_image_thumbnail'
-ALBUM_ORIGINAL_MAX_BYTES = 256 * 1024
-ALBUM_ORIGINAL_MAX_EDGE = 1600
+COVER_ORIGINAL_MAX_BYTES = 256 * 1024
+COVER_ORIGINAL_MAX_EDGE = 1600
+_video_cover_slots = BoundedSemaphore(2)
 
 
 def image_fingerprint(source: Path) -> str | None:
@@ -40,13 +43,13 @@ def generated_image_cover(source, fingerprint):
     return data_dir() / 'thumbnails' / 'items' / 'images' / key[:2] / f'{key}-{fingerprint}.webp'
 
 
-def is_small_album_original(source: Path) -> bool:
+def is_small_cover_original(source: Path) -> bool:
     """Check the file size and image header without decoding pixels."""
     try:
-        if source.stat().st_size > ALBUM_ORIGINAL_MAX_BYTES:
+        if source.stat().st_size > COVER_ORIGINAL_MAX_BYTES:
             return False
         with Image.open(source) as image:
-            return max(image.size) <= ALBUM_ORIGINAL_MAX_EDGE
+            return max(image.size) <= COVER_ORIGINAL_MAX_EDGE
     except (OSError, ValueError, Image.DecompressionBombError):
         return False
 
@@ -124,3 +127,39 @@ def generate_image_cover(payload):
                 old.unlink(missing_ok=True)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def video_cover(source: Path, cache_root: Path) -> Path | None:
+    fingerprint = image_fingerprint(source)
+    if not fingerprint:
+        return None
+    key = _source_key(source)
+    target = cache_root / 'videos' / key[:2] / f'{key}-{fingerprint}.jpg'
+    if not target.resolve().is_relative_to(cache_root):
+        return None
+    if target.is_file():
+        return target
+    # Bound the number of concurrent decoders during a cold Gallery load.
+    with _video_cover_slots:
+        if target.is_file():
+            return target
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=target.parent, suffix='.jpg', delete=False) as handle:
+                temporary = Path(handle.name)
+            try:
+                subprocess.run([
+                    'ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '1',
+                    '-protocol_whitelist', 'file', '-i', str(source),
+                    '-map', '0:V:0', '-frames:v', '1', '-an', '-vf',
+                    f'scale=w=min(iw\\,{MAX_IMAGE_EDGE}):h=min(ih\\,{MAX_IMAGE_EDGE}):force_original_aspect_ratio=decrease',
+                    '-filter_threads', '1', '-threads', '1', '-q:v', '3', str(temporary),
+                ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
+                if not temporary.stat().st_size or image_fingerprint(source) != fingerprint:
+                    return None
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return target

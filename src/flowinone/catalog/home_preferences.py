@@ -6,7 +6,7 @@ from sqlalchemy import text
 from .collections import Collection, get_collection
 from .modes import normalize_mode
 from .smart_collections import SmartCollectionService
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 
 class HomePreferenceService:

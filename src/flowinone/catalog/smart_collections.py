@@ -9,7 +9,7 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 from .collections import Collection
 from .modes import normalize_mode
 from .query import CatalogQuery, CATALOG_SOURCES, CATALOG_FILTER_KEYS, _normalize_tag

@@ -300,6 +300,7 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
                     ('/navigator/?source=local&mode=non-h', '[data-navigator-item]', '套用篩選')]:
                 page.goto(base + path + ('&' if '?' in path else '?') + 'ui=' + ui, wait_until='networkidle')
                 if path.startswith('/navigator/'):
+                    page.locator('.catalog-result-options > summary').click()
                     page.locator('.navigator-advanced > summary').click()
                 picker = page.locator('[data-country-filter]')
                 summary = picker.locator('summary')
@@ -326,6 +327,7 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
                 assert params['country_mode'] == ['any']
                 page.reload(wait_until='networkidle')
                 if path.startswith('/navigator/'):
+                    page.locator('.catalog-result-options > summary').click()
                     page.locator('.navigator-advanced > summary').click()
                 summary.click()
                 assert picker.locator('input:checked').count() == 2
@@ -334,6 +336,7 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
                 page.wait_for_load_state('networkidle')
                 assert page.locator(count_selector).count() == 1
                 if path.startswith('/navigator/'):
+                    page.locator('.catalog-result-options > summary').click()
                     page.locator('.navigator-advanced > summary').click()
                 summary.click()
                 picker.get_by_role('button', name='清空選擇').click()

@@ -1,16 +1,15 @@
 document.addEventListener('DOMContentLoaded', () => {
   const tools = document.querySelector('[data-thumbnail-tools]');
-  if (!tools) return;
   let cards = Array.from(document.querySelectorAll('[data-thumbnail-id]'));
   let pageIds = [...new Set(cards.map(card => card.dataset.thumbnailId))];
-  const scope = tools.querySelector('[data-thumbnail-scope]');
-  const batchButton = tools.querySelector('[data-thumbnail-batch]');
-  const runRegion = tools.querySelector('[data-thumbnail-run]');
-  const statusRegion = document.getElementById('thumbnailSyncStatus');
-  const progress = tools.querySelector('[data-thumbnail-progress]');
-  const results = tools.querySelector('[data-thumbnail-results]');
-  const resultSummary = tools.querySelector('[data-thumbnail-result-summary]');
-  const resultList = tools.querySelector('[data-thumbnail-result-list]');
+  const scope = tools?.querySelector('[data-thumbnail-scope]');
+  const batchButton = tools?.querySelector('[data-thumbnail-batch]');
+  const runRegion = tools?.querySelector('[data-thumbnail-run]');
+  const statusRegion = document.getElementById(tools ? 'thumbnailSyncStatus' : 'navigator-action-status');
+  const progress = tools?.querySelector('[data-thumbnail-progress]');
+  const results = tools?.querySelector('[data-thumbnail-results]');
+  const resultSummary = tools?.querySelector('[data-thumbnail-result-summary]');
+  const resultList = tools?.querySelector('[data-thumbnail-result-list]');
   const busy = new Set(['queued', 'fetching']);
   const autoPending = new Set(cards.filter(card => busy.has(card.dataset.thumbnailStatus)).map(card => card.dataset.thumbnailId));
   document.addEventListener('flowinone:items-added', () => {
@@ -100,11 +99,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function render() {
     const working = submitting || active();
+    document.querySelectorAll('[data-thumbnail-retry]').forEach(button => { button.disabled = Boolean(working); });
+    if (!tools) return;
     tools.hidden = !(pageIds.length || tools.dataset.chromePage === 'true' || run);
     tools.setAttribute('aria-busy', String(Boolean(working)));
     batchButton.disabled = Boolean(working || (scope.value === 'page' && !pageIds.length));
     scope.disabled = Boolean(working);
-    document.querySelectorAll('[data-thumbnail-retry]').forEach(button => { button.disabled = Boolean(working); });
     if (!run) return;
     runRegion.hidden = false;
     const total = run.items.length;
@@ -173,14 +173,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   async function start(url, payload) {
     if (submitting || active()) return;
-    tools.open = true;
+    if (tools) tools.open = true;
     submitting = true;
     pollError = false;
     render();
-    runRegion.hidden = false;
-    progress.hidden = true;
-    results.hidden = true;
-    statusRegion.textContent = '正在排入縮圖重爬工作…';
+    if (tools) {
+      runRegion.hidden = false;
+      progress.hidden = true;
+      results.hidden = true;
+      statusRegion.textContent = '正在排入縮圖重爬工作…';
+    }
     try {
       const response = await jsonRequest(url, {method: 'POST', body: JSON.stringify(payload)});
       run = {started: Date.now(), items: response.items || []};
@@ -190,7 +192,7 @@ document.addEventListener('DOMContentLoaded', () => {
       // Keep a failed request distinct from a completed background run.
       run = null;
       try { window.localStorage.removeItem(storageKey); } catch (_) { /* Optional persistence. */ }
-      statusRegion.textContent = `無法排入重爬工作：${error.message}。請稍後再試。`;
+      if (statusRegion) statusRegion.textContent = `無法排入重爬工作：${error.message}。請稍後再試。`;
     } finally {
       submitting = false;
       render();
@@ -198,11 +200,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  batchButton.addEventListener('click', () => start('/api/bookmark-thumbnails/retry', {
+  batchButton?.addEventListener('click', () => start('/api/bookmark-thumbnails/retry', {
     scope: scope.value,
     ...(scope.value === 'page' ? {ids: pageIds} : {}),
   }));
-  scope.addEventListener('change', render);
+  scope?.addEventListener('change', render);
   document.addEventListener('click', event => {
     const button = event.target.closest('[data-thumbnail-retry]');
     if (!button) return;
@@ -210,7 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
     start('/api/bookmark-thumbnails/enqueue', {ids: [button.dataset.thumbnailRetry], force: true});
   });
 
-  try {
+  if (tools) try {
     const saved = JSON.parse(window.localStorage.getItem(storageKey));
     if (saved && Number.isFinite(saved.started) && Date.now() - saved.started < 86400000 &&
         Array.isArray(saved.items) && saved.items.length <= 10000 &&

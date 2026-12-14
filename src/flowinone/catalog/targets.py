@@ -28,10 +28,12 @@ class BrowseTarget:
     @classmethod
     def parse(cls, value: str) -> "BrowseTarget":
         kind, separator, reference = str(value).partition(":")
-        if not separator or kind not in {"collection", "tag", "person", "performer", "eagle_folder", "eagle_tree", "local_folder"} or not reference:
+        if not separator or kind not in {"collection", "tag", "person", "performer", "eagle_folder", "eagle_tree", "local_folder", "face_group"} or not reference:
             raise ValueError("不支援的瀏覽入口。")
         if len(value) > 1000 or any(ord(char) < 32 for char in value):
             raise ValueError("瀏覽入口格式不正確。")
+        if kind == 'face_group' and not re.fullmatch(r'[0-9a-f]{32}', reference):
+            raise ValueError('同群相簿入口格式不正確。')
         if kind == 'local_folder':
             from .folders import local_reference
             root, path = local_reference(reference)
@@ -100,6 +102,8 @@ class BrowseTargetService:
 
     def describe(self, value: str) -> dict:
         target = BrowseTarget.parse(value)
+        if target.kind == 'face_group':
+            return {'kind': target.kind, 'target': target.key, 'label': '同一位主角候選', 'prefix': '同群相簿'}
         if target.kind == 'collection':
             from .collections import get_collection
             collection = get_collection(target.reference, self.database)
@@ -147,6 +151,13 @@ class BrowseTargetService:
             return collection_predicate(target.reference, sources=sources,
                                         eagle_allowed=eagle_allowed, archive=archive, database=self.database)
         params = {"target_id": target.reference}
+        if target.kind == 'face_group':
+            if not eagle_allowed or 'eagle' not in sources:
+                return '0=1', {}
+            params['face_library'] = self.eagle_library()
+            return ("""i.item_type='album' AND i.id IN (
+                SELECT album_id FROM catalog_album_face_profiles
+                WHERE library=:face_library AND group_id=:target_id)""", params)
         if target.kind == "performer":
             return ("""EXISTS (SELECT 1 FROM item_people ip WHERE ip.catalog_item_id=i.id
                 AND ip.person_id=:target_id AND ip.source='user')""", params)

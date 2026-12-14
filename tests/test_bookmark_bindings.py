@@ -134,6 +134,24 @@ def test_url_change_keeps_ids_and_resource_projection_and_import_do_not_duplicat
         assert conn.execute(text("SELECT COUNT(*) FROM bookmark_url_history")).scalar() == 1
 
 
+def test_single_resource_refresh_keeps_shared_bindings_and_other_items(seeded):
+    seed = seeded(("https://example.org/shared", "https://example.org/shared", "https://example.org/other"))
+    apply(seed)
+    other = seed.baseline["bookmarks"][2]
+    catalog = CatalogService(seed.db)
+    before = catalog.get(other["catalog_id"])
+    seed.service.update_resource(seed.rid, {"title": "Revised title"})
+    assert catalog.get(seed.cid)["title"] == "Revised title"
+    assert catalog.get(other["catalog_id"]) == before
+    with seed.db.engine.connect() as conn:
+        assert conn.exec_driver_sql(
+            "SELECT count(*) FROM bookmark_bindings WHERE resource_id=? AND catalog_item_id=?",
+            (seed.rid, seed.cid),
+        ).scalar_one() == 2
+    assert seed.sync.sync(("resources",))["resources"]["status"] == "complete"
+    assert catalog.get(seed.cid)["title"] == "Revised title"
+
+
 def test_shared_row_divergence_holds_then_converges_without_splitting(seeded):
     seed = seeded(("https://example.com/old", "https://example.com/old"))
     apply(seed)
@@ -687,6 +705,10 @@ def test_mirror_replaying_same_snapshot_keeps_resource_revision(seeded, monkeypa
 
 @pytest.mark.parametrize('title,url,mode,expected', [
     ('AI Reviews Machine Learning', '', 'non-h', ('機器學習',)),
+    ('示例藝名', '', 'h', ('示例藝名',)),
+    ('示例藝名', '', 'non-h', ()),
+    ('示例系列', '', 'non-h', ('系列:示例系列',)),
+    ('sampleartist', '', 'non-h', ()),
     ('Chair Design', 'https://calendar.google.com.example.org/?q=python', 'non-h', ()),
     ('情感投資的秘密', '', 'non-h', ()),
     ('出國留學 · AI翻譯', '', 'h', ()),

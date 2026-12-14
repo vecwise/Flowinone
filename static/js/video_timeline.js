@@ -14,6 +14,7 @@
   const canvas = tooltip.querySelector('canvas');
   const context = canvas.getContext('2d');
   const play = controls.querySelector('[data-video-play-toggle]');
+  const stagePlay = stage.querySelector('[data-video-stage-play]');
   const mute = controls.querySelector('[data-video-mute-toggle]');
   const volume = controls.querySelector('.video-player-volume');
   const fullscreen = controls.querySelector('[data-video-fullscreen-toggle]');
@@ -70,6 +71,7 @@
     play.title = `${label} (K／空白鍵)`;
     play.querySelector('[data-play-icon]').toggleAttribute('hidden', !paused);
     play.querySelector('[data-pause-icon]').toggleAttribute('hidden', paused);
+    stagePlay.hidden = !paused || Boolean(video.error);
     showControls();
   }
 
@@ -302,6 +304,10 @@
   });
 
   play.addEventListener('click', togglePlay);
+  stagePlay.addEventListener('click', () => {
+    stage.focus({preventScroll: true});
+    togglePlay();
+  });
   video.addEventListener('click', () => {
     stage.focus({preventScroll: true});
     togglePlay();

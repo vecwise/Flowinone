@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = fs.readFileSync(new URL('../../static/js/ui_switcher.js', import.meta.url), 'utf8');
+const source = fs.readFileSync(new URL('../../static/js/legacy_urls.js', import.meta.url), 'utf8');
 
-test('resume links preserve the chosen appearance and original Collection return', () => {
+test('resume links preserve the legacy parameter and original Collection return', () => {
   const {api} = setup();
   const value = api.withUI('/catalog/items/one/resume/?return_to=%2Fnavigator%2F%3Ftarget%3Dcollection%253Atopic', 'workbench', 'http://localhost/');
   const url = new URL(value, 'http://localhost/');
@@ -25,8 +25,6 @@ function element(tagName, attrs = {}, dataset = {}) {
 }
 
 function setup(href = 'http://localhost/navigator/?source=local&source=eagle&tags=A&tags=B&cursor=opaque&seed=42&context=ctx#item-one') {
-  const select = {value: 'baseline', selectedOptions: [{textContent: 'Test UI'}],
-    addEventListener(name, handler) { this[name] = handler; }};
   const root = {
     documentElement: {dataset: {ui: 'baseline'}}, body: {},
     share: {value: 'http://localhost/navigator/views/saved/?tags=A&tags=B'},
@@ -38,9 +36,8 @@ function setup(href = 'http://localhost/navigator/?source=local&source=eagle&tag
       element('FORM', {method: 'post', action: '/api/catalog/saved-searches'}),
       element('FORM', {method: 'dialog'}), element('FORM')],
     querySelectorAll(selector) {
-      return ({'a[href]': this.links, form: this.forms, '[data-ui-select]': [select], '[data-context-share-url]': [this.share]})[selector] || [];
+      return ({'a[href]': this.links, form: this.forms, '[data-context-share-url]': [this.share]})[selector] || [];
     },
-    querySelector: (selector) => selector === '[data-ui-select]' ? select : null,
     createElement: () => ({}),
     addEventListener(name, handler) { this[name] = handler; },
   };
@@ -51,14 +48,14 @@ function setup(href = 'http://localhost/navigator/?source=local&source=eagle&tag
     addEventListener(name, handler) { this[name] = handler; },
   };
   vm.runInNewContext(source, {window, URL});
-  return {window, root, select, api: window.FlowinoneUI};
+  return {window, root, api: window.FlowinoneUI};
 }
 
-test('switching preserves repeated filters, cursor, seed, context and selected-item anchor', () => {
-  const {window, root, select} = setup();
-  select.value = 'workbench'; select.change();
+test('legacy URL normalization preserves repeated filters, cursor, seed, context and selected-item anchor', () => {
+  const {window, root, api} = setup();
+  api.controller.apply('workbench');
   const url = new URL(window.location.href);
-  assert.equal(root.documentElement.dataset.ui, 'workbench');
+  assert.equal(root.documentElement.dataset.ui, 'baseline');
   assert.deepEqual(url.searchParams.getAll('source'), ['local', 'eagle']);
   assert.deepEqual(url.searchParams.getAll('tags'), ['A', 'B']);
   assert.equal(url.searchParams.get('cursor'), 'opaque');
@@ -75,7 +72,7 @@ test('switching preserves repeated filters, cursor, seed, context and selected-i
   assert.equal(new URL(root.share.value).pathname, '/navigator/views/saved/');
 });
 
-test('normal navigation follows the selected UI while fixed A/B links and APIs stay independent', () => {
+test('normal navigation follows the legacy parameter while fixed links and APIs stay independent', () => {
   const {window, root, api} = setup();
   api.controller.apply('workbench');
   const destination = new URL(root.links[0].getAttribute('href'), window.location.href);
@@ -101,22 +98,14 @@ test('UI URL decoration excludes files, download routes, APIs and off-origin URL
     assert.equal(api.withUI(value, 'workbench', 'http://localhost/navigator/'), value);
   }
   for (const value of ['/navigator/', '/navigator/views/id/', '/resources/id/versions/', '/image/a.jpg',
-    '/video/a.mp4', '/EAGLE_folder/id/', '/EAGLE_image/id/', '/catalog/duplicate-review/', '/route-guide/', '/ui-lab/']) {
+    '/video/a.mp4', '/EAGLE_folder/id/', '/EAGLE_image/id/', '/catalog/duplicate-review/', '/route-guide/']) {
     assert.equal(new URL(api.withUI(value, 'workbench', 'http://localhost/'), 'http://localhost').searchParams.get('ui'), 'workbench');
   }
 });
 
-test('entering Lab from baseline captures the live query and anchor without requiring a UI preference', () => {
-  const {root} = setup();
-  const link = element('A', {href: '/ui-lab/', 'data-ui-lab-entry': ''});
-  root.click({target: {closest: () => link}});
-  const lab = new URL(link.getAttribute('href'), 'http://localhost/');
-  const previous = new URL(lab.searchParams.get('return_to'), 'http://localhost/');
-  assert.deepEqual(previous.searchParams.getAll('tags'), ['A', 'B']);
-  assert.equal(previous.hash, '#item-one');
-  assert.equal(lab.searchParams.has('ui'), false);
+test('removed lab no longer decorates URLs', () => {
+  assert.equal(setup().api.isPagePath('/ui-lab/'), false);
 });
-
 
 test('retired reader UI normalizes to baseline while preserving filters and nested return anchor', () => {
   const {window, root, api} = setup('http://localhost/navigator/?ui=reader&q=design&source=local&source=eagle&tags=A&tags=B&seed=42#item-one');
@@ -164,7 +153,7 @@ test('smart collection navigation follows appearance changes without decorating 
   assert.equal(api.withUI(action, 'workbench', 'http://localhost'), action);
 });
 
-test('preference management tabs and Lab return follow the current appearance', () => {
+test('preference management tabs and nested return follow the legacy parameter', () => {
   const {window, root, api} = setup('http://localhost/library/preferences/?profile_mode=music&page=2&ui=baseline#feedback');
   const tab = element('A', {href: '/library/preferences/?profile_mode=h&page=2&ui=baseline#feedback'});
   root.links.push(tab);
@@ -174,9 +163,9 @@ test('preference management tabs and Lab return follow the current appearance', 
   assert.equal(target.searchParams.get('profile_mode'), 'h');
   assert.equal(target.searchParams.get('page'), '2');
   assert.equal(target.hash, '#feedback');
-  const lab = new URL('/ui-lab/', window.location.href);
-  lab.searchParams.set('return_to', '/library/preferences/?profile_mode=music&page=2&ui=baseline#feedback');
-  const decorated = new URL(api.withUI(lab.pathname + lab.search, 'workbench', window.location.href), window.location.href);
+  const settings = new URL('/library/', window.location.href);
+  settings.searchParams.set('return_to', '/library/preferences/?profile_mode=music&page=2&ui=baseline#feedback');
+  const decorated = new URL(api.withUI(settings.pathname + settings.search, 'workbench', window.location.href), window.location.href);
   const returned = new URL(decorated.searchParams.get('return_to'), window.location.href);
   assert.equal(returned.searchParams.get('ui'), 'workbench');
   assert.equal(returned.searchParams.get('profile_mode'), 'music');

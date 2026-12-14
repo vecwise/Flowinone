@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 
 from .canonical import hash_text
 from .database import ResourceDatabase
-from .models import ProcessingJob, new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
+from .models import ProcessingJob
 
 
+DEFAULT_LEASE_SECONDS = 180
 DEFAULT_JOB_PRIORITIES = {
     "fetch_metadata": 10,
     "download_thumbnail": 20,
@@ -143,23 +145,25 @@ class JobQueue:
             payload["payload"] = {}
         return payload
 
-    def claim(self, owner: str, limit: int = 1, lease_seconds: int = 180) -> list[dict]:
+    def claim(self, owner: str, limit: int = 1, lease_seconds: int = DEFAULT_LEASE_SECONDS) -> list[dict]:
         """Atomically claim ready jobs, including expired leases."""
         if limit <= 0:
             return []
-        now = datetime.now(timezone.utc).replace(microsecond=0)
-        now_text = now.isoformat()
+        now_text = utc_now_text()
         with self.database.engine.connect() as conn:
             if conn.exec_driver_sql(
                 f"SELECT 1 FROM processing_jobs WHERE {_CLAIMABLE} LIMIT 1",
                 (now_text, now_text),
             ).scalar() is None:
                 return []
-        lease_until = (now + timedelta(seconds=max(30, lease_seconds))).isoformat()
         with self.database.raw_write_connection() as raw:
             try:
                 cursor = raw.cursor()
                 cursor.execute("BEGIN IMMEDIATE")
+                # A wait for another writer must not consume the new lease.
+                now = datetime.now(timezone.utc).replace(microsecond=0)
+                now_text = now.isoformat()
+                lease_until = (now + timedelta(seconds=max(30, lease_seconds))).isoformat()
                 rows = cursor.execute(
                     f"""
                     SELECT * FROM processing_jobs
@@ -196,26 +200,46 @@ class JobQueue:
                 raw.rollback()
                 raise
 
-    def complete(self, job_id: str) -> None:
-        now = utc_now_text()
-        with self.database.session(write=True) as session:
-            job = session.get(ProcessingJob, job_id)
-            if job is None:
-                return
-            job.status = "complete"
-            job.finished_at = now
-            job.updated_at = now
-            job.lease_owner = None
-            job.lease_expires_at = None
-            job.error_message = None
+    @staticmethod
+    def _owned(job_id: str, owner: str, now: str):
+        return (
+            (ProcessingJob.id == job_id)
+            & (ProcessingJob.status == "running")
+            & (ProcessingJob.lease_owner == owner)
+            & (ProcessingJob.lease_expires_at > now)
+        )
 
-    def fail(self, job_id: str, error: str) -> str:
-        """Apply bounded exponential backoff and return the resulting status."""
+    def renew(self, conn, jobs: Iterable[dict]) -> None:
+        """Extend live claims in the heartbeat transaction, never revive expired ones."""
         now = datetime.now(timezone.utc).replace(microsecond=0)
+        until = (now + timedelta(seconds=DEFAULT_LEASE_SECONDS)).isoformat()
+        for job in jobs:
+            conn.execute(
+                update(ProcessingJob)
+                .where(self._owned(job["id"], job["lease_owner"], now.isoformat()))
+                .values(lease_expires_at=until)
+            )
+
+    def complete(self, job_id: str, *, owner: str) -> bool:
+        with self.database.write_transaction() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            now = utc_now_text()
+            result = conn.execute(
+                update(ProcessingJob)
+                .where(self._owned(job_id, owner, now))
+                .values(status="complete", finished_at=now, updated_at=now,
+                        lease_owner=None, lease_expires_at=None, error_message=None)
+            )
+            return result.rowcount == 1
+
+    def fail(self, job_id: str, error: str, *, owner: str) -> str:
+        """Check ownership and apply backoff under the same SQLite write lock."""
         with self.database.session(write=True) as session:
-            job = session.get(ProcessingJob, job_id)
+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+            now = datetime.now(timezone.utc).replace(microsecond=0)
+            job = session.scalar(select(ProcessingJob).where(self._owned(job_id, owner, now.isoformat())))
             if job is None:
-                return "missing"
+                return "lost"
             job.attempts += 1
             job.error_message = (error or "Unknown processing error")[:2000]
             job.lease_owner = None

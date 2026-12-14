@@ -15,7 +15,7 @@ from src.flowinone.resource_library.service import ResourceService
 
 
 @pytest.fixture
-def readers(tmp_path, monkeypatch):
+def readers(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags", lambda: {
         "eagle": True, "chrome": False, "youtube": False, "db": True,
     })
@@ -107,14 +107,13 @@ def test_all_readers_match_preview_candidates_and_reasons(readers, path, rebuilt
     assert "Do not bypass filters" not in soup.get_text()
 
 
-def test_source_cookie_and_named_target_constrain_every_detail(readers):
+def test_return_url_sources_and_named_target_constrain_every_detail(readers):
     client, db, anchor, resource, ids, filters = readers
-    client.set_cookie("flowinone_browse_sources", "eagle")
-    root = "/navigator/?" + urlencode(filters + [("source", "local")])
+    root = "/navigator/?" + urlencode(filters + [("source", "eagle")])
     for path in ("/image/anchor.jpg", resource["detail_url"]):
-        _, cards = recommendations(client.get(path, query_string={"return_to": root}))
+        soup, cards = recommendations(client.get(path, query_string={"return_to": root}))
         assert set(cards) == {ids["eagle-match"]}
-    client.delete_cookie("flowinone_browse_sources")
+        assert [node["value"] for node in soup.select('.search-container [name=source]')] == ["eagle"]
     with db.engine.connect() as conn:
         from sqlalchemy import text
         tag_id = conn.execute(text("SELECT id FROM catalog_tags WHERE normalized_name='other'")).scalar_one()
@@ -162,7 +161,7 @@ def test_media_reader_places_one_subject_before_metadata_and_recommendations(rea
     assert soup.select_one(".side-rail") is None
     if kind == "video":
         assert soup.select_one(".video-reading-tags a")
-        assert page.data.index(b'video-reading-header') < page.data.index(b'media-reading-stage')
+        assert soup.select_one('.media-reading-stage ~ .video-reading-header + .media-reading-info')
         assert "播放後會自動保存時間" not in soup.get_text()
     else:
         assert soup.select_one(".media-reading-group a")

@@ -39,7 +39,10 @@ def test_catalog_original_media_are_distinct_from_thumbnails_and_range_capable(c
     client, media = continuous_client
     soup = BeautifulSoup(client.get('/navigator/?source=local&view=continuous&names=show&sort=page_order').data, 'html.parser')
     assert soup.select_one('[data-gallery-view="list"][data-gallery-names="show"]')
-    assert soup.select_one('[data-gallery-view-option="list"]').get_text() == '連續'
+    one_column = soup.select_one('[data-gallery-columns-option="1"]')
+    assert one_column['aria-label'] == '1 欄（連續閱讀）'
+    assert one_column['aria-pressed'] == 'true'
+    assert {button['data-gallery-view-option'] for button in soup.select('[data-gallery-view-option][disabled]')} == {'grid', 'masonry'}
     image = soup.select_one('[data-continuous-media] img')
     video = soup.select_one('[data-continuous-media] video')
     assert image['data-media-src'] != soup.select_one('.gallery-card-media img')['src']

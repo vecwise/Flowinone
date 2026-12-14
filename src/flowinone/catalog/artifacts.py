@@ -9,7 +9,7 @@ from typing import Any, Protocol
 from sqlalchemy import text
 
 from src.flowinone.resource_library.database import ResourceDatabase
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 from .browse import CatalogService
 

@@ -28,8 +28,6 @@ def test_album_resume_lands_in_later_batch_and_returns_to_collection(albums):
     reading.save(book,query,member_id=pages[79]['id'],context=query)
     other=ReadingService(ResourceDatabase(db.path,migrate=False))
     assert other.get(book)['position']==80
-    client.set_cookie('flowinone_browse_sources','eagle')
-    client.set_cookie('flowinone_browse_mode','non-h')
     response=client.get(f'/catalog/items/{book}/resume/')
     target=urlsplit(response.location)
     args=parse_qs(target.query)
@@ -68,13 +66,11 @@ def test_progress_resume_and_next_preserve_collection_batch_cursor(albums):
     cursor=reading.catalog.list(query,include_facets=False)['next_cursor']
     assert cursor
     context=replace(query,cursor=cursor)
-    client.set_cookie('flowinone_browse_sources','eagle')
-    client.set_cookie('flowinone_browse_mode','non-h')
     response=client.post(f'/api/catalog/items/{book}/progress',json={
         'member_id':pages[79]['id'],'query':query.public_dict(),'context':context.public_dict()})
     assert response.status_code==200
     assert json.loads(reading.get(book)['context_json'])['cursor']==cursor
-    for suffix in ('','?'+urlencode({'return_to':'/navigator/?'+urlencode({'target':query.target,'cursor':cursor})})):
+    for suffix in ('','?'+urlencode({'return_to':'/navigator/?'+urlencode({'target':query.target,'cursor':cursor,'source':'eagle'})})):
         destination=client.get(f'/catalog/items/{book}/resume/'+suffix).location
         back=parse_qs(urlsplit(destination).query)['return_to'][0]
         assert parse_qs(urlsplit(back).query)['cursor']==[cursor]
@@ -100,7 +96,6 @@ def test_video_api_validates_time_and_rejects_stale_writes(albums):
     _,client,db,reading,query,_,_=book_data(albums)
     with db.engine.connect() as conn:
         video=conn.execute(text("SELECT catalog_item_id FROM catalog_origins WHERE source_key='video'")).scalar()
-    client.set_cookie('flowinone_browse_sources','eagle');client.set_cookie('flowinone_browse_mode','non-h')
     endpoint=f'/api/catalog/items/{video}/progress'
     now=int(time.time()*1000)
     data={'position':30,'duration':60,'query':query.public_dict(),'observed_at':now}
@@ -110,8 +105,7 @@ def test_video_api_validates_time_and_rejects_stale_writes(albums):
     for position in (-1,61,float('nan')):
         assert client.post(endpoint,json={**data,'position':position}).status_code==400
     assert client.post(endpoint,json=data,headers={'Origin':'https://elsewhere.test'}).status_code==403
-    client.set_cookie('flowinone_browse_sources','local')
-    assert client.post(endpoint,json=data).status_code==404
+    assert client.post(endpoint,json={**data,'query': {**data['query'], 'sources': ['local']}}).status_code==404
 
 
 def test_home_continuation_is_live_and_does_not_change_content_revision(albums):
@@ -119,8 +113,6 @@ def test_home_continuation_is_live_and_does_not_change_content_revision(albums):
     before=reading.catalog._browse_cache_context(query)
     reading.save(book,query,member_id=pages[9]['id'],context=query)
     assert reading.catalog._browse_cache_context(query)==before
-    client.set_cookie('flowinone_browse_sources','eagle')
-    page=BeautifulSoup(client.get('/home/non-h/').data,'html.parser')
+    page=BeautifulSoup(client.get('/home/non-h/?source=eagle').data,'html.parser')
     assert '續看第 10 頁' in page.select_one('#home-reading').find_parent('section').text
-    client.set_cookie('flowinone_browse_sources','local')
-    assert '續看第 10 頁' not in client.get('/home/non-h/').get_data(as_text=True)
+    assert '續看第 10 頁' not in client.get('/home/non-h/?source=local').get_data(as_text=True)

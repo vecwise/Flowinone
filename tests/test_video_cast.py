@@ -200,6 +200,7 @@ def test_video_cast_editor_with_mouse_and_keyboard(cast_library, width):
             expect = playwright.expect
             page.goto(f'{base}/watch/{ids["first"]}/?mode=non-h', wait_until="domcontentloaded")
             metadata = page.locator('.video-metadata > summary')
+            metadata.click()
             expect(page.get_by_text("尚未確認")).to_be_visible()
             metadata.press("Enter")
             expect(page.get_by_text("尚未確認")).to_be_hidden()
@@ -212,6 +213,7 @@ def test_video_cast_editor_with_mouse_and_keyboard(cast_library, width):
             expect(page.get_by_role("link", name="巡演林", exact=True)).to_be_visible()
 
             page.goto(f'{base}/watch/{ids["second"]}/?mode=non-h', wait_until="domcontentloaded")
+            metadata.press("Enter")
             page.get_by_role("link", name="編輯演員").press("Enter")
             picker = page.get_by_label("現有演員", exact=True)
             picker.select_option(index=1)

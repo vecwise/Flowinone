@@ -313,9 +313,8 @@ class HomeDiscoveryService:
             origin_ref=origins.get(selected)
             # Legacy canonical thumbnails carry no origin provenance. Borrow
             # them only when the item has exactly one source kind.
-            if origin_ref:
-                refs[item['id']]=origin_ref
-            elif set(origins)=={selected} and item.get('thumbnail_ref') and not item.get('thumbnail_is_fallback'):
+            if ((origin_ref or set(origins)=={selected}) and item.get('thumbnail_ref')
+                    and not item.get('thumbnail_is_fallback')):
                 refs[item['id']]=item['thumbnail_ref']
         return {entry['key']:[{'id':item,'url':refs[item]} for item in entry['sample_ids'] if item in refs]
                 for entry in entries}

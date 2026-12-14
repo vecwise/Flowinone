@@ -1,0 +1,34 @@
+<div class="gallery-results-heading catalog-quick-bar channel-filter-bar {{ 'video-filter-bar' if video_browse else 'mixed-filter-bar' if mixed_browse else 'album-filter-bar' }}">
+  {% if mixed_browse %}
+  <nav class="catalog-quick-nav" aria-label="收藏類型">
+    {% for key, label, url in media_tabs %}
+    <a href="{{ url }}"{% if query.media == key %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  {% else %}
+  <nav class="catalog-quick-nav" aria-label="常用瀏覽範圍">
+    <a href="{{ quick_filter_urls.all }}"{% if not query.favorite and not query.unviewed %} aria-current="true"{% endif %}>{{ '全部影片' if video_browse else '全部圖集' }}</a>
+    <a href="{{ quick_filter_urls.toggle_unviewed }}"{% if query.unviewed %} aria-current="true"{% endif %}
+       aria-label="{{ '取消尚未瀏覽條件' if query.unviewed else '只看尚未瀏覽' }}">未看</a>
+    <a href="{{ quick_filter_urls.toggle_favorites }}"{% if query.favorite %} aria-current="true"{% endif %}
+       aria-label="{{ '取消只看最愛' if query.favorite else '只看我的最愛' }}">最愛</a>
+  </nav>
+  {% endif %}
+  {% if not nav_entry or nav_entry.show_sources %}<details class="channel-source-filter compact-menu{% if video_browse %} video-source-filter{% endif %}">
+    <summary>{{ source_summary }}</summary>
+    <div class="compact-menu-panel">
+      {% include 'components/_catalog_source_shortcuts.html' %}
+    </div>
+  </details>{% endif %}
+  {% if video_browse %}<details class="video-duration-filter compact-menu">
+    <summary>{{ video_duration_presets|selectattr('active')|map(attribute='label')|first|default('自訂片長') }}</summary>
+    <nav class="compact-menu-panel video-duration-filters" aria-label="影片片長">
+      {% for preset in video_duration_presets %}
+      <a href="{{ preset.url }}"{% if preset.active %} aria-current="true"{% endif %}>{{ preset.label }}</a>
+      {% endfor %}
+    </nav>
+  </details>{% endif %}
+  {% if not nav_entry or nav_entry.show_sort %}{% include 'components/_catalog_sort.html' %}{% endif %}
+  {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
+  <h2 id="navigator-results-heading" data-fragment-part="total">{{ '正在計算筆數…' if browse.total is none else '{:,}'.format(browse.total) ~ (' 部影片' if video_browse else ' 個項目' if mixed_browse else ' 本圖集') }}</h2>
+</div>

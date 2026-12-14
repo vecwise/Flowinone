@@ -1,11 +1,23 @@
-<details class="compact-menu catalog-result-options">
-  <summary>更多</summary>
+<details class="compact-menu catalog-result-options"{% if not query %} data-grid-options{% endif %}>
+  <summary>{{ '檢視選項' if video_browse or masonry_browse else '更多' }}</summary>
   <div class="compact-menu-panel">
+    {% if video_browse or masonry_browse %}
+    {% include 'components/_browse_view_switch.html' %}
+    {% include 'components/_gallery_columns.html' %}
+    {% include 'components/_catalog_topics.html' %}
+    {% endif %}
+    {% if masonry_browse %}
+    {% if mixed_browse %}
+    {% include 'components/_catalog_quick_nav.html' %}
+    {% include 'components/_catalog_media_select.html' %}
+    {% include 'components/_search_syntax.html' %}
+    {% endif %}
+    {% include 'components/_catalog_advanced_filters.html' %}
+    {% endif %}
     {% if album_detail %}
       {% include 'components/_catalog_sort.html' %}
       {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
     {% endif %}
-    {% if not album_detail %}{% include 'components/_gallery_columns.html' %}{% endif %}
     {% include 'components/_gallery_names.html' %}
     <label class="browse-shape-control" for="browse-shape">縮圖比例
       <select id="browse-shape" data-gallery-shape-option>
@@ -13,9 +25,13 @@
       </select>
     </label>
     <span class="browse-media-hint" data-gallery-shape-hint role="status"></span>
+    {% if nav_entry and query and not query.album_reading %}
+    {% include 'components/_navigation_capture.html' %}
+    {% endif %}
+    {% if query %}
     {% include 'components/_thumbnail_tools.html' %}
     <div class="catalog-menu-actions">
-      <button type="submit" form="navigator-sort-form" name="reverse" value="{{ '0' if query.reverse else '1' }}" data-catalog-reverse aria-pressed="{{ 'true' if query.reverse else 'false' }}">反向排序</button>
+      {% if not nav_entry or nav_entry.show_sort %}<button type="submit" form="navigator-sort-form" name="reverse" value="{{ '0' if query.reverse else '1' }}" data-catalog-reverse aria-pressed="{{ 'true' if query.reverse else 'false' }}">反向排序</button>{% endif %}
       {# For normal sort submissions without JS, preserve reverse after the submit button's value. #}
       {% if query.reverse %}<input form="navigator-sort-form" type="hidden" name="reverse" value="1">{% endif %}
       <button type="button" data-command-palette-open>快速開啟 ⌘ K</button>
@@ -30,5 +46,6 @@
       </div>
       <span data-context-copy-status role="status"></span>
     </div>
+    {% endif %}
   </div>
 </details>

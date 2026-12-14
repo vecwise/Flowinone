@@ -1,0 +1,38 @@
+{% set side_channel = browse_channel if browse_channel in browse_media_channels else none %}
+{% set sidebar_url = request.full_path.rstrip('?') if request.endpoint == 'catalog.navigator_page' and not collection and not album_detail else url_for('catalog.navigator_page', mode=browse_mode, channel=side_channel, source=browse_explicit_sources) %}
+<div id="sidebar-shade" hidden></div>
+<aside id="app-sidebar" aria-label="側欄" data-sidebar-url="{{ sidebar_url }}" data-folder-id="{{ request.view_args.get('eagle_folder_id', '') }}"
+  {% if request.endpoint == 'local.view_both' %}data-folder-key="local_folder:{{ request.args.get('src', 'external') }}:{{ request.view_args.folder_path }}"
+  {% elif request.endpoint == 'chrome.view_chrome_folder' and metadata.folders %}data-folder-key="bookmarks:{{ metadata.folders|map(attribute='name')|join(' / ') }}"{% endif %}>
+  <div class="side-head">
+    {% if management is defined %}
+    <button type="button" data-side-tab="manage" aria-pressed="true">設定管理</button>
+    <button type="button" data-side-tab="library" aria-pressed="false">收藏資料夾</button>
+    {% else %}<strong>收藏資料夾</strong>{% endif %}
+    <button type="button" data-side-pin class="shell-icon" title="固定側欄" aria-label="固定側欄">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 3 7 7-3 1-4 5-1 4-9-9 4-1 5-4zM9 15l-6 6"/></svg>
+    </button>
+  </div>
+  {% if management is defined %}<div class="side-scroll" data-side-panel="manage">{% include 'components/_management_nav.html' %}</div>{% endif %}
+  <div class="side-scroll" data-side-panel="library"{% if management is defined %} hidden{% endif %}>
+    {% if feature_flags.eagle %}
+    <div class="side-links"><a href="{{ url_for('eagle.list_all_eagle_folder') }}"{% if request.blueprint == 'eagle' and not viewing %} aria-current="page"{% endif %}>Eagle 管理</a></div>
+    {% endif %}
+    <div data-side-tree>{% if workbench_nav %}{% include 'components/_workbench_sidebar.html' %}{% endif %}</div>
+    <div class="side-links">
+      <a href="{{ url_for('catalog.collection_directory', mode=browse_mode, source=browse_explicit_sources) }}">智慧集合</a>
+      {% if feature_flags.chrome %}<a href="{{ url_for('chrome.view_chrome_root', mode=browse_mode) }}">Chrome 書籤</a>{% endif %}
+      {% if feature_flags.db %}<a href="{{ url_for('local.view_source_folders', mode=browse_mode) }}">本機資料夾</a>{% endif %}
+    </div>
+    {% if (query is defined and query.album_reading) or request.endpoint not in ['catalog.navigator_page','catalog.collection_home','catalog.collection_directory','local.content_library','local.collection_overview'] %}
+    <details class="side-sources"><summary>瀏覽來源</summary>{% include 'components/_browse_sources.html' %}</details>
+    {% endif %}
+  </div>
+  <div role="separator" tabindex="0" aria-label="側欄寬度" aria-valuemin="200" aria-valuemax="360" aria-orientation="vertical" id="side-resize"></div>
+</aside>
+<div id="folder-actions" hidden>
+  <button type="button" data-folder-action="open">開啟資料夾</button>
+  <button type="button" data-folder-action="pin">釘選資料夾</button>
+  <button type="button" data-folder-action="copy">複製資料夾路徑</button>
+  <a data-ui-fixed data-folder-action="eagle">在 Eagle 中開啟</a>
+</div>

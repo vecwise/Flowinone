@@ -19,7 +19,7 @@
 .collection-card-copy > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
 .collection-card h3, .collection-card p { min-width: 0; overflow-wrap: anywhere; }
 .collection-card-copy > div > svg { flex-shrink: 0; }
-.collection-card h3 { margin: 0; font-size: 1.2rem; }
+.collection-card h3 { margin: 0; font-size: 1.2rem; font-weight: normal; }
 .collection-card p { margin: 8px 0 10px; color: var(--fo-muted-text); line-height: 1.7; }
 .collection-card small { color: var(--fo-muted-text); font-size: .78rem; }
 .collection-card:hover h3 { color: var(--fo-primary); text-decoration: underline; text-underline-offset: 4px; }
@@ -31,15 +31,9 @@
 .collection-intro > p { margin: 4px 0 0; max-width: 70ch; color: var(--fo-muted-text); overflow-wrap: anywhere; }
 .collection-rules { flex: none; }
 .collection-rules p { margin: 0; font-size: .85rem; line-height: 1.65; }
-html[data-ui="workbench"] .app-nav.collection-nav .nav-links { flex: 1; }
-html[data-ui="workbench"] .collection-browse { grid-template-columns: minmax(0, 1fr); }
-html[data-ui="workbench"] .collection-browse > .browse-controls,
-html[data-ui="workbench"] .collection-browse > .browse-content { grid-column: 1; }
-html[data-ui="workbench"] .collection-browse > .browse-controls { display: block; }
-html[data-ui="workbench"] .collection-browse .catalog-toolbar { padding: 0; border: 0; }
 .collection-browse .catalog-quick-bar { padding: 8px 0; }
 .collection-search-label { margin-inline-end: 4px; font-size: .9rem; font-weight: 650; white-space: nowrap; }
-html[data-ui] .collection-browse .gallery-results-heading { align-items: center; flex-wrap: wrap; padding-top: 0; }
+html[data-ui] .collection-browse .gallery-results-heading { position: relative; align-items: center; flex-wrap: wrap; padding-top: 0; }
 .collection-browse .gallery-results-heading .collection-results-count { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-size: 1rem; }
 .collection-results-count span { color: var(--fo-muted-text); font-size: .875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 html[data-ui] .collection-browse .browse-display-controls { flex-shrink: 1; }
@@ -49,6 +43,7 @@ html[data-ui] .collection-browse .catalog-media-select select {
   border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); font: inherit; font-size: .85rem;
 }
 .collection-browse .navigator-advanced > summary { min-height: 36px; }
+.collection-browse .browse-display-controls > .navigator-advanced { position: static; }
 .collection-browse .navigator-advanced > .catalog-filter-panel { max-height: min(440px, calc(100vh - 480px)); }
 .collection-sort-label { margin-inline-start: 6px; color: var(--fo-muted-text); font-size: .85rem; white-space: nowrap; }
 html[data-ui] .collection-browse .catalog-context { gap: 6px 8px; min-height: 32px; margin-bottom: 12px; }

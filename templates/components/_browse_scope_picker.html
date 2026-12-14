@@ -1,0 +1,9 @@
+{% set scope_id = 'media-browse-scope' if browse_channel in browse_media_channels else 'navigator-browse-scope' %}
+<div id="{{ scope_id }}" class="media-scope-picker" role="group" aria-labelledby="{{ scope_id }}-label">
+  <span id="{{ scope_id }}-label">範圍</span>
+  <span class="media-scope-options">
+    {% for key, label in browse_scope_options %}
+    <button type="submit" name="mode" value="{{ key }}" form="browse-mode-form" aria-pressed="{{ 'true' if browse_mode == key else 'false' }}"{% if browse_mode == key %} disabled{% endif %}>{{ label }}</button>
+    {% endfor %}
+  </span>
+</div>

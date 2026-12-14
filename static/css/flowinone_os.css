@@ -557,6 +557,7 @@ button[data-favorite-url][aria-busy="true"] { cursor: progress; }
     overflow: hidden;
     color: var(--fo-text);
     font-size: 0.88rem;
+    font-weight: normal;
     line-height: 1.3;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -780,6 +781,10 @@ button[data-favorite-url][aria-busy="true"] { cursor: progress; }
     min-width: 260px;
 }
 
+.local-item-table tbody :is(.table-title-cell strong, .meta-chip, .tag-chip, .status-chip) {
+    font-weight: normal;
+}
+
 .thumb-sm {
     width: 64px;
     height: 48px;
@@ -935,3 +940,33 @@ button[data-favorite-url][aria-busy="true"] { cursor: progress; }
     cursor: not-allowed;
     opacity: 0.65;
 }
+
+/* Album and video actions share a compact desktop toolbar. */
+.media-tools.action-row { gap: 6px; }
+.media-tools .action-button {
+    min-height: 34px;
+    padding: 0 13px;
+    gap: 6px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--fo-surface-2);
+    color: var(--fo-text);
+    font-size: .84rem;
+    font-weight: 550;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.media-tools .action-button svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.media-tools .action-button.media-origin { background: transparent; color: var(--fo-muted-text); padding-inline: 9px; gap: 2px; }
+.media-tools .action-button:hover { background: var(--fo-muted); color: var(--fo-text); }
+.media-tools .favorite-button[aria-pressed="true"] { background: var(--fo-accent-soft); color: var(--fo-accent); }
+.media-tools .favorite-button[aria-pressed="true"] svg { fill: currentColor; }
+.media-tools .action-button:focus-visible { outline: 2px solid var(--fo-ring); outline-offset: 3px; }

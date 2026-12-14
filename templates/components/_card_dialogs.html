@@ -1,0 +1,20 @@
+<dialog class="card-dialog" data-card-dialog aria-labelledby="card-dialog-title">
+  <header><h2 id="card-dialog-title"></h2><form method="dialog"><button aria-label="關閉" autofocus>×</button></form></header>
+  <div data-card-content></div>
+</dialog>
+<div class="card-notice" role="status" hidden><span></span><button type="button" hidden>復原</button></div>
+{% if eagle_management and eagle_management.id %}
+<dialog class="card-dialog trash-dialog" data-trash-dialog aria-labelledby="trash-title" aria-describedby="trash-effect">
+  <form method="post" action="{{ url_for('eagle.trash_item', eagle_folder_id=eagle_management.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h2 id="trash-title">移至 Eagle 垃圾桶？</h2>
+    <div class="trash-target"><img alt=""><strong></strong></div>
+    <p id="trash-effect" role="status"></p>
+    <footer>
+      <button type="button" class="action-button" autofocus>取消</button>
+      <button type="submit" class="action-button" disabled>移至垃圾桶</button>
+    </footer>
+  </form>
+</dialog>
+{% endif %}
+<script defer src="{{ url_for('static', filename='js/card_actions.js') }}"></script>

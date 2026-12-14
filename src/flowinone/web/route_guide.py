@@ -12,7 +12,6 @@ from src.flowinone import config
 from src.flowinone.catalog.bookmark_archive import origin_archive_sql
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.media import media_category_sql
-from src.flowinone.catalog.modes import ModeService
 from src.flowinone.catalog.query import CatalogQuery
 
 from .browse_modes import current_mode
@@ -24,7 +23,6 @@ def _examples(database, flags):
     examples = {}
     sources = [source for source in current_sources() if source != 'eagle' or flags.get('eagle')]
     mode = current_mode()
-    mode_clause, mode_params = ModeService(database).predicate(mode)
     catalog = CatalogService(database, eagle_allowed=None if "eagle" in sources else False)
     with database.engine.connect() as connection:
         inventory_id = connection.execute(text("SELECT i.id FROM catalog_items i WHERE EXISTS(SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id) LIMIT 1")).scalar()
@@ -35,34 +33,38 @@ def _examples(database, flags):
         )).scalar()
         if topic_key:
             examples['topic_collection'] = {'key': topic_key}
-        album_id = connection.execute(text(f"""
-            SELECT i.id FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
+        album = connection.execute(text(f"""
+            SELECT i.id, i.browse_mode FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
             WHERE i.is_deleted=0 AND COALESCE(us.hidden,0)=0 AND ({media_category_sql(reviewed=True)})='album'
-              AND {mode_clause} AND EXISTS (
+              AND EXISTS (
                 SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0
                 AND o.source_kind IN (SELECT value FROM json_each(:album_sources))
                 AND {origin_archive_sql('o')})
-            LIMIT 1
-        """), {**mode_params, 'album_sources': json.dumps(sources)}).scalar()
-        if album_id:
-            examples["album"] = {"item_id": album_id}
+            ORDER BY i.browse_mode=:preferred DESC LIMIT 1
+        """), {'preferred': mode, 'album_sources': json.dumps(sources)}).first()
+        if album:
+            examples["album"] = {"item_id": album.id, "mode": album.browse_mode}
         if sources:
-            query = CatalogQuery.create(channel="video", mode=mode, sources=sources)
+            query = CatalogQuery.create(channel="video", sources=sources)
             membership, params = catalog.membership_query(query)
-            video_id = connection.execute(text(f"SELECT id FROM ({membership}) LIMIT 1"), params).scalar()
-            if video_id:
-                examples["video"] = {"item_id": video_id, "mode": mode}
+            video = connection.execute(text(f"""
+                SELECT i.id, i.browse_mode FROM ({membership}) visible JOIN catalog_items i ON i.id=visible.id
+                ORDER BY i.browse_mode=:preferred DESC LIMIT 1
+            """), {**params, "preferred": mode}).first()
+            if video:
+                examples["video"] = {"item_id": video.id, "mode": video.browse_mode}
         for source in ("local", "eagle"):
             for kind in ("image", "video"):
                 rows = connection.execute(text(
-                    "SELECT o.source_key,o.source_path,o.detail_uri FROM catalog_origins o "
+                    "SELECT o.source_key,o.source_path,o.detail_uri,i.browse_mode FROM catalog_origins o "
                     "JOIN catalog_items i ON i.id=o.catalog_item_id "
                     "WHERE o.source_kind=:source AND i.item_type=:kind "
                     "AND o.stale=0 AND i.is_deleted=0 ORDER BY o.last_seen_at DESC LIMIT 20"
                 ), {"source": source, "kind": kind}).mappings()
                 for row in rows:
+                    context = {"mode": row["browse_mode"]} if row["browse_mode"] == "h" else {}
                     if source == "eagle":
-                        examples[f"eagle_{kind}"] = {"item_id": row["source_key"]}
+                        examples[f"eagle_{kind}"] = {"item_id": row["source_key"], **context}
                         break
                     target = urlsplit(row["detail_uri"] or "")
                     src = parse_qs(target.query).get("src", ["external"])[0]
@@ -75,7 +77,7 @@ def _examples(database, flags):
                     if not candidate.is_relative_to(base) or not candidate.is_file():
                         continue
                     relative = candidate.relative_to(base).as_posix()
-                    examples[f"local_{kind}"] = {f"{kind}_path": relative, "src": src}
+                    examples[f"local_{kind}"] = {f"{kind}_path": relative, "src": src, **context}
                     if candidate.parent != base:
                         examples.setdefault("local_folder", {
                             "folder_path": candidate.parent.relative_to(base).as_posix(), "src": src,
@@ -191,7 +193,8 @@ def build_route_guide(database):
               sample="inventory_item"),
         entry("local.source_management", "來源與同步", "manage.html"),
         entry('catalog.classification_settings', '分類欄位與網站對應', 'manage.html'),
-        entry('catalog.mode_settings', '瀏覽模式與規則', 'manage.html'),
+        entry('catalog.navigation_settings', '導覽列設定', 'manage.html'),
+        entry('catalog.mode_settings', '來源分類規則', 'manage.html'),
         entry('catalog.preference_settings', '偏好管理', 'manage.html'),
         entry('catalog.media_review', '媒體待確認', 'manage.html'),
         entry("catalog.album_credit_review", "圖集署名待確認", "manage.html"),
@@ -205,7 +208,6 @@ def build_route_guide(database):
         entry("resource_library.resource_index", "新增與匯入", "manage.html"),
         entry("local.view_item_db", "本機索引", "manage.html", feature="db"),
         entry("local.route_guide", "頁面測試導覽（本頁）", "manage.html"),
-        entry("local.ui_lab", "UI Lab 風格比較", "manage.html", note="並排比較 2 套桌面 UI 的瀏覽、詳情與管理頁。"),
         entry("catalog.duplicate_review_page", "重複圖片檢閱", "manage.html"),
     ]
     legacy = [

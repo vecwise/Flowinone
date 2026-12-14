@@ -1,0 +1,28 @@
+<header class="gallery-hero ui-page-header eagle-header">
+  <nav class="eagle-tabs" aria-label="EAGLE 管理">
+    <strong>EAGLE 管理</strong>
+    {% for link in browse.links %}<a href="{{ link.url|ui_href }}"{% if request.path == link.url.split('?')[0] %} aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}
+  </nav>
+  {% if eagle_management.id %}
+  <nav class="eagle-path" aria-label="管理路徑">
+    {% for crumb in eagle_management.crumbs %}<a href="{{ crumb.url|ui_href }}">{{ crumb.name }}</a><span aria-hidden="true">›</span>{% endfor %}
+    <strong aria-current="page">{{ browse.heading }}</strong>
+  </nav>
+  {% endif %}
+  <div class="eagle-title">
+    {% if eagle_management.id %}<a href="{{ eagle_management.crumbs[-1].url|ui_href }}" class="action-button">↑ 上一層</a>{% endif %}
+    <h1>{{ browse.heading }}</h1>
+    {% if eagle_management.children and (browse['items'] or browse.next_url) %}<a href="#navigator-results-heading">跳到檔案 ↓</a>{% endif %}
+    {% if eagle_management.album_url %}<a class="action-button primary" data-open-album href="{{ eagle_management.album_url|ui_href }}">開啟圖集 ↗</a>{% endif %}
+    {% if eagle_management.id %}
+    <details class="compact-menu">
+      <summary>資料夾操作</summary>
+      <div class="compact-menu-panel">
+        <button type="button" data-copy-folder="{{ eagle_management.id }}">複製資料夾 ID</button>
+        <button type="button" data-copy-folder="{{ eagle_management.path }}">複製資料夾路徑</button>
+        <span role="status" data-copy-result></span>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+</header>

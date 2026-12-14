@@ -29,10 +29,12 @@ def feedback_library(tmp_path, monkeypatch):
         for mode in ['music', 'h', 'non-h']:
             for number in range(2):
                 key = f'{mode}-{number}'
-                ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind='local',
+                ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key,
+                    source_kind='bookmarks' if mode == 'music' else 'local',
                     source_key=key, title=f'{mode} 收藏 {number} ' + ('很長的標題與線索' * 12 if number else 'Ambient sketch'),
                     item_type='web_page', original_url='https://example.test/' + key,
-                    tags=(('synth' if number else 'ambient', 'manual'),), metadata={'browse_mode': mode},
+                    tags=(('synth' if number else 'ambient', 'manual'),),
+                    metadata={'folder_path': 'Music'} if mode == 'music' else {'browse_mode': mode},
                     captured_at=f'2026-10-0{number+1}')
     CatalogService.mark_browse_data_changed(db)
     service = PreferenceService(db)
@@ -59,13 +61,12 @@ def profile(db, mode):
         return load_profile(conn, mode)
 
 
-def test_history_is_separate_from_global_mode_and_source_cookies(feedback_library):
+def test_history_is_separate_from_browse_mode_and_sources(feedback_library):
     app, db, ids = feedback_library
     client = app.test_client()
     client.set_cookie('flowinone_browse_mode', 'non-h')
-    client.set_cookie('flowinone_browse_sources', 'resources')
-    page = parsed(client, 'music', ui='workbench')
-    assert page.select_one('.nav-links [aria-current=page]').get_text() == '管理收藏'
+    page = parsed(client, 'music', ui='workbench', source='resources')
+    assert page.select_one('a.app-settings[aria-current=page]')['aria-label'] == '設定與管理'
     assert page.select_one('.mode-tabs [aria-current=page]').get_text() == '偏好管理'
     assert page.select_one('.preference-mode-tabs [aria-current=page]').get_text(' ', strip=True) == 'music 2 筆'
     assert {row['data-feedback-item'] for row in page.select('[data-feedback-item]')} == {ids['music-0'], ids['music-1']}
@@ -85,7 +86,7 @@ def test_cancel_reaches_feedback_no_longer_visible_in_browse(feedback_library, s
             conn.execute(text("INSERT INTO item_user_state(catalog_item_id,hidden,updated_at) VALUES(:id,1,'2026-10-22T00:00:00Z')"), {'id': item})
         elif state == 'moved':
             conn.execute(text('UPDATE catalog_origins SET metadata_json=:metadata WHERE catalog_item_id=:id'),
-                         {'id': item, 'metadata': json.dumps({'browse_mode': 'h'})})
+                         {'id': item, 'metadata': json.dumps({'folder_path': 'hin'})})
         elif state == 'removed':
             conn.execute(text('UPDATE catalog_items SET is_deleted=1 WHERE id=:id'), {'id': item})
         else:
@@ -113,7 +114,8 @@ def test_reset_clears_only_selected_mode_and_preserves_collection_state(feedback
     catalog.record_event(item, 'open')
     service = PreferenceService(db)
     other = {key: profile(db, key).revision for key in ['music', 'h', 'non-h'] if key != mode}
-    old_page = catalog.list(CatalogQuery.create(mode=mode, sources=['local'], sort='personalized', limit=1))
+    sources = ['bookmarks' if mode == 'music' else 'local']
+    old_page = catalog.list(CatalogQuery.create(mode=mode, sources=sources, sort='personalized', limit=1))
     client = app.test_client()
     page = parsed(client, mode)
     data = {**form_data(page), 'confirm_mode': mode}
@@ -122,9 +124,9 @@ def test_reset_clears_only_selected_mode_and_preserves_collection_state(feedback
     assert service.feedback_page(mode)['total'] == 0 and profile(db, mode).count == 0
     assert {key: profile(db, key).revision for key in other} == other
     with pytest.raises(PreferenceChanged):
-        catalog.list(CatalogQuery.create(mode=mode, sources=['local'], sort='personalized', limit=1, cursor=old_page['next_cursor']))
-    assert [i['id'] for i in catalog.list(CatalogQuery.create(mode=mode, sources=['local'], sort='personalized'))['items']] == [
-        i['id'] for i in catalog.list(CatalogQuery.create(mode=mode, sources=['local'], sort='recently_added'))['items']]
+        catalog.list(CatalogQuery.create(mode=mode, sources=sources, sort='personalized', limit=1, cursor=old_page['next_cursor']))
+    assert [i['id'] for i in catalog.list(CatalogQuery.create(mode=mode, sources=sources, sort='personalized'))['items']] == [
+        i['id'] for i in catalog.list(CatalogQuery.create(mode=mode, sources=sources, sort='recently_added'))['items']]
     with db.engine.connect() as conn:
         assert conn.execute(text('SELECT favorite,open_count FROM item_user_state WHERE catalog_item_id=:id'), {'id': item}).one() == (1, 1)
         assert conn.execute(text('SELECT COUNT(*) FROM catalog_items')).scalar() == 6
@@ -153,7 +155,7 @@ def test_other_mode_changes_do_not_block_cancel_and_same_item_keeps_other_mode_v
     service = PreferenceService(db)
     with db.write_transaction() as conn:
         conn.execute(text('UPDATE catalog_origins SET metadata_json=:metadata WHERE catalog_item_id=:id'),
-                     {'id': ids['music-0'], 'metadata': json.dumps({'browse_mode': 'h'})})
+                     {'id': ids['music-0'], 'metadata': json.dumps({'folder_path': 'hin'})})
     CatalogService.mark_browse_data_changed(db)
     service.set_feedback(ids['music-0'], 'h', 'dislike')
     client = app.test_client(); page = parsed(client)
@@ -183,8 +185,8 @@ def test_bounded_pagination_can_cancel_final_row_and_clamp_page(feedback_library
     app, db, ids = feedback_library
     with db.write_transaction() as conn:
         for number in range(49):
-            item = CatalogSyncService(db)._upsert(conn, identity_key=f'extra-{number}', source_kind='local',
-                source_key=f'extra-{number}', title=f'Extra {number}', item_type='web_page', metadata={'browse_mode': 'music'})
+            item = CatalogSyncService(db)._upsert(conn, identity_key=f'extra-{number}', source_kind='bookmarks',
+                source_key=f'extra-{number}', title=f'Extra {number}', item_type='web_page', metadata={'folder_path': 'Music'})
             conn.execute(text('INSERT INTO catalog_preference_feedback VALUES(:mode,:id,1,:features,:date)'),
                          {'mode': 'music', 'id': item, 'features': '{"tags":[],"words":[]}', 'date': '2026-10-22T00:00:00Z'})
     client = app.test_client(); first = parsed(client)

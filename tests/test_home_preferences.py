@@ -71,8 +71,7 @@ def test_snapshots_survive_revisions_and_remain_empty_when_no_members(discovery_
 
 def test_csrf_validation_and_safe_return_urls(discovery_library):
     _,client,db,ids=discovery_library
-    client.set_cookie('flowinone_browse_mode','h');client.set_cookie('flowinone_browse_sources','eagle')
-    entry=topic(db);url='/library/collections/'+entry.key+'/home/'
+    entry=topic(db);url='/library/collections/'+entry.key+'/home/?mode=h&source=eagle'
     assert client.post(url,data={'action':'pin'}).status_code==403
     page=BeautifulSoup(client.get(url).data,'html.parser')
     token=page.select_one('input[name="csrf_token"]')['value']
@@ -91,7 +90,6 @@ def test_csrf_validation_and_safe_return_urls(discovery_library):
 
 def test_recent_collection_visits_and_home_do_not_mutate_members(discovery_library):
     _,client,db,_=discovery_library
-    client.set_cookie('flowinone_browse_mode','h');client.set_cookie('flowinone_browse_sources','eagle')
     entry=topic(db)
     with db.engine.connect() as conn:
         before=conn.execute(text('SELECT count(*) FROM catalog_items')).scalar()
@@ -107,10 +105,9 @@ def test_recent_collection_visits_and_home_do_not_mutate_members(discovery_libra
 
 def test_duplicate_save_name_can_be_corrected_without_overwriting(discovery_library):
     _,client,db,_=discovery_library
-    client.set_cookie('flowinone_browse_mode','h');client.set_cookie('flowinone_browse_sources','eagle')
     entry=topic(db)
     original=SmartCollectionService(db).save(entry.label,'h','User choice',entry.rules)
-    url='/library/collections/'+entry.key+'/home/'
+    url='/library/collections/'+entry.key+'/home/?mode=h&source=eagle'
     token=BeautifulSoup(client.get(url).data,'html.parser').select_one('input[name="csrf_token"]')['value']
     result=client.post(url,data={'csrf_token':token,'action':'save','save_label':entry.label})
     assert result.status_code==400

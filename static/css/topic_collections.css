@@ -34,6 +34,7 @@
   background: var(--fo-surface-2);
 }
 .topic-collection-card strong, .topic-collection-card small, .topic-collection-count { display: block; }
+.topic-collection-card strong { font-weight: normal; }
 .topic-collection-count { margin-block: 2px; font-size: .82rem; font-variant-numeric: tabular-nums; }
 .topic-collection-card small { color: var(--fo-muted-text); line-height: 1.35; }
 .ui-detail-related .topic-collections { margin: 0; }

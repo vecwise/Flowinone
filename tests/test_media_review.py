@@ -248,8 +248,9 @@ def test_page_reuses_management_shows_links_reasons_and_persists_each_choice(lib
     app,db,service,items=library; client=app.test_client(); item=items[0]
     target,data=form(client,item['id'],'?ui='+ui)
     page=BeautifulSoup(client.get('/library/media-review/?ui='+ui).data,'html.parser')
-    assert page.select_one('.nav-links [aria-current=page]').text.strip()=='管理收藏'
+    assert page.select_one('a.app-settings[aria-current=page]')['aria-label'] == '設定與管理'
     assert page.select_one('.mode-tabs [aria-current=page]').text=='媒體待確認'
+    assert int(page.select_one('.mode-tabs [aria-current=page]')['data-count']) == service.page()['counts']['pending']
     assert not page.select('main img,main video')
     assert '<script>test</script>' in page.select_one('[data-media-review-item="'+item['id']+'"]').text
     link=page.select_one('[data-media-review-item="'+item['id']+'"] .media-review-original')
@@ -271,7 +272,6 @@ def test_page_reuses_management_shows_links_reasons_and_persists_each_choice(lib
 def test_security_validation_conflicts_and_cookies_do_not_hide_management_candidates(library):
     app,db,service,items=library; client=app.test_client(); item=items[0]
     client.set_cookie('flowinone_browse_mode','music')
-    client.set_cookie('flowinone_browse_sources','eagle')
     target,data=form(client,item['id'])
     assert client.post(target['action'],data={'item_id':item['id'],'decision':'video'}).status_code==403
     assert client.post(target['action'],data={**data,'decision':'video'},headers={'Origin':'https://attacker.example'}).status_code==403

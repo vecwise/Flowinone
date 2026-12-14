@@ -1,3 +1,4 @@
+{% set settings_url = request.full_path.rstrip('?') %}
 <section class="resource-surface classification-settings" aria-labelledby="classification-title">
   <h2 id="classification-title">分類欄位與網站對應</h2>
   <p>同一套欄位可用於單一項目與 album。網站對應會從保存的說明解析資料；人工覆寫優先。</p>
@@ -6,22 +7,22 @@
   <div class="classification-settings-grid">
     <section class="classification-aliases" id="classification-aliases" aria-labelledby="classification-alias-title">
       <h3 id="classification-alias-title">人物別名與同義標籤</h3>
-      <p>將不同寫法歸到同一名稱，讓搜尋、篩選與主題集合一起找到。對應套用至三個模式與所有來源；原文、標籤和人工欄位不會被改寫，移除對應即可恢復。</p>
-      <form method="post" class="classification-form" action="{{ url_for('catalog.classification_settings_update') }}#classification-aliases" data-alias-form>
+      <p>將不同寫法歸到同一名稱，讓搜尋、篩選與主題集合一起找到。對應套用至所有瀏覽模式與來源；原文、標籤和人工欄位不會被改寫，移除對應即可恢復。</p>
+      <form method="post" class="classification-form" action="{{ settings_url }}#classification-aliases" data-alias-form>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>整理類型<select name="alias_kind"><option value="tag">同義標籤</option><option value="people" {% if request.form.get('alias_kind')=='people' %}selected{% endif %}>人物／作者／音樂創作者別名</option></select></label>
         <label>別名或舊寫法<input name="alias_name" required maxlength="160" list="alias-existing-names" value="{{ request.form.get('alias_name','') }}" placeholder="填入需要歸併的名稱"></label>
         <label>正式顯示名稱<input name="canonical_name" required maxlength="160" list="alias-existing-names" value="{{ request.form.get('canonical_name','') }}" placeholder="填入保留的名稱"></label>
         <datalist id="alias-existing-names">{% for value in alias_choices.tag+alias_choices.people %}<option value="{{ value }}">{% endfor %}</datalist>
-        <p class="inventory-detail-note">先預覽目前模式／所選來源的作品數，再儲存對應。未命名人物與不確定的同名人物請保留分開。</p>
+        <p class="inventory-detail-note">先預覽所選來源的作品數，再儲存對應。未命名人物與不確定的同名人物請保留分開。</p>
         {% if alias_preview %}<div class="alias-preview" role="status"><strong>目前範圍預覽</strong><p>「{{ alias_preview.alias }}」{{ alias_preview.alias_count }} 筆，「{{ alias_preview.canonical }}」{{ alias_preview.canonical_count }} 筆；合併後 {{ alias_preview.combined_count }} 筆作品（重複只算一次）。</p><p>預覽沒有修改資料；儲存後會重新產生主題入口。</p></div>{% endif %}
         <div class="action-row"><button class="action-button" name="action" value="alias_preview" type="submit">預覽目前範圍</button><button class="action-button primary" name="action" value="alias_save" type="submit">儲存名稱對應</button></div>
       </form>
-      {% if alias_rows %}<div class="data-table-wrap"><table class="data-table"><caption>目前名稱對應（{{ alias_rows|length }} 筆）</caption><thead><tr><th>類型</th><th>別名</th><th>正式名稱</th><th>操作</th></tr></thead><tbody>{% for row in alias_rows %}<tr><td>{{ '標籤' if row.kind=='tag' else '人物' }}</td><td>{{ row.alias_label }}</td><td>{{ row.canonical_label }}</td><td><form method="post" action="{{ url_for('catalog.classification_settings_update') }}#classification-aliases"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="alias_delete"><input type="hidden" name="alias_kind" value="{{ row.kind }}"><input type="hidden" name="alias_name" value="{{ row.alias_normalized }}"><button class="action-button" type="submit" aria-label="移除 {{ row.alias_label }} 的名稱對應">移除對應</button></form></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="inventory-detail-note">尚無名稱對應。只合併你能確認是同一人物或同義題材的名稱。</p>{% endif %}
+      {% if alias_rows %}<div class="data-table-wrap"><table class="data-table"><caption>目前名稱對應（{{ alias_rows|length }} 筆）</caption><thead><tr><th>類型</th><th>別名</th><th>正式名稱</th><th>操作</th></tr></thead><tbody>{% for row in alias_rows %}<tr><td>{{ '標籤' if row.kind=='tag' else '人物' }}</td><td>{{ row.alias_label }}</td><td>{{ row.canonical_label }}</td><td><form method="post" action="{{ settings_url }}#classification-aliases"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="alias_delete"><input type="hidden" name="alias_kind" value="{{ row.kind }}"><input type="hidden" name="alias_name" value="{{ row.alias_normalized }}"><button class="action-button" type="submit" aria-label="移除 {{ row.alias_label }} 的名稱對應">移除對應</button></form></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="inventory-detail-note">尚無名稱對應。只合併你能確認是同一人物或同義題材的名稱。</p>{% endif %}
     </section>
     <section aria-labelledby="classification-fields-title">
       <h3 id="classification-fields-title">新增或重新命名欄位</h3>
-      <form method="post" class="classification-form" action="{{ url_for('catalog.classification_settings_update') }}">
+      <form method="post" class="classification-form" action="{{ settings_url }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="field">
         <label>欄位代號<input name="key" required pattern="[a-z][a-z0-9_]{0,63}" maxlength="64" placeholder="例如 series" value="{{ request.form.get('key','') }}"></label>
         <label>顯示名稱<input name="label" required maxlength="80" placeholder="例如 系列" value="{{ request.form.get('label','') }}"></label>
@@ -33,7 +34,7 @@
     </section>
     <section aria-labelledby="classification-mapping-title">
       <h3 id="classification-mapping-title">新增網站欄位對應</h3>
-      <form method="post" class="classification-form" action="{{ url_for('catalog.classification_settings_update') }}">
+      <form method="post" class="classification-form" action="{{ settings_url }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="mapping">
         <label>網站網域<input name="domain" required placeholder="example.com 或 *" value="{{ request.form.get('domain','') }}"></label>
         <label>網站原始欄位名稱<input name="source_label" required maxlength="80" placeholder="例如 出演者、metadata.actors" value="{{ request.form.get('source_label','') }}"></label>
@@ -46,7 +47,7 @@
   <h3>目前欄位</h3>
   <div class="data-table-wrap"><table class="data-table"><thead><tr><th>代號</th><th>名稱</th><th>類型</th><th>選項</th></tr></thead><tbody>{% for field in classification.fields %}<tr><td><code>{{ field.key }}</code></td><td>{{ field.label }}</td><td>{{ {'multi':'多選文字','text':'單一文字','select':'固定單選'}[field.kind] }}</td><td>{{ field.options|join('、') or '自由填寫' }}</td></tr>{% endfor %}</tbody></table></div>
   <details><summary>網站對應（{{ classification.mappings|length }} 筆）</summary>
-    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>網域</th><th>來源名稱</th><th>分類代號</th><th>操作</th></tr></thead><tbody>{% for mapping in classification.mappings %}<tr><td>{{ mapping.domain }}</td><td>{{ mapping.source_label }}</td><td>{{ mapping.field_key }}</td><td><form method="post" action="{{ url_for('catalog.classification_settings_update') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="delete_mapping"><input type="hidden" name="domain" value="{{ mapping.domain }}"><input type="hidden" name="source_label" value="{{ mapping.source_label }}"><button class="action-button" type="submit" aria-label="移除 {{ mapping.domain }} 的 {{ mapping.source_label }} 對應">移除對應</button></form></td></tr>{% endfor %}</tbody></table></div>
+    <div class="data-table-wrap"><table class="data-table"><thead><tr><th>網域</th><th>來源名稱</th><th>分類代號</th><th>操作</th></tr></thead><tbody>{% for mapping in classification.mappings %}<tr><td>{{ mapping.domain }}</td><td>{{ mapping.source_label }}</td><td>{{ mapping.field_key }}</td><td><form method="post" action="{{ settings_url }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="delete_mapping"><input type="hidden" name="domain" value="{{ mapping.domain }}"><input type="hidden" name="source_label" value="{{ mapping.source_label }}"><button class="action-button" type="submit" aria-label="移除 {{ mapping.domain }} 的 {{ mapping.source_label }} 對應">移除對應</button></form></td></tr>{% endfor %}</tbody></table></div>
   </details>
-  <form method="post" action="{{ url_for('catalog.classification_settings_update') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reparse"><p>首次升級後，可從既有 Eagle 索引建立分類；不需要連線 Eagle。下次同步也會解析更新的項目。</p><button class="action-button" type="submit">從保存原文重新解析</button></form>
+  <form method="post" action="{{ settings_url }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="reparse"><p>首次升級後，可從既有 Eagle 索引建立分類；不需要連線 Eagle。下次同步也會解析更新的項目。</p><button class="action-button" type="submit">從保存原文重新解析</button></form>
 </section>

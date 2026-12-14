@@ -58,7 +58,8 @@ def test_topic_collection_evidence_and_exclusion(tmp_path, monkeypatch):
     assert [entry['data-topic-collection'] for entry in topics_block.select('[data-topic-collection]')] == [
         key, 'topic-sleepwear',
     ]
-    assert topics_block.find_next_sibling()['id'] == 'related'
+    assert watch.select_one('.media-reading-content #related')
+    assert watch.select_one('.video-watch-layout + .topic-collections') is topics_block
     card = watch.select_one(f'[data-topic-collection="{key}"]')
     assert '5 部影片 · 1 本圖集' in card.get_text()
     assert card.img['src'] == '/static/collection_h.svg'
@@ -67,7 +68,6 @@ def test_topic_collection_evidence_and_exclusion(tmp_path, monkeypatch):
     assert result.status_code == 200 and '整理作品' in result.get_data(as_text=True)
     album_response = client.get(f'/albums/{album}/?mode=h')
     assert album_response.status_code == 200 and b'data-topic-collection="topic-outdoors"' in album_response.data
-    client.set_cookie('flowinone_browse_mode', 'h')
     image = client.get(f'/api/catalog/items/{pages[0]}?mode=h').get_json()
     assert image['topic_collections'][0]['reason'] == '所屬圖集收錄於此集合'
     assert client.get(f'/api/catalog/items/{pages[0]}?mode=h&source=bookmarks').status_code == 404

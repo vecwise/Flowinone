@@ -7,6 +7,7 @@ from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from card_menu_checks import check_card_menu
 from werkzeug.serving import make_server
 
 from src.flowinone.catalog.query import CatalogQuery
@@ -22,12 +23,12 @@ def assert_equal_video_grid(cards):
         return {left, top, width, height, coverHeight: cover.height};
     })""")
     for index, card in enumerate(boxes):
-        row, column = divmod(index, 4)
+        row, column = divmod(index, 5)
         first = boxes[0]
         assert card['height'] == pytest.approx(first['height'], abs=0.1)
         assert card['coverHeight'] == pytest.approx(card['width'] * 9 / 16, abs=0.1)
-        assert card['top'] == pytest.approx(first['top'] + row * (first['height'] + 12), abs=0.1)
-        assert card['left'] == pytest.approx(first['left'] + column * (first['width'] + 10), abs=0.1)
+        assert card['top'] == pytest.approx(first['top'] + row * (first['height'] + 22), abs=0.1)
+        assert card['left'] == pytest.approx(first['left'] + column * (first['width'] + 15), abs=0.1)
 
 
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
@@ -38,7 +39,7 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
     sync = CatalogSyncService(database)
     expected = []
     with database.write_transaction() as conn:
-        for index in range(38):
+        for index in range(50):
             key = f'trail-{index:02d}'
             title = f'Trail lesson {index:02d}'
             if index == 1:
@@ -86,7 +87,7 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
 
             page.route(lambda url: 'cursor=' in url and url.startswith(base + '/navigator/'), batch_request)
             page.route('**/catalog/items/*/video?*', lambda route: route.abort())
-            url = f'{base}/navigator/?channel=video&source=local&q=Trail&sort=title&limit=12&ui={ui}&resume_scroll=0'
+            url = f'{base}/navigator/?channel=video&source=local&q=Trail&sort=title&limit=16&ui={ui}&resume_scroll=0'
             page.goto(url, wait_until='domcontentloaded')
             cards = page.locator('.gallery-grid > .gallery-card')
             grid = page.locator('[data-gallery-view]')
@@ -115,10 +116,15 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
                     reply_to_batch(held.pop())
                 assert response.value.status == expected_status
 
-            expect(cards).to_have_count(12)
+            expect(cards).to_have_count(16)
+            expect(cards.first.locator('h3 a')).to_have_css('font-weight', '620')
             expect(grid).to_have_attribute('data-gallery-view', 'grid')
-            expect(grid).to_have_css('column-gap', '10px')
-            expect(grid).to_have_css('row-gap', '12px')
+            expect(grid).to_have_attribute('data-gallery-columns', '5')
+            expect(grid).to_have_css('column-gap', '15px')
+            expect(grid).to_have_css('row-gap', '22px')
+            assert_equal_video_grid(cards)
+            bar = page.locator('.video-filter-bar')
+            assert bar.evaluate("el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).flexWrap === 'nowrap'")
             expect(cards.locator('.reading-resume-link')).to_have_count(0)
             assert json.loads(cards.nth(0).locator('[data-reading-progress]').get_attribute('data-reading-progress'))['position'] == 25
             assert json.loads(cards.nth(1).locator('[data-reading-progress]').get_attribute('data-reading-progress'))['completed'] == 1
@@ -134,19 +140,28 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(review) / f'video-gallery-progress-{width}.png'))
 
+            options = page.locator('.video-results-title .catalog-result-options > summary')
+            options.click()
             masonry = page.get_by_role('button', name='瀑布流')
             masonry.click()
             expect(masonry).to_have_attribute('aria-pressed', 'true')
             expect(grid).to_have_css('grid-auto-rows', '4px')
-            expect(grid).to_have_css('column-gap', '10px')
-            expect(grid).to_have_css('row-gap', '12px')
+            expect(grid).to_have_css('column-gap', '15px')
+            expect(grid).to_have_css('row-gap', '9px')
             assert parse_qs(urlsplit(next_link.get_attribute('href')).query)['view'] == ['masonry']
             assert parse_qs(urlsplit(page.locator('[data-context-share-url]').input_value()).query)['view'] == ['masonry']
-            page.get_by_role('button', name='連續').press('Enter')
+            one_column = page.get_by_role('button', name='1 欄（連續閱讀）')
+            one_column.press('Enter')
             expect(grid).to_have_attribute('data-gallery-view', 'list')
-            page.get_by_role('button', name='網格').press('Enter')
+            expect(one_column).to_have_attribute('aria-pressed', 'true')
+            expect(masonry).to_be_disabled()
+            page.locator('[data-gallery-columns-option="5"]').press('Enter')
+            expect(grid).to_have_attribute('data-gallery-view', 'masonry')
+            expect(masonry).to_be_enabled()
+            grid_option = page.get_by_role('button', name='網格')
+            grid_option.press('Enter')
             expect(grid).to_have_attribute('data-gallery-view', 'grid')
-            expect(grid).to_have_css('row-gap', '12px')
+            expect(grid).to_have_css('row-gap', '22px')
             page.wait_for_function("!document.querySelector('.gallery-card').style.gridRowEnd")
             assert 'view' not in parse_qs(urlsplit(next_link.get_attribute('href')).query)
             assert_equal_video_grid(cards)
@@ -163,23 +178,26 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
             load_batch_with_end(expected_status=503)
             expect(status).to_have_text('載入失敗，按「載入下一批」重試。')
             assert len(attempts) == 1
-            expect(cards).to_have_count(12)
+            expect(cards).to_have_count(16)
             next_link.press('Enter')
-            expect(cards).to_have_count(24)
+            expect(cards).to_have_count(32)
             assert_equal_video_grid(cards)
-            expect(page.locator('#' + expected[12] + ' .gallery-card-media')).to_be_focused()
+            expect(page.locator('#' + expected[16] + ' .gallery-card-media')).to_be_focused()
             assert len(attempts) == 2
+            check_card_menu(page, cards.nth(16))
 
             load_batch_with_end()
-            expect(cards).to_have_count(36)
+            expect(cards).to_have_count(48)
             assert len(attempts) == 3
-            assert cards.evaluate_all('els => els.map(el => el.id)') == expected[:36]
+            assert cards.evaluate_all('els => els.map(el => el.id)') == expected[:48]
 
             target = page.locator('#' + expected[18] + ' .gallery-card-media')
             target.scroll_into_view_if_needed()
             offset = target.bounding_box()['y']
             target.press('Enter')
             page.wait_for_url('**/watch/**')
+            related_title = page.locator('#related .detail-recommendation h3').first
+            expect(related_title).to_have_css('font-weight', '600')
             back = page.get_by_role('link', name='返回影片列表')
             destination = urlsplit(back.get_attribute('href'))
             params = parse_qs(destination.query)
@@ -190,16 +208,17 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
             # If a replay request fails, a single manual retry should finish
             # the saved chain and still return to the same card.
             fail_next = width == 1280
-            settings = page.locator('.app-settings')
-            settings.locator('summary').click()
+            toggle = page.locator('#sidebar-toggle')
+            toggle.click()
+            expect(page.locator('#app-sidebar')).to_be_visible()
             page.keyboard.press('Escape')
-            expect(settings).to_have_js_property('open', False)
+            expect(toggle).to_have_attribute('aria-expanded', 'false')
             expect(back).to_be_visible()
             page.keyboard.press('Escape')
             if width == 1280:
                 expect(status).to_have_text('載入失敗，按「載入下一批」重試。')
                 next_link.press('Enter')
-            expect(cards).to_have_count(36)
+            expect(cards).to_have_count(48)
             expect(grid).to_have_attribute('data-gallery-view', 'grid')
             expect(target).to_be_focused()
             expect(target).to_have_attribute('title', '看到 1:10')
@@ -209,15 +228,16 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
                 arg=[expected[18], offset],
             )
             assert len(attempts) == (6 if width == 1280 else 5)
-            assert cards.evaluate_all('els => els.map(el => el.id)') == expected[:36]
+            assert cards.evaluate_all('els => els.map(el => el.id)') == expected[:48]
             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
 
             load_batch_with_end()
-            expect(cards).to_have_count(38)
+            expect(cards).to_have_count(50)
             expect(status).to_have_text('已全部載入')
             assert cards.evaluate_all('els => els.map(el => el.id)') == expected
 
             # Applying a fresh search must not reuse the previous batch chain.
+            options.click()
             masonry.press('Enter')
             page.locator('#navigator-q').fill('Trail lesson 00')
             page.locator('#navigator-q').press('Enter')

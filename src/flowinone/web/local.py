@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlencode, urlsplit
 
 import click
+from src.flowinone.web.browse_urls import safe_browse_return
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 
 from src.flowinone.config import DB_route_external, DB_route_internal
@@ -74,7 +75,11 @@ def _render_media_view(folder_path: str, source: str | None = None):
 
 @bp.get("/")
 def index():
-    return redirect(url_for("catalog.collection_home"))
+    from .browse_modes import MODE_LABELS
+    from .browse_sources import explicit_sources
+    mode = request.args.get("mode")
+    return redirect(url_for("catalog.collection_home", mode=mode if mode in MODE_LABELS else None,
+                            source=explicit_sources()))
 
 
 @bp.get("/library/sources/")
@@ -160,16 +165,24 @@ def collection_overview():
 
 @bp.get("/library/items/<item_id>/")
 def inventory_detail(item_id):
+    from src.flowinone.catalog.bookmark_media import bookmark_media_links
+    from src.flowinone.catalog.classification import ClassificationService
     from src.flowinone.catalog.inventory import SOURCE_LABELS, STATUS_LABELS
+    from .browse_modes import current_mode
     from .ui import ITEM_TYPE_LABELS
     try:
         item = _inventory_service().get(item_id)
     except LookupError:
         abort(404)
+    database = request_database()
     context = {"item": item, "source_labels": SOURCE_LABELS, "status_labels": STATUS_LABELS,
-               "item_type_labels": ITEM_TYPE_LABELS}
-    from src.flowinone.catalog.classification import ClassificationService
-    context['fields'] = ClassificationService(request_database()).settings()['fields']
+               "item_type_labels": ITEM_TYPE_LABELS,
+               "fields": ClassificationService(database).settings()['fields']}
+    if not item['is_deleted']:
+        context['bookmark_media_links'] = bookmark_media_links(
+            CatalogService(database), item_id, current_mode(),
+            return_to=safe_browse_return(request.args.get('return_to')),
+        )
     if request.args.get("panel") == "1":
         return render_template("components/_inventory_detail.html", **context)
     return render_template("manage.html", management="inventory-detail", title=f"{item['title']} · 收藏紀錄", **context)
@@ -191,13 +204,6 @@ def inventory_batch():
         safe = False
     flash(f"已完成「{ACTIONS[action]}」：{count} 筆。只更新 Flowinone 的個人狀態。", "inventory")
     return redirect(target if safe else url_for("local.content_library"), code=303)
-
-
-@bp.get("/ui-lab/")
-def ui_lab():
-    from .ui_variants import render_ui_lab
-
-    return render_ui_lab(request_database())
 
 
 @bp.get("/route-guide/")

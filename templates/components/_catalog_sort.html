@@ -10,6 +10,6 @@
     {% if query.sort == 'favorites' %}<option value="favorites" selected>最愛優先</option>{% endif %}
   </select>
   {% for key, value in sort_fields %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-  {% if video_browse %}<input type="hidden" name="view" data-video-browse-view value="{{ view }}"{% if view == 'grid' %} disabled{% endif %}>{% endif %}
+  <input type="hidden" name="view" data-browse-view-input value="{{ view }}"{% if view == ('masonry' if masonry_browse else 'grid') and not (query.album_reading and request.args.get('view') == 'grid') %} disabled{% endif %}>
   <noscript><button class="action-button" type="submit">排序</button></noscript>
 </form>

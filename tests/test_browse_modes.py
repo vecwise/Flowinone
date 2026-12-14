@@ -16,11 +16,10 @@ from src.flowinone.catalog.modes import ModeService, DEFAULT_RULES
 from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
-from src.flowinone.web.browse_modes import COOKIE_NAME
 
 
 @pytest.fixture
-def mode_library(tmp_path, monkeypatch):
+def mode_library(tmp_path, monkeypatch, automatic_eagle):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {'eagle': False, 'chrome': False, 'db': False})
     monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: True)
     app = create_app({'TESTING': True, 'FLOWINONE_CATALOG_SYNC_INLINE': False,
@@ -32,8 +31,9 @@ def mode_library(tmp_path, monkeypatch):
         for source in ('local', 'eagle', 'bookmarks', 'resources'):
             for mode in ('non-h', 'h', 'music'):
                 key = f'{source}-{mode}'
-                cover = f'/static/collection_{"non_h" if mode == "non-h" else mode}.svg'
-                folder = 'Reference / hin' if (source, mode) == ('bookmarks', 'h') else 'Reference'
+                cover_mode = 'non_h' if mode == 'non-h' or (mode == 'music' and source != 'bookmarks') else mode
+                cover = f'/static/collection_{cover_mode}.svg'
+                folder = 'Reference / hin' if (source, mode) == ('bookmarks', 'h') else 'Reference / music' if key == 'bookmarks-music' else 'Reference'
                 ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                     item_type='web_page', title=f'Resume {key}', description='Shared reference',
                     original_url=f'https://example.test/{key}', detail_uri=f'https://example.test/{key}',
@@ -55,14 +55,16 @@ def page(client, path):
 
 
 def ids_for(ids, mode):
+    if mode == 'music':
+        return {ids['bookmarks-music']}
     return {ids[f'{source}-{mode}'] for source in ('local', 'eagle', 'bookmarks', 'resources')} | (
-        {ids['unknown']} if mode == 'non-h' else {ids['overlap']} if mode == 'h' else set())
+        {ids[key] for key in ('unknown', 'bookmarks-music', 'local-music', 'eagle-music', 'resources-music')}
+        if mode == 'non-h' else {ids['overlap']})
 
 
 @pytest.mark.parametrize('mode', ['non-h', 'h', 'music'])
 def test_mode_partitions_all_sources_before_counts_paging_and_search(mode_library, mode):
     _app, client, db, ids = mode_library
-    client.set_cookie(COOKIE_NAME, mode)
     expected = ids_for(ids, mode)
     service = CatalogService(db)
     query = CatalogQuery.create(mode=mode, limit=1, sort='title')
@@ -76,20 +78,19 @@ def test_mode_partitions_all_sources_before_counts_paging_and_search(mode_librar
         query = CatalogQuery.create(**{**query.public_dict(), 'cursor': result['next_cursor']})
     assert set(found) == expected and len(found) == len(expected)
     assert service.matching_ids(query, list(ids.values())) == expected
-    api = client.get('/api/catalog/items')
+    api = client.get('/api/catalog/items', query_string={'mode': mode})
     assert api.status_code == 200 and {item['id'] for item in api.json['items']} == expected
     for source in ('local', 'eagle', 'bookmarks', 'resources'):
-        client.set_cookie('flowinone_browse_sources', source)
-        response = client.get('/api/catalog/items?q=Resume')
-        assert [item['id'] for item in response.json['items']] == [ids[f'{source}-{mode}']]
-    client.delete_cookie('flowinone_browse_sources')
-    other = ids['local-music' if mode != 'music' else 'local-h']
-    assert client.get(f'/api/catalog/items/{other}').status_code == 404
-    same = ids[f'local-{mode}']
-    assert client.get(f'/api/catalog/items/{same}').status_code == 200
-    related = client.get(f'/api/catalog/items/{same}/related').json['items']
+        response = client.get('/api/catalog/items', query_string={'q': 'Resume', 'source': source, 'mode': mode})
+        assert {item['id'] for item in response.json['items']} == {
+            item for key, item in ids.items() if key.startswith(f'{source}-') and item in expected}
+    other = ids['local-h' if mode != 'h' else 'bookmarks-music']
+    assert client.get(f'/api/catalog/items/{other}?mode={mode}').status_code == 404
+    same = ids['bookmarks-music' if mode == 'music' else f'local-{mode}']
+    assert client.get(f'/api/catalog/items/{same}?mode={mode}').status_code == 200
+    related = client.get(f'/api/catalog/items/{same}/related?mode={mode}').json['items']
     assert {item['id'] for item in related} <= expected
-    assert DiscoveryService(db).related_items(same, context=CatalogQuery.create(mode=mode))
+    assert bool(DiscoveryService(db).related_items(same, context=CatalogQuery.create(mode=mode))) == (mode != 'music')
 
 
 def test_bookmark_related_ignores_root_and_keeps_the_anchors_mode(mode_library):
@@ -134,14 +135,12 @@ def test_bookmark_related_ignores_root_and_keeps_the_anchors_mode(mode_library):
     assert not discovery.related_items(ids['anchor'], context=CatalogQuery.create(mode='non-h'))
 
     url = f"/api/catalog/items/{ids['anchor']}/related?source=bookmarks&source=resources"
-    client.set_cookie(COOKIE_NAME, 'h')
-    response = client.get(url)
+    response = client.get(url + '&mode=h')
     assert response.status_code == 200
     assert [(item['id'], item['launch_source']) for item in response.json['items']] == [
         (ids['title'], 'bookmarks'), (ids['folder'], 'bookmarks'),
     ]
-    client.set_cookie(COOKIE_NAME, 'non-h')
-    assert client.get(url).json['items'] == []
+    assert client.get(url + '&mode=non-h').json['items'] == []
 
     discovery.rebuild_item_relations()
     with db.engine.connect() as conn:
@@ -204,21 +203,24 @@ def test_bookmark_runtime_ranks_project_title_and_persisted_tags_before_one_broa
     assert client.get(endpoint + '&limit=70').json['items'] == capped
 
 
-def test_preference_persists_and_stale_urls_saved_views_and_cursors_do_not_switch_mode(mode_library):
+def test_mode_urls_saved_views_and_cursors_ignore_legacy_cookies(mode_library):
     _app, client, db, ids = mode_library
+    client.set_cookie('flowinone_browse_mode', 'music')
+    client.set_cookie('flowinone_media_scope', 'h')
     home = client.get('/home/music/')
-    assert 'Max-Age=31536000' in home.headers['Set-Cookie'] and 'HttpOnly' in home.headers['Set-Cookie']
-    assert page(client, '/').select_one('h1').text.startswith('music')
-    assert page(client, '/home/').select_one('#browse-mode option[selected]').text == 'music'
-    # An old tab loading the neutral entry cannot overwrite a newer selection.
-    assert not any(COOKIE_NAME in value for value in client.get('/home/').headers.getlist('Set-Cookie'))
-    assert client.get('/api/catalog/items?mode=h').json['query']['mode'] == 'music'
-    old = CatalogService(db).save_search('H reference', CatalogQuery.create(mode='h').public_dict())
-    result = page(client, '/navigator/views/' + old['id'] + '/')
-    assert {node['data-navigator-item'] for node in result.select('[data-navigator-item]')} == ids_for(ids, 'music')
-    old_page = CatalogService(db).list(CatalogQuery.create(mode='h', limit=1))
-    result = client.get('/api/catalog/items', query_string={'mode': 'h', 'cursor': old_page['next_cursor']})
-    assert result.status_code == 200 and result.json['query']['mode'] == 'music'
+    assert not any('flowinone_browse_mode=' in value for value in home.headers.getlist('Set-Cookie'))
+    assert page(client, '/').select_one('h1').text.startswith('non-H')
+    assert page(client, '/home/?mode=h').select_one('#browse-mode option[selected]').text == 'H'
+    assert client.get('/api/catalog/items?mode=h').json['query']['mode'] == 'h'
+    assert client.get('/api/catalog/items?channel=video').json['query']['mode'] == 'non-h'
+    assert client.get('/api/browse-mode?mode=h').json['mode'] == 'h'
+    saved = CatalogService(db).save_search('H reference', CatalogQuery.create(mode='h').public_dict())
+    result = page(client, '/navigator/views/' + saved['id'] + '/')
+    assert {node['data-navigator-item'] for node in result.select('[data-navigator-item]')} == ids_for(ids, 'h')
+    first = CatalogService(db).list(CatalogQuery.create(mode='h', limit=1))
+    result = client.get('/api/catalog/items', query_string={'mode': 'h', 'limit': 1, 'cursor': first['next_cursor']})
+    assert result.status_code == 200 and result.json['query']['mode'] == 'h'
+    assert first['items'][0]['id'] != result.json['items'][0]['id']
     assert client.get('/api/catalog/items?mode=invalid').status_code == 400
     assert client.get('/api/catalog/items?mode=h&mode=music').status_code == 400
 
@@ -226,8 +228,7 @@ def test_preference_persists_and_stale_urls_saved_views_and_cursors_do_not_switc
 @pytest.mark.parametrize('mode', ['non-h', 'h', 'music'])
 def test_home_covers_counts_and_collections_obey_mode_and_sources(mode_library, mode):
     _app, client, _db, _ids = mode_library
-    client.set_cookie('flowinone_browse_sources', 'local,bookmarks')
-    home = page(client, '/home/' + mode + '/')
+    home = page(client, '/home/' + mode + '/?source=local&source=bookmarks')
     assert not home.select('[data-navigator-item]')
     assert home.select_one('h1').text.startswith({'non-h': 'non-H', 'h': 'H', 'music': 'music'}[mode])
     expected_cover = '/static/collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg'
@@ -235,13 +236,14 @@ def test_home_covers_counts_and_collections_obey_mode_and_sources(mode_library, 
         # Site tiles are replaced by the Collection's neutral cover.
         fallback = '/static/collection_career.svg' if card['data-collection'] == 'career' else expected_cover
         assert card.select_one('.collection-cover img')['src'] in {expected_cover, fallback}
-    assert all('2 筆網頁／其他' in node.text for node in home.select('.home-counts'))
+    expected_count = {'non-h': 4, 'h': 2, 'music': 1}[mode]
+    assert all(f'{expected_count} 筆網頁／其他' in node.text for node in home.select('.home-counts'))
     for link in home.select('[data-collection]'):
         result = page(client, link['href'])
         payload = json.loads(result.select_one('[data-navigator-query-payload]')['data-navigator-query-payload'])
         assert payload['mode'] == mode and payload['sources'] == ['local', 'bookmarks']
     if mode != 'non-h':
-        assert page(client, '/collections/career/').select_one('h1').text.startswith({'h': 'H', 'music': 'music'}[mode])
+        assert page(client, '/collections/career/?mode=' + mode).select_one('h1').text.startswith({'h': 'H', 'music': 'music'}[mode])
 
 
 def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_library):
@@ -249,27 +251,30 @@ def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_l
     service, modes = CatalogService(db), ModeService(db)
     classification = ClassificationService(db)
     classification.update(ids['overlap'], {'browse_mode': ['music']})
-    assert modes.matching_ids([ids['overlap']], 'music') == {ids['overlap']}
+    assert modes.matching_ids([ids['overlap']], 'h') == {ids['overlap']}
     classification.update(ids['overlap'], {}, reset=['browse_mode'])
     assert modes.matching_ids([ids['overlap']], 'h') == {ids['overlap']}
     with db.write_transaction() as conn:
         new = {}
         for key, source, path, metadata in [
             ('folder-h', 'bookmarks', '', {'folder_path': 'Work / hin / More'}),
-            ('folder-music', 'local', 'Music/Set/track.mp4', {}),
+            ('local-music-folder', 'local', 'Music/Set/track.mp4', {}),
+            ('folder-music', 'bookmarks', '', {'folder_path': 'Work / Music / Sets'}),
+            ('music-tag', 'bookmarks', '', {}),
             ('audio', 'local', 'Recordings/track.flac', {}),
             ('not-h', 'local', 'HTML/History/article.html', {}),
-            ('spoof', 'resources', '', {}),
+            ('spoof', 'bookmarks', '', {}),
         ]:
             new[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                 source_path=path, metadata=metadata, title=key, item_type='file',
-                original_url='https://example.test/music.youtube.com/' if key == 'spoof' else '')
+                original_url='https://example.test/music.youtube.com/' if key == 'spoof' else '',
+                tags=(('音樂', 'bookmark_auto'),) if key == 'music-tag' else ())
         conn.execute(text('INSERT INTO catalog_album_members VALUES(:parent,:child)'),
             {'parent': ids['local-non-h'], 'child': new['not-h']})
     classification.update(ids['local-non-h'], {'browse_mode': ['H']})
     assert modes.matching_ids(list(new.values()), 'h') == {new['folder-h'], new['not-h']}
-    assert modes.matching_ids(list(new.values()), 'music') == {new['folder-music'], new['audio']}
-    assert modes.matching_ids([new['spoof']], 'non-h') == {new['spoof']}
+    assert modes.matching_ids(list(new.values()), 'music') == {new['folder-music']}
+    assert modes.matching_ids(list(new.values()), 'non-h') == {new[key] for key in ('local-music-folder', 'audio', 'spoof', 'music-tag', 'folder-music')}
     classification.update(new['not-h'], {'browse_mode': ['non-H']})
     assert modes.matching_ids([new['not-h']], 'non-h') == {new['not-h']}
     # A rule update invalidates a previously cached count, without touching origins.
@@ -292,10 +297,12 @@ def test_bookmark_sync_persists_hin_mode_and_moves_shared_items(mode_library, mo
     with db.write_transaction() as conn:
         item = sync._upsert(conn, identity_key=identity, source_kind='resources', source_key='shared-bookmark',
                             item_type='web_page', title='Shared bookmark', original_url=url)
-    assert modes.resolved(item) == 'music'
+    assert modes.resolved(item) == 'non-H'
     records = [
         {'url': url, 'title': 'Shared bookmark', 'folder_path': 'Bookmarks Bar / hin / Nested'},
         {'url': url, 'title': 'Duplicate outside hin', 'folder_path': 'Bookmarks Bar / hiding'},
+        {'url': 'https://www.youtube.com/watch?v=music', 'title': 'Acoustic version', 'folder_path': 'Bookmarks Bar / MUSIC'},
+        {'url': 'https://www.youtube.com/watch?v=lecture', 'title': 'A lecture', 'folder_path': 'Bookmarks Bar'},
     ]
     monkeypatch.setattr(sync_module, 'iter_chrome_bookmark_records', lambda: iter(records))
     monkeypatch.setattr(sync_module, 'lookup_thumbnail_for_bookmark',
@@ -305,9 +312,22 @@ def test_bookmark_sync_persists_hin_mode_and_moves_shared_items(mode_library, mo
     records.pop(0)
     assert sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
     assert modes.resolved(item) == 'non-H'
+    assert not modes.matching_ids([item], 'music')
+    records[0]['folder_path'] = 'Bookmarks Bar / Music / Favorites'
+    assert sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert modes.resolved(item) == 'non-H'
+    query = CatalogQuery.create(channel='music', sources=['resources', 'bookmarks'])
+    from src.flowinone.catalog.presentation import visible_items
+    service = CatalogService(db)
+    cards = visible_items(service, service.list(query), query)
+    assert {row['launch_source'] for row in cards} == {'bookmarks'}
+    assert 'Acoustic version' in {row['title'] for row in cards}
+    assert 'A lecture' not in {row['title'] for row in cards}
+    assert service.list(CatalogQuery.create(channel='music', sources=['resources']))['items'] == []
+    assert filter_source_records(db, [{'id': item}], 'resources', 'music', mode_only=True) == []
     classification = ClassificationService(db)
     classification.update(item, {'browse_mode': ['H']})
-    assert modes.resolved(item) == 'H'
+    assert modes.resolved(item) == 'non-H'
     classification.update(item, {}, reset=['browse_mode'])
     with db.engine.connect() as conn:
         assert conn.execute(text('SELECT browse_mode FROM catalog_items WHERE id=:id'), {'id': item}).scalar_one() == 'non-h'
@@ -317,10 +337,10 @@ def test_bookmark_sync_persists_hin_mode_and_moves_shared_items(mode_library, mo
         pytest.fail('Indexed read invoked the write-time classifier')
 
     monkeypatch.setattr(ModeService, 'expression', unexpected_classification)
-    query = CatalogQuery.create(mode='non-h', sources=['bookmarks'])
+    query = CatalogQuery.create(mode='music', sources=['bookmarks'])
     assert CatalogService(db).matching_ids(query, [item]) == {item}
     assert item in {row['id'] for row in CatalogService(db).list(query)['items']}
-    assert modes.matching_ids([item], 'non-h') == {item}
+    assert modes.matching_ids([item], 'music') == {item}
     assert modes.resolved(item) == 'non-H'
     folders = [
         {'name': 'hin', 'media_type': 'folder', 'folder_labels': ['Bookmarks Bar', 'hin']},
@@ -332,8 +352,7 @@ def test_bookmark_sync_persists_hin_mode_and_moves_shared_items(mode_library, mo
 
 def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_library):
     _app, client, _db, _ids = mode_library
-    client.set_cookie('flowinone_browse_sources', 'local,bookmarks')
-    home = page(client, '/home/')
+    home = page(client, '/home/?source=local&source=bookmarks')
     csrf = home.select_one('#browse-mode-form input[name=csrf_token]')['value']
     assert client.post('/browse-mode/', data={'mode': 'h'}).status_code == 403
     response = client.post('/browse-mode/', data={
@@ -345,7 +364,34 @@ def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_l
     assert params['mode'] == ['h'] and params['source'] == ['local', 'bookmarks']
     assert not {'target', 'cursor', 'context', 'media'} & params.keys()
     assert page(client, response.location).body['data-browse-mode'] == 'h'
-    assert page(client, '/home/').select_one('h1').text.startswith('H')
+    assert page(client, '/home/').select_one('h1').text.startswith('non-H')
+
+
+@pytest.mark.parametrize('channel', ['', 'non-h'])
+def test_navigator_search_scope_buttons_switch_mode_with_filters(mode_library, channel):
+    _app, client, _db, ids = mode_library
+    params = [('q', 'Resume'), ('tags', 'shared'), ('source', 'local'), ('source', 'resources')]
+    if channel:
+        params.append(('channel', channel))
+    current = page(client, '/navigator/?' + urlencode(params))
+    assert current.select('[data-navigator-item]')
+    scope = current.select_one('#navigator-query #navigator-browse-scope')
+    assert scope.select_one('button[aria-pressed=true]')['value'] == 'non-h'
+    switch = scope.select_one('button[value=h]')
+    assert not switch.has_attr('disabled')
+    form = current.find('form', id=switch['form'])
+    fields = {field['name']: field['value'] for field in form.select('input[type=hidden]')}
+    changed = client.post(form['action'], data={**fields, switch['name']: switch['value']})
+    assert changed.status_code == 303
+    assert parse_qs(urlsplit(changed.location).query) == {
+        'q': ['Resume'], 'tags': ['shared'], 'source': ['local', 'resources'],
+        'mode': ['h'], 'resume_scroll': ['0'],
+    }
+    result = page(client, changed.location)
+    assert result.select_one('#navigator-browse-scope button[aria-pressed=true]')['value'] == 'h'
+    assert {card['data-navigator-item'] for card in result.select('[data-navigator-item]')} == {
+        ids['local-h'], ids['resources-h'],
+    }
 
 
 def test_source_pages_and_readable_resources_use_the_same_mode(mode_library, monkeypatch):
@@ -355,17 +401,15 @@ def test_source_pages_and_readable_resources_use_the_same_mode(mode_library, mon
                for key in ('bookmarks-non-h', 'bookmarks-h', 'bookmarks-music')]
     monkeypatch.setattr('src.flowinone.web.chrome.get_chrome_bookmarks', lambda *args, **kwargs: ({'name':'Source'}, records))
     for mode in ('non-h', 'h', 'music'):
-        client.set_cookie(COOKIE_NAME, mode)
-        source = page(client, '/chrome/bookmark_bar/')
-        assert [card.select_one('h3').text for card in source.select('.gallery-card')] == ['Resume bookmarks-' + mode]
+        source = page(client, '/chrome/?mode=focus-work&browse_mode=' + mode)
+        assert [card.select_one('h3').text for card in source.select('.gallery-card')] == (['Resume bookmarks-non-h', 'Resume bookmarks-music'] if mode == 'non-h' else ['Resume bookmarks-' + mode])
     resource = client.post('/api/resources', json={'url':'https://example.test/actual-resource','title':'Resource','enqueue':False}).json['resource']
     with _db.engine.connect() as conn:
         item = conn.execute(text("SELECT catalog_item_id FROM catalog_origins WHERE source_kind='resources' AND source_key=:id"), {'id':resource['id']}).scalar()
     ClassificationService(_db).update(item, {'browse_mode': ['H']})
-    client.set_cookie(COOKIE_NAME, 'non-h')
     assert client.get(resource['detail_url']).status_code == 404
-    client.set_cookie(COOKIE_NAME, 'h')
-    assert client.get(resource['detail_url']).status_code == 200
+    assert client.get(resource['detail_url'], query_string={'mode': 'h'}).status_code == 200
+    assert client.get(resource['detail_url'], query_string={'return_to': '/navigator/?mode=h'}).status_code == 200
 
 
 def test_eagle_folder_snapshot_is_library_bound_and_includes_descendants(mode_library):
@@ -402,13 +446,12 @@ def test_rules_settings_validate_preserve_inputs_and_legacy_resource_search_obey
         ClassificationService(db).update(item, {'browse_mode': [label]})
         resources[mode] = resource['id']
     for mode in resources:
-        client.set_cookie(COOKIE_NAME, mode)
-        search = client.post('/api/search', json={'q':'Legacy', 'per_page':1}).json
-        assert search['total'] == 1 and [item['id'] for item in search['items']] == [resources[mode]]
-        other = resources['h' if mode != 'h' else 'music']
-        assert client.get(f'/api/resources/{other}/similar').status_code == 404
-    client.set_cookie('flowinone_browse_sources', 'local')
-    assert client.post('/api/search', json={'q':'Legacy'}).json == {'items': [], 'total': 0}
+        search = client.post('/api/search?mode=' + mode, json={'q':'Legacy', 'per_page':3}).json
+        expected = {'music': set(), 'h': {resources['h']}, 'non-h': {resources['non-h'], resources['music']}}[mode]
+        assert search['total'] == len(expected) and {item['id'] for item in search['items']} == expected
+        other = resources['h' if mode != 'h' else 'non-h']
+        assert client.get(f'/api/resources/{other}/similar?mode={mode}').status_code == 404
+    assert client.post('/api/search?source=local', json={'q':'Legacy'}).json == {'items': [], 'total': 0}
 
 
 @pytest.mark.parametrize('width', [1280, 1440])
@@ -435,8 +478,8 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
             for mode, label in [('music','music'),('h','H'),('non-h','non-H')]:
                 page.goto(base + '/home/' + mode + '/?ui=' + ui, wait_until='networkidle')
                 assert page.locator('h1').inner_text().startswith(label)
-                assert urlsplit(page.url).path == '/home/'
-                assert page.locator('.home-search-controls #browse-mode').input_value() == mode
+                assert urlsplit(page.url).path == f'/home/{mode}/'
+                assert page.locator('.app-nav #browse-mode').input_value() == mode
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 if capture:
                     page.screenshot(path=str(capture / f'home-{mode}-{ui}-{width}.png'), full_page=True)
@@ -448,39 +491,65 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
                 page.locator('#navigator-q').fill('Resume')
                 page.locator('#navigator-q').press('Enter')
                 page.wait_for_load_state('networkidle')
-                assert page.locator('[data-navigator-item]').count() == 4
-                page.locator('[data-card-source="local"] [data-gallery-detail-open]').first.click()
-                page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
-                page.locator('[data-gallery-detail-related] button').first.wait_for()
-                assert page.locator('[data-gallery-detail-related] button').count() == 3
-                page.keyboard.press('Escape')
-                bookmark = page.locator('[data-card-source="bookmarks"]')
+                assert page.locator('[data-navigator-item]').count() == {'music': 1, 'h': 4, 'non-h': 8}[mode]
+                if mode != 'music':
+                    page.locator('[data-card-source="local"] [data-gallery-detail-open]').first.click()
+                    page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
+                    page.locator('[data-gallery-detail-related] button').first.wait_for()
+                    assert page.locator('[data-gallery-detail-related] button').count() >= 3
+                    page.keyboard.press('Escape')
+                bookmark = page.locator('#item-' + ids['bookmarks-' + mode])
                 bookmark.hover()
                 bookmark.locator('[data-gallery-detail-open]').first.click()
-                page.locator('[data-gallery-detail-related]').get_by_text('目前條件下沒有相關內容。', exact=False).wait_for()
-                assert page.locator('[data-gallery-detail-related] button').count() == 0
+                related = page.locator('[data-gallery-detail-related]')
+                related.get_by_text("目前條件下沒有相關內容。", exact=False).wait_for()
+                assert related.locator("button").count() == 0
                 page.keyboard.press('Escape')
                 if capture:
                     page.screenshot(path=str(capture / f'search-{mode}-{ui}-{width}.png'), full_page=True)
                 page.reload(wait_until='networkidle')
                 assert page.locator('body').get_attribute('data-browse-mode') == mode
-            # A second tab sees the same remembered selection and old pages update on focus.
             second = context.new_page()
-            second.goto(base + '/home/music/?ui=' + ui, wait_until='networkidle')
-            page.bring_to_front()
-            page.wait_for_function('document.body.dataset.browseMode === "music"')
-            assert page.locator('.home-search-controls #browse-mode').input_value() == 'music'
+            second.on('pageerror', lambda error: errors.append(str(error)))
+            second.goto(base + f'/navigator/?mode=h&source=resources&limit=1&ui={ui}')
+            page.goto(base + f'/home/h/?source=bookmarks&ui={ui}')
             with page.expect_navigation(wait_until='networkidle'):
-                page.locator('#browse-mode').select_option('h')
-            assert page.locator('#browse-mode').input_value() == 'h'
-            # Reloading an independent context from persisted cookies keeps the last mode.
-            restored = browser.new_context(storage_state=context.storage_state(), viewport={'width':width,'height':900})
-            restored_page = restored.new_page()
-            restored_page.goto(base + '/home/?ui=' + ui, wait_until='networkidle')
-            assert restored_page.locator('h1').inner_text().startswith('H')
-            restored.close()
-            page.goto(base + '/library/modes/?ui=' + ui, wait_until='networkidle')
-            assert page.locator('#browse-mode').input_value() == 'h'
+                page.locator('#browse-mode').select_option('non-h')
+            assert urlsplit(page.url).path == '/home/non-h/'
+            assert parse_qs(urlsplit(page.url).query)['source'] == ['bookmarks']
+
+            def check_other():
+                assert second.evaluate("window.FlowinoneBrowsePaths.isBrowsePath(location.pathname)")
+                args = parse_qs(urlsplit(second.url).query)
+                assert args['mode'] == ['h'] and args['source'] == ['resources']
+                assert second.locator('body').get_attribute('data-browse-mode') == 'h'
+                assert second.locator('[data-card-source=resources]').count() == 1
+
+            second.bring_to_front()
+            second.reload()
+            check_other()
+            second.locator('#navigator-q').fill('Reference')
+            with second.expect_navigation():
+                second.locator('#navigator-q').press('Enter')
+            check_other()
+            following = second.locator('[data-browse-next]').get_attribute('href')
+            second.goto(base + following)
+            check_other()
+            second.go_back()
+            check_other()
+            second.go_forward()
+            check_other()
+            assert 'cursor=' in second.url
+            page.bring_to_front()
+            page.reload()
+            assert page.locator('#browse-mode').input_value() == 'non-h'
+            page.go_back()
+            assert urlsplit(page.url).path == '/home/h/'
+            playwright.expect(page.locator('#browse-mode')).to_have_value('h')
+            page.go_forward()
+            assert page.locator('#browse-mode').input_value() == 'non-h'
+            page.goto(base + '/library/modes/?mode=h&ui=' + ui, wait_until='networkidle')
+            assert page.locator('#browse-mode, #media-browse-scope').count() == 0
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if capture:
                 page.screenshot(path=str(capture / f'settings-{ui}-{width}.png'), full_page=True)

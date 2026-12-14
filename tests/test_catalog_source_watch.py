@@ -96,6 +96,50 @@ def test_watcher_baselines_then_queues_one_debounced_source_change(tmp_path):
     }
 
 
+def test_eagle_signature_ignores_folder_order_and_keeps_library_version(monkeypatch):
+    library = {"id": "eagle-test", "modifiedAt": 1,
+               "folders": [{"id": "a", "coverId": "one"}, {"id": "b", "coverId": "two"}]}
+    monkeypatch.setattr("src.file_handler.eagle_integration._get_eagle_library_info",
+                        lambda *, force: {"status": "success", "data": library})
+    first = watch._eagle_signature()
+    assert first
+    library["folders"].reverse()
+    assert watch._eagle_signature() == first
+    library["modifiedAt"] = 2
+    assert watch._eagle_signature() != first
+
+
+def test_eagle_cover_change_waits_for_reconnection_during_debounce(tmp_path, monkeypatch):
+    class Clock(datetime):
+        current = datetime(2026, 11, 22, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+    monkeypatch.setattr(watch, "datetime", Clock)
+    database = get_resource_database(tmp_path / "watch-eagle.db")
+    library = {"id": "eagle-test", "folders": [{"id": "a", "coverId": "one"}]}
+    available = True
+
+    def library_info(*, force):
+        return {"status": "success", "data": library} if available else {"status": "error"}
+
+    monkeypatch.setattr("src.file_handler.eagle_integration._get_eagle_library_info", library_info)
+    watcher = CatalogSourceWatcher(database, signatures={"eagle": watch._eagle_signature}, debounce_seconds=8)
+    watcher.set_enabled(True)
+    assert watcher.process_once()["sources"]["eagle"]["state"] == "watching"
+    library["folders"][0]["coverId"] = "two"
+    assert watcher.process_once()["sources"]["eagle"]["state"] == "changed"
+    available = False
+    Clock.current += timedelta(seconds=10)
+    assert watcher.process_once()["sources"]["eagle"]["state"] == "unavailable"
+    assert JobQueue(database).counts() == {}
+    available = True
+    assert watcher.process_once()["sources"]["eagle"]["state"] == "queued"
+    assert JobQueue(database).counts() == {"pending": 1}
+
+
 def _resource_watcher(database):
     return CatalogSourceWatcher(
         database, signatures={"resources": lambda: watch._resource_signature(database)},

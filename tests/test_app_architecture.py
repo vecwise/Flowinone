@@ -288,3 +288,19 @@ def test_database_migration_preserves_worker_failure_logs(tmp_path, monkeypatch)
 
     assert "thumbnail worker stopped unexpectedly" in output.getvalue()
     assert "PermissionError: data directory is inaccessible" in output.getvalue()
+
+
+def test_shared_path_settings_and_annotations(tmp_path, monkeypatch):
+    from typing import get_type_hints
+    from src.flowinone import paths
+    from src.flowinone.resource_library.settings import ResourceSettings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('FLOWINONE_DATA_DIR', '  storage  ')
+    monkeypatch.setenv('FLOWINONE_RESOURCE_DB_PATH', '  ')
+    monkeypatch.setenv('FLOWINONE_RESOURCE_CONTENT_DIR', '  ./content  ')
+    settings = ResourceSettings.from_environment()
+    assert settings.data_dir == paths.data_dir() == tmp_path / 'storage'
+    assert settings.database_path == settings.data_dir / 'flowinone.sqlite3'
+    assert settings.content_dir == tmp_path / 'content'
+    assert get_type_hints(ResourceSettings)['llm_model'] == str | None

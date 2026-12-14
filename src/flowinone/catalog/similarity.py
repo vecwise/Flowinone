@@ -17,7 +17,7 @@ from sqlalchemy import text
 
 from src.file_handler.item_db import fetch_item_paths
 from src.flowinone.resource_library.database import ResourceDatabase
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 from .browse import CatalogService
 

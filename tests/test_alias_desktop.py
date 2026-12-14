@@ -33,11 +33,9 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
         with sync_playwright() as p:
             browser=p.chromium.launch(channel='chrome',headless=True)
             context=browser.new_context(viewport={'width':width,'height':900})
-            context.add_cookies([{'name':'flowinone_browse_sources','value':'eagle','url':base},
-                                 {'name':'flowinone_browse_mode','value':'h','url':base}])
             page=context.new_page();errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))
-            page.goto(base+'/library/classification/?ui='+ui,wait_until='networkidle')
+            page.goto(base+'/library/classification/?mode=h&source=eagle&ui='+ui,wait_until='networkidle')
             form=page.locator('[data-alias-form]')
             form.locator('[name=alias_name]').fill('studio');form.locator('[name=canonical_name]').fill('nature')
             with page.expect_navigation(wait_until='networkidle'):
@@ -74,13 +72,16 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
                 ClassificationService(db).update(ids[f'eagle-{index}'],{
                     'topics':[name for name,members in groups.items() if index in members]})
             page.goto(base+'/home/h/?ui='+ui,wait_until='networkidle')
-            assert page.locator('[aria-labelledby=home-reading] a').count()==6
+            continuing = page.locator('[aria-labelledby=home-reading] a')
+            assert continuing.count() == 6
+            expect(continuing.first.locator('strong')).to_have_css('font-weight', '400')
+            expect(page.locator('.home-collection h3').first).to_have_css('font-weight', '400')
             headings=page.locator('main h2').all_text_contents()
             assert headings.index('這次的精選')<headings.index('沿著主題繼續逛')<headings.index('從上次看到的地方繼續')
             assert page.locator('#home-featured').is_visible()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if review:page.screenshot(path=str(review/f'continuation-home-{ui}-{width}.png'),full_page=True)
-            page.goto(base+'/library/classification/?ui='+ui,wait_until='networkidle')
+            page.goto(base+'/library/classification/?mode=h&source=eagle&ui='+ui,wait_until='networkidle')
             with page.expect_navigation(wait_until='networkidle'):
                 page.get_by_role('button',name='移除 Artist A 的名稱對應',exact=True).click()
             assert page.get_by_role('button',name='移除 Artist A 的名稱對應',exact=True).count()==0

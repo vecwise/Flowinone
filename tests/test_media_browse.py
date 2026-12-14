@@ -3,6 +3,7 @@
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from card_menu_checks import check_card_menu
 from bs4 import BeautifulSoup
 from sqlalchemy import text
 
@@ -350,3 +351,69 @@ def test_random_sort_redirect_retains_one_time_top_position_and_stable_seed(medi
     next_url = page.select_one('[data-browse-link]')['href']
     assert parse_qs(urlsplit(next_url).query)['seed'] == params['seed']
     assert 'resume_scroll' not in parse_qs(urlsplit(next_url).query)
+
+
+@pytest.mark.parametrize('mode', ['non-h', 'h'])
+def test_mixed_collection_tabs_keep_search_sources_and_mode(media_app, mode):
+    app, _ = media_app
+    client = app.test_client()
+    path = f'/navigator/?scope=all&q=Reference&source=local&source=eagle&mode={mode}&limit=1'
+    for label, media in [('圖片', 'image'), ('影片', 'video'), ('圖集', 'album'), ('全部', '')]:
+        page = BeautifulSoup(client.get(path).data, 'html.parser')
+        assert page.select_one('.mixed-browse [data-gallery-view="masonry"][data-gallery-auto-columns]')
+        links = page.select('.mixed-filter-bar .catalog-quick-nav a')
+        assert [link.text for link in links] == ['全部', '圖片', '影片', '圖集']
+        path = next(link['href'] for link in links if link.text == label)
+        params = parse_qs(urlsplit(path).query)
+        assert params.get('media', ['']) == [media]
+        assert params['q'] == ['Reference']
+        assert set(params['source']) == {'local', 'eagle'}
+        assert params['mode'] == [mode]
+        assert not {'cursor', 'channel'} & params.keys()
+    for channel in ('video', 'album'):
+        page = BeautifulSoup(client.get(f'/navigator/?channel={channel}').data, 'html.parser')
+        assert page.select_one(f'.{channel}-browse .{channel}-filter-bar')
+        assert not page.select_one('.mixed-filter-bar')
+
+
+@pytest.mark.parametrize(('width', 'columns', 'ui'), [(1280, 5, 'workbench'), (1440, 6, 'baseline')])
+def test_mixed_collection_desktop(media_app, width, columns, ui):
+    from threading import Thread
+    from playwright.sync_api import expect, sync_playwright
+    from werkzeug.serving import make_server
+
+    app, _ = media_app
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?scope=all&ui={ui}')
+            page.locator('.channel-source-filter > summary').click()
+            page.locator('[data-source-shortcut][value=local]').click()
+            search = page.locator('#navigator-q')
+            search.fill('Reference')
+            search.press('Enter')
+            page.wait_for_url('**/*q=Reference*')
+            bar = page.locator('.mixed-filter-bar')
+            grid = page.locator('.mixed-browse .gallery-grid')
+            for label, kind in [('圖片', 'image'), ('影片', 'video'), ('圖集', 'album'), ('全部', '')]:
+                tab = bar.get_by_role('link', name=label, exact=True)
+                tab.press('Enter')
+                expect(tab).to_have_attribute('aria-current', 'page')
+                expect(search).to_have_value('Reference')
+                expect(page.locator('body')).to_have_attribute('data-browse-mode', 'non-h')
+                expect(page.locator('[data-source-shortcut][aria-pressed=true]')).to_have_attribute('value', 'local')
+                expect(grid).to_have_attribute('data-gallery-view', 'masonry')
+                assert grid.evaluate('el => getComputedStyle(el).gridTemplateColumns.split(" ").length') == columns
+                assert bar.evaluate('el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).flexWrap === "nowrap"')
+                kinds = grid.locator('.gallery-card').evaluate_all('cards => cards.map(c => c.dataset.mediaCategory)')
+                assert set(kinds) == ({kind} if kind else {'image', 'video', 'album', 'page'})
+                check_card_menu(page, grid.locator('.gallery-card').first)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

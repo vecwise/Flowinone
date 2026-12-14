@@ -20,9 +20,9 @@
       </select></label>
       {% set initial = current if editor_action and current and not current.conflict else own if own and own.user_override else none %}
       {% set value = submitted.get('value_'+field.key, '') if submitted is defined else initial['values']|join('\n') if initial else '' %}
-      {% if field.kind == 'select' %}<label>覆寫值<select name="value_{{ field.key }}"><option value="">清空</option>{% for option in field.options %}<option {% if value == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
+      {% if field.kind == 'select' %}<label>覆寫值<select name="value_{{ field.key }}"><option value="">清空</option>{% for option in field.options if field.key != 'browse_mode' or option != 'music' or value == 'music' %}<option {% if value == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
       {% else %}<label>覆寫值<textarea name="value_{{ field.key }}" rows="{{ 2 if field.kind == 'multi' else 1 }}" placeholder="{{ '每行一個值' if field.kind == 'multi' else '輸入一個值' }}">{{ value }}</textarea></label>{% endif %}
-      <small>目前：{% if field.key == 'browse_mode' %}{{ item.resolved_browse_mode }}{% else %}{{ current['values']|join('、') if current and current['values'] else '未知／未設定' }}{% endif %}</small>
+      <small>目前：{% if field.key == 'browse_mode' %}{{ item.resolved_browse_mode }}。書籤依資料夾判定，Eagle 優先使用整庫設定。{% else %}{{ current['values']|join('、') if current and current['values'] else '未知／未設定' }}{% endif %}</small>
     </fieldset>{% endfor %}
     <label>個人標籤<textarea name="personal_tags" rows="3">{{ submitted.get('personal_tags','') if submitted is defined else item.classification.user_tags|join('\n') }}</textarea></label>
     <small>個人標籤可補充分類；來源標籤保留。</small>

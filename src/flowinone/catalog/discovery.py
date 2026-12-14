@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from src.flowinone.bookmarks.auto_tags import AUTO_TAG_SOURCE
 from src.flowinone.resource_library.database import ResourceDatabase
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 from .aliases import AliasMap
 from .browse import CatalogService
@@ -124,14 +124,16 @@ class DiscoveryService:
         context = context or CatalogQuery()
         source_item = self.catalog.get(item_id)
         mode = source_item["browse_mode"]
+        if context.mode == 'music' and self.catalog.matching_ids(context, [item_id]):
+            mode = 'music'
         if source_item["hidden"] or (context.mode and context.mode != mode):
             return [], context
         context = replace(context, mode=mode)
         if "bookmarks" in context.sources and context.sources != ("bookmarks",):
-            if not anchor_source:
+            if not anchor_source and mode != 'music':
                 origins = self.catalog.get_origins_for_items([item_id], archive=context.archive).get(item_id, {})
                 anchor_source = next((source for source in context.sources if source in origins), "")
-            if anchor_source == "bookmarks" or context.folder or context.item_type == "bookmark":
+            if mode == 'music' or anchor_source == "bookmarks" or context.folder or context.item_type == "bookmark":
                 context = replace(context, sources=("bookmarks",))
         if context.sources == ("bookmarks",):
             from .bookmark_recommendations import related_bookmarks

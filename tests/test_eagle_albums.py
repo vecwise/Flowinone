@@ -23,7 +23,6 @@ from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.reading import ReadingService
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
-from src.flowinone.web.browse_sources import COOKIE_NAME
 
 TITLE = "夏日森林自然攝影作品"
 
@@ -76,6 +75,8 @@ def albums(tmp_path, monkeypatch):
     sync, catalog = CatalogSyncService(db), CatalogService(db)
     library = EagleLibraryService(db)
     library.pin(source["identity"])
+    from src.flowinone.catalog.modes import ModeService
+    ModeService(db).set_library_mode(signature, '')
     result = sync.sync(["eagle"])["eagle"]
     assert result["status"] == "complete", result
     return app, app.test_client(), db, sync, catalog, source, folders, items, signature, folder_calls
@@ -274,7 +275,7 @@ def test_album_card_opens_images_and_videos_without_outer_filters_and_returns_to
     assert '成員包含：nature 1／101' in card.get_text(' ', strip=True)
     assert card.select_one('a[href^="/library/items/"]') is not None
     assert card.select_one('[data-gallery-detail-open]') is None
-    assert card.select_one('.gallery-album-count').get_text(strip=True) == "100 張圖片"
+    assert ' '.join(card.select_one('.gallery-album-count').text.split()) == "圖集 · EAGLE · 100 張"
     target = card.select_one('.gallery-card-media')["href"]
     params = parse_qs(urlsplit(target).query)
     assert not {"q", "tags", "favorite", "cursor", "type"} & params.keys()
@@ -456,8 +457,7 @@ def test_folder_change_during_scan_does_not_commit_album_updates(albums, monkeyp
 
 def test_albums_respect_sources_and_library_protection(albums):
     _app, client, _db, _sync, catalog, source, _folders, _items, _sig, _calls = albums
-    client.set_cookie(COOKIE_NAME, "local")
-    page = client.get("/navigator/?media=album", follow_redirects=True)
+    page = client.get("/navigator/?media=album&source=local", follow_redirects=True)
     assert not BeautifulSoup(page.data, "html.parser").select('[data-card-type="album"]')
     source["identity"] = "foreign-library"
     assert not catalog.list(CatalogQuery.create(media="album"))["items"]
@@ -507,16 +507,15 @@ def test_folder_snapshot_keeps_names_descriptions_and_parent_identity(monkeypatc
 
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
-def test_eagle_folder_paths_open_readers_and_source_folders(albums, monkeypatch, width, ui):
+def test_eagle_folder_paths_always_open_source_folders(albums, monkeypatch, width, ui):
     playwright = pytest.importorskip('playwright.sync_api')
-    app, client, db, sync, catalog, _source, folders, items, signature, _calls = albums
+    app, client, db, sync, _catalog, _source, folders, items, signature, _calls = albums
     folders['videos']['name'] = folders['child']['name']
     next(item for item in items if item['id'] == 'video')['folders'] = ['child', 'videos']
     assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
     reader = ReadingService(db)
     video_id = reader.for_origin('eagle', 'video')
     child_id = reader.for_origin('eagle', album_source_key(signature, 'child'))
-    parent_album_path = f"/albums/{album(catalog)['id']}/"
     child_album_path = f'/albums/{child_id}/'
 
     def source_folder(folder_id, **_):
@@ -535,6 +534,9 @@ def test_eagle_folder_paths_open_readers_and_source_folders(albums, monkeypatch,
     assert [[a.get_text() for a in path.select('a')] for path in legacy_paths] == [
         ['Eagle', '分類', TITLE, '另一章'], ['Eagle', '另一章'],
     ]
+    assert [urlsplit(a['href']).path for a in legacy_paths[0].select('a')] == [
+        '/EAGLE_folders/', '/EAGLE_folder/parent/', '/EAGLE_folder/work/', '/EAGLE_folder/child/',
+    ]
 
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -546,6 +548,7 @@ def test_eagle_folder_paths_open_readers_and_source_folders(albums, monkeypatch,
             base = f'http://127.0.0.1:{server.server_port}'
             watch = f'{base}/watch/{video_id}/?source=eagle&mode=non-h&ui={ui}'
             assert page.goto(watch).ok
+            page.locator(".video-metadata > summary").click()
             paths = page.get_by_role('navigation', name='Eagle 資料夾路徑').locator('ol')
             assert paths.count() == 2
             first, second = (paths.nth(i).get_by_role('link') for i in range(2))
@@ -553,7 +556,7 @@ def test_eagle_folder_paths_open_readers_and_source_folders(albums, monkeypatch,
             assert second.all_text_contents() == ['Eagle', '另一章']
             root = urlsplit(first.first.get_attribute('href'))
             assert root.path == '/EAGLE_folders/'
-            assert parse_qs(root.query) == {'mode': ['non-h'], 'ui': [ui]}
+            assert parse_qs(root.query) == {'ui': [ui]}
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 paths.nth(1).scroll_into_view_if_needed()
                 page.screenshot(path=str(Path(review) / f'eagle-video-paths-{width}.png'))
@@ -562,21 +565,24 @@ def test_eagle_folder_paths_open_readers_and_source_folders(albums, monkeypatch,
             page.keyboard.press('Tab')
             playwright.expect(first.last).to_be_focused()
             page.keyboard.press('Enter')
-            page.wait_for_url(f'**{child_album_path}**')
+            page.wait_for_url('**/EAGLE_folder/child/**')
+            playwright.expect(page.get_by_role('heading', name='另一章', exact=True)).to_be_visible()
+
+            assert page.goto(f'{base}{child_album_path}?source=eagle&mode=non-h&ui={ui}').ok
             album_paths = page.get_by_role('navigation', name='Eagle 資料夾路徑')
             links = album_paths.get_by_role('link')
             assert links.all_text_contents() == ['Eagle', '分類', TITLE, '另一章']
-            playwright.expect(links.last).to_have_attribute('aria-current', 'page')
+            assert [urlsplit(href).path for href in links.evaluate_all('links => links.map(link => link.href)')] == [
+                '/EAGLE_folders/', '/EAGLE_folder/parent/', '/EAGLE_folder/work/', '/EAGLE_folder/child/',
+            ]
             if review:
                 page.screenshot(path=str(Path(review) / f'eagle-album-paths-{width}.png'))
             album_paths.get_by_role('link', name=TITLE, exact=True).click()
-            page.wait_for_url(f'**{parent_album_path}**')
-            playwright.expect(page.locator('#album-title')).to_have_text(TITLE)
-            album_paths.get_by_role('link', name='分類', exact=True).click()
-            page.wait_for_url('**/EAGLE_folder/parent/**')
-            playwright.expect(page.get_by_role('heading', name='分類', exact=True)).to_be_visible()
+            page.wait_for_url('**/EAGLE_folder/work/**')
+            playwright.expect(page.get_by_role('heading', name=TITLE, exact=True)).to_be_visible()
 
             assert page.goto(watch).ok
+            page.locator(".video-metadata > summary").click()
             second.last.click()
             page.wait_for_url('**/EAGLE_folder/videos/**')
             playwright.expect(page.get_by_role('heading', name='另一章', exact=True)).to_be_visible()
@@ -635,7 +641,7 @@ def test_album_channel_opens_the_existing_reader_and_returns_to_its_cover(albums
         assert urlsplit(target).path.startswith('/albums/')
         assert reader.select_one('main[data-page-family=album]')
         assert reader.select_one('[data-gallery-view=grid]')
-        assert reader.select_one('button.gallery-card-media[data-album-image]')
+        assert reader.select_one('button.gallery-card-media[data-gallery-image]')
         assert reader.select_one('.nav-links [aria-current=page]').text == '漫畫／圖集'
         assert reader.select_one('#globalSearch')['placeholder'] == '搜尋漫畫／圖集'
         assert not reader.select_one('.workbench-sidebar')
@@ -729,3 +735,62 @@ def test_album_reader_source_removal_and_invalid_reading_context_are_safe(albums
                    {'channel': 'video', 'album_reading': True, 'target': f'eagle_folder:{signature}:work'}):
         with pytest.raises(ValueError):
             CatalogQuery.create(**values)
+
+
+def test_management_album_shortcuts_respect_library_mode_and_visibility(albums):
+    from src.flowinone.catalog.albums import folder_album_targets, visible_folder_albums
+
+    _, _, db, _, catalog, source, *_ = albums
+    work = album(catalog)['id']
+    assert visible_folder_albums(db, ['work', 'empty'], 'non-h') == {'work': work}
+    assert not visible_folder_albums(db, ['work'], 'h')
+    with db.engine.begin() as conn:
+        conn.execute(text("UPDATE catalog_items SET browse_mode='h' WHERE id=:id"), {'id': work})
+    targets = folder_album_targets(db, ['work', 'child'])
+    assert targets['work'] == (work, 'h')
+    assert targets['child'][1] == 'non-h'
+    assert not visible_folder_albums(db, ['work'], 'non-h')
+    catalog.record_event(work, 'hide')
+    assert not visible_folder_albums(db, ['work'], 'h')
+    assert not folder_album_targets(db, ['work'])
+    assert visible_folder_albums(db, ['child'], 'non-h')
+    source['identity'] = 'different-library-with-identical-folder-ids'
+    assert not visible_folder_albums(db, ['child'], 'non-h')
+
+
+def test_downloaded_album_original_link_uses_only_a_known_work_page(albums):
+    _, client, db, sync, catalog, _, _, items, *_ = albums
+    book = album(catalog)['id']
+    url = f'/albums/{book}/?mode=non-h&source=eagle'
+
+    def original(suffix=''):
+        response = client.get(url + suffix)
+        assert response.status_code == 200
+        links = BeautifulSoup(response.data, 'html.parser').select('.album-heading .media-origin')
+        assert len(links) <= 1
+        return links[0]['href'] if links else None
+
+    assert original() is None
+    pages = [item for item in items if 'work' in item['folders']]
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_items SET original_url='javascript:void(0)' WHERE id=:id"), {'id': book})
+        conn.execute(text("UPDATE catalog_origins SET original_url='https://publisher.test/' WHERE catalog_item_id=:id"),
+                     {'id': book})
+    assert original() is None
+    for page in pages:
+        page.update(original_url=f'https://cdn.test/{page["id"]}.jpg', modified_at='2')
+    sync.sync(['eagle'])
+    assert original() is None
+    gallery = 'https://publisher.test/album/7?lang=zh&view=full'
+    for page in pages:
+        page.update(description=json.dumps({'metadata': {'galleryUrl': gallery}}), modified_at='3')
+    sync.sync(['eagle'])
+    assert original() == gallery
+    assert original('&reader=1') == gallery
+    pages[0].update(description=json.dumps({'source': 'https://publisher.test/album/8'}), modified_at='4')
+    sync.sync(['eagle'])
+    assert original() is None
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_items SET original_url=:url WHERE id=:id"),
+                     {'url': 'https://publisher.test/album/9', 'id': book})
+    assert original() == 'https://publisher.test/album/9'

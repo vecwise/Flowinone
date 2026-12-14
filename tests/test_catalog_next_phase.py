@@ -497,12 +497,12 @@ def test_legacy_knowledge_view_uses_list_and_content_clues_are_always_available(
         card["data-navigator-item"] for card in knowledge.select(".gallery-card")
     ] == [first]
     assert knowledge.select_one(".gallery-grid")["data-gallery-view"] == "list"
-    assert knowledge.select_one('form.navigator-query input[name="view"]') is None
+    assert knowledge.select_one('form.navigator-query input[name="view"][disabled]')
     card = knowledge.select_one(".gallery-card")
     assert card.select_one(".navigator-content-excerpt").get_text(strip=True) == "catalog search projection"
     assert card.select_one(".gallery-card-open")["href"] == "https://example.com/one"
     assert grid.select_one(".navigator-content-excerpt").get_text(strip=True) == "catalog search projection"
-    assert {button["data-gallery-view-option"] for button in knowledge.select("[data-gallery-view-option]")} == {"grid", "list"}
+    assert {button["data-gallery-view-option"] for button in knowledge.select("[data-gallery-view-option]")} == {"grid", "masonry"}
     assert "view=list" not in knowledge.select_one(".navigator-topic-list a")["href"]
 
 
@@ -516,7 +516,7 @@ def test_source_overview_uses_catalog_facets_and_keeps_source_pages(tmp_path):
     app.config.update(TESTING=True, FLOWINONE_RESOURCE_DB_PATH=str(database.path))
     register_routes(app)
     page = BeautifulSoup(app.test_client().get("/library/sources/").data, "html.parser")
-    assert page.select_one('a[href="/navigator/?scope=all"]') is not None
+    assert page.select_one('.nav-links a[data-entry=library][href^="/navigator/?"]') is not None
     resource = page.select_one('[data-source="resources"]')
     assert "1 筆" in resource.get_text()
     assert resource.select_one('a[href="/navigator/?scope=all&source=resources"]') is not None
@@ -597,7 +597,7 @@ def test_item_relations_are_explainable_renderer_recommendations(tmp_path):
     assert all(item["reason"] for item in related)
 
 
-def test_gallery_detail_has_a_source_launch_and_related_items_before_rebuild(tmp_path):
+def test_gallery_detail_has_a_source_launch_and_related_items_before_rebuild(tmp_path, automatic_eagle):
     database, first, second, third = _catalog(tmp_path)
     app = Flask(
         "catalog-gallery-detail",

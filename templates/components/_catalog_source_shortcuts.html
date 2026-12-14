@@ -2,10 +2,10 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}">
   <div class="catalog-source-tabs" role="group" aria-label="瀏覽來源">
-    {% for key, label in [('all', '全部來源'), ('bookmarks', '書籤'), ('eagle', 'Eagle')] %}
+    {% for key, label in [('all', '全部來源')] + (browse_source_options|list if video_browse or masonry_browse else [('bookmarks', '書籤'), ('eagle', 'Eagle')]) %}
     <button type="submit" name="{{ 'source_action' if key == 'all' else 'source' }}" value="{{ key }}" data-source-shortcut aria-pressed="{{ 'true' if (key == 'all' and query.sources|length == browse_source_options|length) or (query.sources|list == [key]) else 'false' }}">{{ label }}</button>
     {% endfor %}
   </div>
-  {% set using_source_shortcut = query.sources|length == browse_source_options|length or query.sources|list in [['bookmarks'], ['eagle']] %}
+  {% set using_source_shortcut = query.sources|length == browse_source_options|length or (query.sources|length == 1 if video_browse or masonry_browse else query.sources|list in [['bookmarks'], ['eagle']]) %}
   <span class="catalog-source-hint{% if using_source_shortcut %} sr-only{% endif %}" data-source-shortcuts-status role="status">目前：{{ source_summary }}</span>
 </form>

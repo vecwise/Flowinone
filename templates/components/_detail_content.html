@@ -13,6 +13,7 @@
     {% if preview %}
     <p class="navigator-detail-source" data-gallery-detail-source></p>
     <h2 id="navigator-detail-title" data-gallery-detail-title></h2>
+    <div data-preview-clues></div>
     {% endif %}
     {% if preview or detail.kind != 'resource' %}<p class="navigator-detail-description" {% if preview %}data-gallery-detail-description{% endif %}>{{ detail.description or '目前沒有額外說明。' }}</p>{% endif %}
     {% if not preview and detail.browse_targets %}
@@ -39,8 +40,11 @@
       {% if preview %}
       <a class="action-button primary" data-gallery-detail-launch href="#">開啟來源</a>
       <a class="action-button" data-gallery-detail-read href="#" hidden>閱讀內容</a>
+      <button class="action-button" type="button" data-preview-download data-download-bookmark hidden aria-haspopup="dialog">下載書籤</button>
+      <div class="navigator-detail-actions" data-gallery-detail-bookmark-media hidden></div>
       {% else %}
       {% if detail.original_url %}<a class="action-button primary" href="{{ detail.original_url }}" target="_blank" rel="noopener noreferrer">開啟原文</a>{% endif %}
+      {% include 'components/_bookmark_media_links.html' %}
       {% if detail.download_url %}<a class="action-button" href="{{ detail.download_url }}" download>下載</a>{% endif %}
       {% endif %}
     </div>

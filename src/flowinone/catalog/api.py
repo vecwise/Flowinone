@@ -16,8 +16,8 @@ from src.flowinone.resource_library.canonical import hash_text
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.web.api import api_error, parse_json, parse_query, validated_json
 from src.flowinone.web.common import path_is_within_roots
-from src.flowinone.web.browse_modes import current_mode
-from src.flowinone.web.browse_sources import apply_source_preference, source_preference
+from src.flowinone.web.browse_modes import apply_mode_preference, current_mode
+from src.flowinone.web.browse_sources import current_sources
 from src.flowinone.web.schemas import (
     CatalogEventRequest, CatalogFacetsOutput, CatalogItemOutput, CatalogItemsOutput,
     CatalogListOutput, CatalogListQuery, CatalogSessionOutput, CatalogSessionRequest,
@@ -59,7 +59,6 @@ def workbench_local_children():
     from .folders import local_root, local_reference
     from .workbench import source_folder_trees, local_load_url
     from .blueprint import _navigator_url, _navigator_query
-    from src.flowinone.web.browse_sources import current_sources
     sources = current_sources()
     if 'local' not in sources:
         return api_error('目前未選取本機來源。', 403)
@@ -90,6 +89,7 @@ def workbench_local_children():
         values = query.public_dict()
         values.update(target=node['key'],folder='',cursor='')
         node.update(url=_navigator_url(CatalogQuery.create(**values)), active=query.target==node['key'], expanded=False,
+                    display_path=' / '.join([base.name, *node['path'].split('/')]),
                     search=node['path'].casefold(), load_url=local_load_url(query,root,node['path']))
         for child in node['children']:
             decorate(child)
@@ -202,6 +202,9 @@ def api_item(item_id: str):
         if visible and visible[0]["item_type"] == "video" and visible[0].get("launch_source") in {"local", "eagle"}:
             visible[0]["playback_uri"] = visible[0]["media_uri"]
         preview = visible[0] if visible else item
+        if preview.get('launch_source') in {'bookmarks', 'resources'}:
+            from .bookmark_media import bookmark_media_links
+            preview['bookmark_media_links'] = bookmark_media_links(service, item_id, context.mode)
         from .topic_collection_web import topic_cards
         if preview.get('media_category') in {'image', 'video', 'album'}:
             preview['topic_collections'] = topic_cards(service, item_id, context,
@@ -281,7 +284,7 @@ def _validated_api_query() -> CatalogQuery:
 
 
 def _catalog_query_from_params(query: CatalogListQuery) -> CatalogQuery:
-    return apply_source_preference(query_from_params(
+    return apply_mode_preference(query_from_params(
         query.model_dump(), restrict_sources=False, legacy_bookmark=False))
 
 
@@ -354,10 +357,9 @@ def api_career_recommendation_feedback():
 
 
 def _preview_query() -> CatalogQuery:
-    requested = tuple(source for source in request.args.getlist("source") if source in CATALOG_SOURCES)
-    return apply_source_preference(CatalogQuery.create(scope="all", sources=requested or CATALOG_SOURCES,
+    return apply_mode_preference(CatalogQuery.create(scope="all", sources=current_sources(),
         channel=request.args.get('channel'), album_reading=request.args.get('album_reading'), target=request.args.get('target'),
-        mode=request.args.get('mode'), folder=request.args.get("folder"), archive=request.args.get("archive")))
+        mode=request.args.get('mode'), folder=request.args.get("folder"), bookmark_group=request.args.get("bookmark_group"), archive=request.args.get("archive")))
 
 
 @bp.get("/api/catalog/items/<item_id>/similar-images")
@@ -373,9 +375,8 @@ def api_similar_images(item_id: str):
         return api_error("Catalog item not found", 404)
     except ValueError as exc:
         return api_error(str(exc), 400)
-    if source_preference() or context.mode:
-        matching = service.matching_ids(context, [item["id"] for item in payload["items"]])
-        payload["items"] = [item for item in payload["items"] if item["id"] in matching]
+    matching = service.matching_ids(context, [item["id"] for item in payload["items"]])
+    payload["items"] = [item for item in payload["items"] if item["id"] in matching]
     payload["items"] = visible_items(
         service,
         payload,
@@ -657,3 +658,23 @@ def api_catalog_similarity_rebuild():
         force=True,
     )
     return validated_json({"job": job}, CatalogSimilarityJobEnvelope, 202)
+
+
+@bp.post('/api/catalog/items/<item_id>/download')
+def api_bookmark_download(item_id):
+    from .bookmark_downloads import DownloadAction, DownloadError, download
+    data = parse_json(DownloadAction)
+    try:
+        return download(_database(), item_id, data)
+    except LookupError:
+        return api_error('找不到唯一且有效的 Chrome 書籤來源。', 404)
+    except DownloadError as exc:
+        return api_error(str(exc), 409)
+
+
+@bp.post('/api/catalog/bookmark-media')
+def api_bookmark_media():
+    from .bookmark_downloads import BookmarkLookup
+    from .bookmark_media import media_links_by_bookmark
+    data = parse_json(BookmarkLookup)
+    return {'links': media_links_by_bookmark(CatalogService(_database()), data.item_ids, data.mode)}

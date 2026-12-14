@@ -9,37 +9,27 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+def path_from_env(name: str, default: Path) -> Path:
+    configured = os.environ.get(name, "").strip()
+    return (Path(configured).expanduser() if configured else default).resolve()
+
+
 def data_dir() -> Path:
-    """Return the absolute writable data directory, independent of cwd."""
-    configured = os.environ.get("FLOWINONE_DATA_DIR", "").strip()
-    return (
-        Path(configured).expanduser().resolve()
-        if configured
-        else (PROJECT_ROOT / "data").resolve()
-    )
+    return path_from_env("FLOWINONE_DATA_DIR", PROJECT_ROOT / "data")
 
 
 def item_database_path() -> Path:
-    configured = os.environ.get("FLOWINONE_ITEM_DB_PATH", "").strip()
-    return (
-        Path(configured).expanduser().resolve()
-        if configured
-        else data_dir() / "item_db.db"
-    )
+    return path_from_env("FLOWINONE_ITEM_DB_PATH", data_dir() / "item_db.db")
 
 
 def thumbnail_cache_database_path() -> Path:
-    configured = os.environ.get("FLOWINONE_THUMBNAIL_DB_PATH", "").strip()
-    return (
-        Path(configured).expanduser().resolve()
-        if configured
-        else data_dir() / "cache.db"
-    )
+    return path_from_env("FLOWINONE_THUMBNAIL_DB_PATH", data_dir() / "cache.db")
 
 
 __all__ = [
     "PROJECT_ROOT",
     "data_dir",
+    "path_from_env",
     "item_database_path",
     "thumbnail_cache_database_path",
 ]

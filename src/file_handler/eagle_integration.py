@@ -12,13 +12,11 @@ from src.eagle_api.models import EaglePage
 from .models import ExternalServiceError, MediaDetail, MediaEntry, MediaNotFound, PageMetadata
 from .paths import (
     DEFAULT_THUMBNAIL_ROUTE,
-    DEFAULT_VIDEO_THUMBNAIL_ROUTE,
     IMAGE_EXTENSIONS,
     VIDEO_EXTENSIONS,
     _human_readable_size,
     _build_file_route,
     _build_thumbnail_route,
-    _media_thumbnail_candidates,
     _normalize_slashes,
 )
 
@@ -97,7 +95,7 @@ def get_eagle_folders():
         raise ExternalServiceError(f"Failed to fetch Eagle folders: {response.get('data')}")
 
     metadata = PageMetadata(
-        name="All Eagle Folders",
+        name="全部資料夾",
         category="collections",
         tags=["eagle", "folders"],
         path="/EAGLE_folder",
@@ -130,25 +128,22 @@ def get_eagle_images_by_folderid(eagle_folder_id, offset=0, limit=120):
     if response.get("status") != "success":
         raise ExternalServiceError(f"Failed to fetch images from Eagle folder: {response.get('data')}")
 
+    # Resolve the entire trail from one snapshot, even for deeply nested folders.
+    index = _eagle_folder_index()
+    current = index.get(eagle_folder_id, {})
+    current_folder = current.get("folder")
+    parent = current.get("parent")
+    visited = {eagle_folder_id}
     folder_links = []
-    current_folder, parent_folder = _get_eagle_folder_context(eagle_folder_id)
-    if current_folder:
-        path_stack = []
-        node = current_folder
-        parent = parent_folder
-        while parent:
-            parent_id = parent.get("id")
-            if parent_id:
-                path_stack.append({
-                    "id": parent_id,
-                    "name": parent.get("name", parent_id),
-                    "url": f"/EAGLE_folder/{parent_id}/"
-                })
-                grand = _get_eagle_folder_context(parent_id)[1]
-                parent = grand
-            else:
-                break
-        folder_links = list(reversed(path_stack))
+    while parent and (parent_id := parent.get("id")) and parent_id not in visited:
+        visited.add(parent_id)
+        folder_links.append({
+            "id": parent_id,
+            "name": parent.get("name") or parent_id,
+            "url": f"/EAGLE_folder/{parent_id}/"
+        })
+        parent = index.get(parent_id, {}).get("parent")
+    folder_links.reverse()
 
     folder_name = current_folder.get("name") if current_folder else eagle_folder_id
 
@@ -176,7 +171,7 @@ def get_eagle_images_by_tag(target_tag, offset=0, limit=120):
         raise ExternalServiceError(f"Error fetching images with tag '{target_tag}': {response.get('data')}")
 
     metadata = PageMetadata(
-        name=f"Images with Tag: {target_tag}",
+        name=f"標籤 · {target_tag}",
         category="tag",
         tags=[target_tag],
         path=f"/EAGLE_tag/{target_tag}",
@@ -234,7 +229,7 @@ def get_eagle_tags():
     tags.sort(key=lambda item: item["name"].lower())
 
     metadata = PageMetadata(
-        name="EAGLE Tags",
+        name="全部標籤",
         category="tag-list",
         tags=[],
         path="/EAGLE_tags",
@@ -256,7 +251,7 @@ def search_eagle_items(keyword, offset=0, limit=120):
     data = _format_eagle_items(raw_items, sort_by=None)
 
     metadata = PageMetadata(
-        name=f"Search Results: {keyword}",
+        name=f"搜尋 · {keyword}",
         category="search",
         tags=[keyword],
         path=f"/search?query={keyword}",
@@ -275,7 +270,7 @@ def get_eagle_smart_folders():
         raise ExternalServiceError(f"Failed to fetch Eagle smart folders: {response.get('data')}")
 
     metadata = PageMetadata(
-        name="Eagle Smart Folders",
+        name="智慧資料夾",
         category="smart-collections",
         tags=["eagle", "smart-folders"],
         path="/EAGLE_smart_folders/",
@@ -287,7 +282,7 @@ def get_eagle_smart_folders():
         folder_id = folder.get("id")
         if not folder_id:
             continue
-        items_response = EG.EAGLE_get_smart_folder_items(folder_id, limit=24, fields=["id", "name", "ext"])
+        items_response = EG.EAGLE_get_smart_folder_items(folder_id, limit=24, fields=["id", "name", "ext", "fileName"])
         items = items_response.get("data") or [] if items_response.get("status") == "success" else []
         data.append(MediaEntry(
             id=folder_id,
@@ -336,8 +331,8 @@ def get_eagle_stream_items(offset=0, limit=30):
     return _format_eagle_items(raw_items, sort_by="modificationTime", reverse=True)
 
 
-def get_eagle_catalog_source(*, force=False):
-    """Return stable and mutable identifiers for the active Eagle library."""
+def get_eagle_catalog_source(*, force=False, include_folder_covers=False):
+    """Return library identity, version, and optionally covers from the same response."""
     response = _get_eagle_library_info(force=force)
     if response.get("status") != "success":
         raise ExternalServiceError(
@@ -353,10 +348,18 @@ def get_eagle_catalog_source(*, force=False):
         or data.get("updatedAt")
         or ""
     )
-    return {
+    source = {
         "identity": str(identity), "version": str(version),
         "name": str(data.get("name") or ""), "path": str(data.get("path") or ""),
     }
+    folders = data.get("folders")
+    if include_folder_covers and isinstance(folders, list):
+        source["folder_covers"] = {
+            str(folder["id"]): str(folder["coverId"])
+            for folder, _ in _iter_eagle_folders(folders)
+            if folder.get("id") and folder.get("coverId")
+        }
+    return source
 
 
 def get_eagle_catalog_folders(*, detailed=False):
@@ -392,6 +395,7 @@ def get_eagle_catalog_page(offset=0, limit=1000):
                 "id",
                 "name",
                 "ext",
+                "fileName",
                 "url",
                 "website",
                 "tags",
@@ -566,17 +570,6 @@ def _normalize_item_tags(raw_tags):
     return list(tags.keys())
 
 
-def _get_eagle_folder_context(folder_id):
-    """
-    取得指定 Eagle 資料夾及其父資料夾資訊。
-    Returns (current_folder, parent_folder)
-    """
-    entry = _eagle_folder_index().get(folder_id)
-    if not entry:
-        return None, None
-    return entry["folder"], entry["parent"]
-
-
 def get_eagle_video_details(item_id):
     """從 Eagle API 取得影片詳細資訊與播放所需路徑。"""
     return _get_eagle_media_details(item_id, "video")
@@ -614,7 +607,7 @@ def _get_eagle_media_details(item_id, kind):
         candidates = (named_candidate, file_name, id_candidate)
     else:
         candidates = (file_name, named_candidate, id_candidate)
-    media_path, ext = _find_eagle_media_file(item_dir, candidates, kind, ext)
+    media_path, ext = _find_eagle_media_file(item_dir, candidates, kind)
 
     absolute_path = _normalize_slashes(os.path.abspath(media_path))
     relative_path = _normalize_slashes(os.path.relpath(media_path, library_path))
@@ -622,7 +615,7 @@ def _get_eagle_media_details(item_id, kind):
     modified_time = datetime.fromtimestamp(os.path.getmtime(media_path))
     if kind == "video":
         source_url = _build_file_route(media_path, "external")
-        thumbnail_route = _find_eagle_video_thumbnail(media_path)
+        thumbnail_route = _build_thumbnail_route(media_path)
         default_mime_type = "video/mp4"
     else:
         source_url = thumbnail_route = _build_file_route(media_path, "external")
@@ -663,41 +656,45 @@ def _get_eagle_media_details(item_id, kind):
     return metadata, detail
 
 
-def _find_eagle_media_file(item_dir, candidates, kind, reported_ext):
+def _find_eagle_media_file(item_dir, candidates, kind):
+    extensions = VIDEO_EXTENSIONS if kind == "video" else IMAGE_EXTENSIONS
     for candidate in candidates:
-        if not candidate:
+        if not candidate or '/' in candidate or '\\' in candidate:
             continue
         path = os.path.join(item_dir, candidate)
         if not os.path.isfile(path):
             continue
-        # Eagle's reported video extension applies to named candidates.
-        if kind == "video":
-            return path, reported_ext
         ext = os.path.splitext(candidate)[1].lstrip(".").lower()
-        if ext in IMAGE_EXTENSIONS:
+        if ext in extensions:
             return path, ext
 
-    extensions = VIDEO_EXTENSIONS if kind == "video" else IMAGE_EXTENSIONS
     if os.path.isdir(item_dir):
-        for entry in os.listdir(item_dir):
+        for entry in sorted(os.listdir(item_dir)):
+            if entry.startswith('.') or os.path.splitext(entry)[0].lower().endswith('_thumbnail'):
+                continue
             ext = os.path.splitext(entry)[1].lstrip(".").lower()
-            if ext in extensions:
-                return os.path.join(item_dir, entry), ext
+            path = os.path.join(item_dir, entry)
+            if ext in extensions and os.path.isfile(path):
+                return path, ext
 
     raise MediaNotFound(f"{kind.capitalize()} file not found on disk.")
-
-
-def _find_eagle_video_thumbnail(media_path):
-    if any(os.path.isfile(candidate) for candidate in _media_thumbnail_candidates(media_path)):
-        return _build_thumbnail_route(media_path)
-    return DEFAULT_VIDEO_THUMBNAIL_ROUTE
 
 
 def _eagle_item_path(item, library_path):
     item_id = item.get("id")
     item_name = item.get("name") or "unknown"
-    item_ext = item.get("ext") or "jpg"
-    return os.path.join(library_path, "images", f"{item_id}.info", f"{item_name}.{item_ext}")
+    file_name = item.get("fileName")
+    item_ext = (item.get("ext") or os.path.splitext(file_name or '')[1] or 'jpg').lower().lstrip('.')
+    item_dir = os.path.join(library_path, "images", f"{item_id}.info")
+    display_name = f"{item_name}.{item_ext}"
+    kind = 'video' if item_ext in VIDEO_EXTENSIONS else 'image'
+    if item_ext in IMAGE_EXTENSIONS or kind == 'video':
+        try:
+            path, _ = _find_eagle_media_file(item_dir, (file_name, display_name, f'{item_id}.{item_ext}'), kind)
+            return path
+        except MediaNotFound:
+            pass
+    return os.path.join(item_dir, display_name)
 
 
 def _sort_eagle_items(items, sort_by, reverse=False):
@@ -727,9 +724,8 @@ def _format_eagle_items(image_items, *, sort_by="name", reverse=False, library_p
         if not image_id:
             continue
         image_name = image.get("name", "unknown")
-        image_ext = image.get("ext", "jpg")
         media_path = _eagle_item_path(image, base)
-        normalized_ext = (image_ext or "").lower()
+        normalized_ext = os.path.splitext(media_path)[1].lower().lstrip('.')
         is_video = normalized_ext in VIDEO_EXTENSIONS
 
         data.append(MediaEntry(
@@ -739,6 +735,9 @@ def _format_eagle_items(image_items, *, sort_by="name", reverse=False, library_p
             thumbnail_route=_build_thumbnail_route(media_path, fallback_to_original=False),
             item_path=os.path.abspath(media_path),
             media_type="video" if is_video else "image",
+            duration_seconds=image.get("duration") if is_video else None,
+            original_url=image.get('url') or image.get('website'),
+            description=image.get('annotation'),
             ext=normalized_ext or None
         ))
 
@@ -750,7 +749,7 @@ def get_subfolders_info(folder_id):
     根據指定的 folder_id，取出其 children（子資料夾 id list），
     並組成符合前端展示格式的 list of dict。
     """
-    folder, _ = _get_eagle_folder_context(folder_id)
+    folder = _eagle_folder_index().get(folder_id, {}).get("folder")
     if not folder:
         return []
 

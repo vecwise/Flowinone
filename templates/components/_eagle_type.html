@@ -1,0 +1,11 @@
+<div class="eagle-kind">
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+    {% if item.item_type == 'folder' %}<path fill="#f6cf78" stroke="#ac7017" d="M2 5h8l2 3h10v12H2z"/><path d="M3 10h18" stroke="#ac7017"/>{% if metadata.category == 'smart-collections' %}<path d="M8 12h8l-4 4v2"/>{% endif %}
+    {% elif item.item_type == 'video' %}<rect x="2" y="4" width="20" height="16" rx="3"/><path fill="currentColor" d="m10 9 5 3-5 3z"/>
+    {% elif item.item_type == 'tag' %}<path d="M3 3h9l10 10-9 9L3 12z"/><circle cx="8" cy="8" r="1"/>
+    {% else %}<rect x="2" y="3" width="20" height="18" rx="3"/><circle cx="8" cy="9" r="2"/><path d="m3 18 6-5 4 3 4-5 5 6"/>{% endif %}
+  </svg>
+  {{ '智慧資料夾' if metadata.category == 'smart-collections' else item_type_labels.get(item.item_type, item.item_type) }}
+  {% if item.ext %} · {{ item.ext|upper }}{% endif %}
+  {% if item.album_url %}<a data-open-album href="{{ item.album_url|ui_href }}">圖集 ↗</a>{% endif %}
+</div>

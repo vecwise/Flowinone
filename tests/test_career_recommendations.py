@@ -14,8 +14,6 @@ from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
-from src.flowinone.web.browse_modes import COOKIE_NAME as MODE_COOKIE
-from src.flowinone.web.browse_sources import COOKIE_NAME as SOURCES_COOKIE
 
 
 @pytest.fixture
@@ -94,8 +92,7 @@ def test_career_context_ranking_reasons_and_scope(career_recommendations):
     CatalogService(db).record_event(ids['query'], 'view')
     assert [card['id'] for card in related(client, anchor, unviewed=True)] == [
         ids[key] for key in ('tag', 'title', 'extra')]
-    client.set_cookie(SOURCES_COOKIE, 'bookmarks')
-    assert [card['id'] for card in related(client, anchor, source='resources')] == [ids['query'], ids['tag']]
+    assert [card['id'] for card in related(client, anchor, source='bookmarks')] == [ids['query'], ids['tag']]
 
 
 def test_career_feedback_is_editable_and_scoped_to_search(career_recommendations):
@@ -108,9 +105,7 @@ def test_career_feedback_is_editable_and_scoped_to_search(career_recommendations
     endpoint = '/api/catalog/career-recommendation-feedback'
     payload = {'token': card['career_feedback_token'], 'feedback': 'helpful'}
     assert client.post(endpoint, json={**payload, 'token': 'bad-token'}).status_code == 400
-    client.set_cookie(MODE_COOKIE, 'h')
-    assert client.post(endpoint, json=payload).status_code == 409
-    client.delete_cookie(MODE_COOKIE)
+    assert client.post(endpoint + '?mode=h', json=payload).status_code == 409
     assert client.post(endpoint, json=payload).status_code == 204
     assert client.post(endpoint, json={**payload, 'feedback': 'irrelevant'}).status_code == 204
     assert related(client, anchor)[1]['career_feedback'] == 'irrelevant'

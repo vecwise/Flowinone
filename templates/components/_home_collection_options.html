@@ -13,9 +13,9 @@
       {% if pref.cover_item_id and pref.cover_item_id not in cover_choices|map(attribute='id')|list %}<label><input type="radio" name="cover_item_id" value="{{ pref.cover_item_id }}" checked>保留目前指定作品（若已不在目前範圍，首頁暫用自動封面）</label>{% endif %}
     </fieldset>
   </form>
-  <form method="get" class="home-cover-search"><label for="cover-q">在集合裡找封面</label><input type="search" id="cover-q" name="q" value="{{ cover_query.q }}"><button type="submit" class="action-button">搜尋封面作品</button></form>
+  <form method="get" class="home-cover-search"><label for="cover-q">在集合裡找封面</label><input type="search" id="cover-q" name="q" value="{{ cover_query.q }}">{% for source in browse_explicit_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit" class="action-button">搜尋封面作品</button></form>
   <div class="home-cover-picker">{% for item in cover_choices %}<label><input type="radio" name="cover_item_id" form="home-options-form" value="{{ item.id }}" {% if pref.cover_item_id==item.id %}checked{% endif %}>{% if item.thumbnail_ref %}<img src="{{ item.thumbnail_ref }}" alt="" width="160" height="110" loading="lazy">{% endif %}<span>{{ item.title }}</span></label>{% endfor %}</div>
   {% if not cover_choices %}<p>目前來源或搜尋中沒有可選的封面作品；請調整搜尋或來源。隱藏與置頂仍可以單獨設定。</p>{% endif %}
-  {% if cover_next %}<a href="{{ url_for('catalog.home_collection_options',key=entry.key,q=cover_query.q or None,cursor=cover_next) }}">下一批封面作品</a>{% endif %}
-  <div class="smart-actions"><button class="action-button primary" type="submit" form="home-options-form">儲存首頁設定</button><a href="{{ url_for('catalog.collection_entry',collection_key=entry.key,presentation='works') }}">瀏覽這個集合</a><a href="{{ url_for('catalog.home_collection_settings',mode=entry.mode) }}">返回首頁集合整理</a></div>
+  {% if cover_next %}<a href="{{ url_for('catalog.home_collection_options',key=entry.key,q=cover_query.q or None,cursor=cover_next,source=browse_explicit_sources) }}">下一批封面作品</a>{% endif %}
+  <div class="smart-actions"><button class="action-button primary" type="submit" form="home-options-form">儲存首頁設定</button><a href="{{ url_for('catalog.collection_entry',collection_key=entry.key,presentation='works',source=browse_explicit_sources) }}">瀏覽這個集合</a><a href="{{ url_for('catalog.home_collection_settings',mode=entry.mode) }}">返回首頁集合整理</a></div>
 </section>

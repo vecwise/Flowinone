@@ -23,7 +23,8 @@ from .canonical import hash_text, hash_url, normalize_resource_url
 from .database import ResourceDatabase, get_resource_database
 from .extractors import ExtractedContent, ExtractedMetadata, extractor_for
 from .jobs import JobQueue
-from .models import AIArtifact, Resource, ResourceContent, ResourceTag, new_id, utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
+from .models import AIArtifact, Resource, ResourceContent, ResourceTag
 from .projection import refresh_resource_catalog
 from .repository import ResourceNotFound, ResourceRepository
 from .settings import ResourceSettings, get_resource_settings

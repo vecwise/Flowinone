@@ -13,10 +13,11 @@ from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.catalog.targets import BrowseTargetService
 from src.flowinone.resource_library.database import get_resource_database
 from src.flowinone.resource_library.service import ResourceService
+from src.flowinone.web.browse_sources import SOURCE_OPTIONS
 
 
 @pytest.fixture(params=['video', 'album'])
-def channel_library(tmp_path, monkeypatch, request):
+def channel_library(tmp_path, monkeypatch, request, automatic_eagle):
     channel = request.param
     from src.file_handler.thumbnails import extensions
     provider = tmp_path / 'album_rules.py'
@@ -45,7 +46,7 @@ def channel_library(tmp_path, monkeypatch, request):
     })
     db = get_resource_database(tmp_path / 'videos.db')
     resources = {}
-    for mode in ('non-h', 'h', 'music'):
+    for mode in ('non-h', 'h'):
         url = (f'https://www.youtube.com/watch?v=resources-{mode}' if channel == 'video' else
                f'https://gallery.example/albums/resources-{mode}')
         resources[mode] = ResourceService(db, link_thumbnail_cache=False).create_url(
@@ -54,7 +55,8 @@ def channel_library(tmp_path, monkeypatch, request):
     ids, sync = {}, CatalogSyncService(db)
     with db.write_transaction() as conn:
         for mode in ('non-h', 'h', 'music'):
-            for source in ('local', 'eagle', 'bookmarks', 'resources'):
+            sources = ('bookmarks',) if mode == 'music' else ('local', 'eagle', 'bookmarks', 'resources')
+            for source in sources:
                 for category in ('video', 'image', 'album', 'page'):
                     key = f'{source}-{mode}-{category}'
                     folder = 'Watch' if category == channel else 'Distractions'
@@ -74,7 +76,7 @@ def channel_library(tmp_path, monkeypatch, request):
                         detail_uri=detail, tags=((mode, source), ('shared', source),
                                                 ('channel-topic' if category == channel else 'other-topic', source)),
                         metadata={'folder_path': f'Bookmarks Bar / {folder}' +
-                                  (' / hin' if (source, mode) == ('bookmarks', 'h') else ''),
+                                  (' / hin' if (source, mode) == ('bookmarks', 'h') else ' / music' if mode == 'music' else ''),
                                   'folders': [folder.lower()]},
                         thumbnail_ref='/static/collection_non_h.svg', duration_seconds=60)
     from src.flowinone.catalog.classification import ClassificationService
@@ -130,27 +132,17 @@ def test_eagle_refresh_metadata_is_filterable_in_video_channel(channel_library):
 
     def assert_results(result, *expected):
         cards = [card['data-navigator-item'] for card in result.select('[data-navigator-item]')]
-        assert result.select_one('#navigator-results-heading').get_text(strip=True) == f'{len(expected)} 個項目'
+        assert result.select_one('#navigator-results-heading').get_text(strip=True) == f'{len(expected)} 部影片'
         assert sorted(cards) == sorted(expected)
 
-    def pick(result, field, label, count):
-        link = result.select_one(f'[data-explore-row="{field}"] [data-explore-choice="{label}"]')
-        assert int(link['data-explore-count']) == count
-        return soup(client, link['href'])
-
-    initial = soup(client, url)
-    people = pick(initial, 'people', 'Alex Lee', 1)
-    assert_results(people, ids[first])
-    assert_results(pick(initial, 'tags', 'Botany', 2), ids[first], tag_only)
-    both = pick(people, 'tags', 'Botany', 1)
+    people_url = url + '&' + urlencode({'attribute': 'people=Alex Lee'})
+    assert_results(soup(client, people_url), ids[first])
+    assert_results(soup(client, url + '&tags=Botany'), ids[first], tag_only)
+    both = soup(client, people_url + '&tags=Botany')
     assert_results(both, ids[first])
-    assert {node['data-explore-choice'] for node in both.select(
-        '[data-explore-choice][aria-current="true"]'
-    )} == {'Alex Lee', 'Botany'}
-
-    topic = initial.select_one('#navigator-field-topics option[value="topics=Conservation"]')
-    assert topic is not None
-    assert_results(soup(client, url + '&' + urlencode({'attribute': topic['value']})), ids[first])
+    assert both.select_one('#navigator-query input[type=hidden][name=attribute]')['value'] == 'people=Alex Lee'
+    assert both.select_one('#navigator-query input[type=hidden][name=tags]')['value'] == 'botany'
+    assert_results(soup(client, url + '&' + urlencode({'attribute': 'topics=Conservation'})), ids[first])
 
 
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
@@ -177,7 +169,7 @@ def test_video_text_search_finds_eagle_metadata_without_title_or_description_mat
     def search(term):
         result = soup(client, url + urlencode({'q': term}))
         cards = result.select('[data-navigator-item]')
-        assert result.select_one('#navigator-results-heading').get_text(strip=True) == f'{len(cards)} 個項目'
+        assert result.select_one('#navigator-results-heading').get_text(strip=True) == f'{len(cards)} 部影片'
         return [card['data-navigator-item'] for card in cards]
 
     for term in ('Alex Lee', 'A. Lee', '潮間帶調查', 'botany', '★'):
@@ -269,30 +261,31 @@ def test_channel_title_search_ignores_standalone_separators(channel_library, sep
 def test_channel_filters_four_sources_before_paging_facets_and_recommendations(channel_library, mode):
     app, db, ids, _, _, channel = channel_library
     client = app.test_client()
-    client.set_cookie('flowinone_browse_mode', mode)
     expected = {ids[f'{source}-{mode}-{channel}'] for source in ('local', 'eagle', 'bookmarks', 'resources')}
+    if mode == 'non-h':
+        expected.add(ids[f'bookmarks-music-{channel}'])
     found, cursor = [], ''
     while True:
-        response = client.get('/api/catalog/items', query_string={'channel': channel, 'media': 'image', 'limit': 1, 'cursor': cursor})
+        response = client.get('/api/catalog/items', query_string={'channel': channel, 'mode': mode, 'media': 'image', 'limit': 1, 'cursor': cursor})
         assert response.status_code == 200
         payload = response.json
-        assert payload['total_estimate'] == 4
+        assert payload['total_estimate'] == len(expected)
         assert payload['query']['channel'] == channel and payload['query']['media'] == channel
-        assert sum(payload['facets']['types'].values()) == 4
-        assert {tag['name'] for tag in payload['facets']['tags']} <= {mode, 'shared', 'channel-topic'}
-        assert payload['facets']['sources'] == dict(local=1, eagle=1, bookmarks=1, resources=1)
+        assert sum(payload['facets']['types'].values()) == len(expected)
+        assert {tag['name'] for tag in payload['facets']['tags']} <= {mode, 'shared', 'channel-topic'} | ({'music','音樂','folder:Watch','folder:Bookmarks Bar','folder:music'} if mode=='non-h' else set())
+        assert payload['facets']['sources'] == dict(local=1, eagle=1, bookmarks=len(expected)-3, resources=1)
         found.extend(item['id'] for item in payload['items'])
         cursor = payload['next_cursor']
         if not cursor:
             break
-    assert set(found) == expected and len(found) == 4
+    assert set(found) == expected and len(found) == len(expected)
     anchor = ids[f'local-{mode}-{channel}']
-    related = client.get(f'/api/catalog/items/{anchor}/related?channel={channel}').json['items']
+    related = client.get(f'/api/catalog/items/{anchor}/related?channel={channel}&mode={mode}').json['items']
     assert related and {item['id'] for item in related} <= expected
-    assert client.get(f'/api/catalog/items/{ids[f"local-{mode}-image"]}?channel={channel}').status_code == 404
+    assert client.get(f'/api/catalog/items/{ids[f"local-{mode}-image"]}?channel={channel}&mode={mode}').status_code == 404
     # Ordinary Navigator and its media filter keep their existing behavior.
-    assert client.get('/api/catalog/items').json['total_estimate'] == 16
-    assert client.get('/api/catalog/items?media=image').json['total_estimate'] == 2
+    assert client.get('/api/catalog/items?mode=' + mode).json['total_estimate'] == (20 if mode=='non-h' else 16)
+    assert client.get('/api/catalog/items?media=image&mode=' + mode).json['total_estimate'] == 2
 
 
 @pytest.mark.parametrize('ui', ['baseline', 'workbench'])
@@ -309,20 +302,33 @@ def test_shared_ui_links_counts_reset_and_lazy_folders_stay_in_channel(channel_l
     assert not page.select_one('select[name=media]')
     assert page.select_one('input[name=channel]')['value'] == channel
     source_buttons = page.select('.catalog-quick-bar [data-source-shortcut]')
-    assert [button.get_text(strip=True) for button in source_buttons] == ['全部來源', '書籤', 'Eagle']
+    assert [button.get_text(strip=True) for button in source_buttons] == ['全部來源', *[label for _, label in SOURCE_OPTIONS]]
     assert len(page.select('[data-source-shortcuts]')) == 1
     assert page.select_one('.catalog-result-options [data-save-search-open]')
     assert not page.select_one('.browse-controls [data-save-search-open]')
     assert len(page.select('.gallery-results-heading #navigator-sort')) == 1
     assert {card['data-media-category'] for card in page.select('.gallery-card')} == {channel}
     assert not page.select_one('[data-folder-search*="Distractions"]')
-    assert page.select_one('[data-quick-explore] [data-explore-choice]')
+    if channel == 'video':
+        assert not page.select('.navigator-advanced, .search-syntax, [data-quick-explore], .workbench-sidebar')
+        assert [link.text.strip() for link in page.select('.video-filter-bar .catalog-quick-nav a')] == ['全部影片', '未看', '最愛']
+        selected = soup(client, '/navigator/?channel=video&favorite=1&duration_max=300')
+        assert selected.select_one('#navigator-query input[name=favorite]')['value'] == '1'
+        assert selected.select_one('#navigator-query input[name=duration_max]')['value'] == '300.0'
+        reset = selected.select_one('.catalog-result-options .current-context-controls a')
+        assert reset.get_text(strip=True) == '清除條件'
+        assert params(reset['href'])['channel'] == ['video']
+        assert 'favorite' not in params(reset['href'])
+    else:
+        assert page.select_one('.catalog-result-options [data-quick-explore] [data-explore-choice]')
+        assert not page.select_one('.catalog-result-options[open]')
+        assert page.select_one('.album-browse [data-gallery-view=masonry]')
+        assert page.select_one('[data-workbench-range=all] small').text == '5'
+        assert page.select_one('[data-workbench-range=favorites] small').text == '1'
+        assert page.select_one('[data-workbench-range=unviewed] small').text == '4'
+        assert {node.text for node in page.select('.workbench-folder-link small')} == {'1','2'}
     for link in page.select('.workbench-library-nav a, .workbench-folder-link, .catalog-quick-nav a, .catalog-explore-link, .catalog-clear, [data-quick-explore] a, [data-command-item][href]'):
         assert params(link['href'])['channel'] == [channel]
-    assert page.select_one('[data-workbench-range=all] small').text == '4'
-    assert page.select_one('[data-workbench-range=favorites] small').text == '1'
-    assert page.select_one('[data-workbench-range=unviewed] small').text == '3'
-    assert {node.text for node in page.select('.workbench-folder-link small')} == {'1'}
     # Reset and each source/folder destination execute the same closed query.
     for link in page.select('.catalog-clear, .workbench-library-nav a, .workbench-folder-link'):
         destination = soup(client, link['href'])
@@ -390,7 +396,7 @@ def test_saved_search_sessions_source_changes_and_mode_changes_keep_the_channel(
     assert len(soup(client, changed.location).select('.gallery-card')) == 1
     detail_path = ('/video/Watch/local-non-h-video.mp4' if channel == 'video'
                    else f'/albums/{ids["local-non-h-album"]}/')
-    detail_url = detail_path + '?' + urlencode({'return_to': f'/navigator/?channel={channel}'})
+    detail_url = detail_path + '?' + urlencode({'return_to': f'/navigator/?channel={channel}&source=local'})
     changed = client.post('/browse-mode/', data={'csrf_token': csrf, 'mode': 'h', 'scope': 'media', 'return_to': detail_url})
     assert changed.status_code == 303
     assert params(changed.location)['channel'] == [channel] and params(changed.location)['mode'] == ['h']
@@ -413,36 +419,39 @@ def test_mode_destinations_and_media_scope_have_separate_state(channel_library):
     assert params(response.location) == {
         'channel': [channel], 'q': ['Reference'], 'source': ['resources'], 'mode': ['h'], 'resume_scroll': ['0'],
     }
-    assert client.get_cookie('flowinone_browse_mode').value == 'music'
+    assert not any('flowinone_media_scope=' in value for value in response.headers.getlist('Set-Cookie'))
 
     page = soup(client, response.location)
     assert {card['data-navigator-item'] for card in page.select('.gallery-card')} == {ids[f'resources-h-{channel}']}
-    client.set_cookie('flowinone_browse_mode', 'h')
+    client.set_cookie('flowinone_media_scope', 'h')
     for mode, label in [('non-h', 'non-H'), ('music', 'Music')]:
         entry = page.find('a', string=label)
         fixed = soup(client, entry['href'])
         assert fixed.select_one('.nav-links [aria-current=page]').text == label
-        assert fixed.body['data-browse-mode'] == mode
+        assert fixed.body['data-browse-mode'] == 'non-h'
         assert not fixed.select_one('#browse-mode, #media-browse-scope')
-        assert ids[f'local-{mode}-image'] in {card['data-navigator-item'] for card in fixed.select('.gallery-card')}
+        assert bool(fixed.select_one('#navigator-browse-scope')) == (mode == 'non-h')
+        source = 'bookmarks' if mode == 'music' else 'local'
+        assert ids[f'{source}-{mode}-image'] in {card['data-navigator-item'] for card in fixed.select('.gallery-card')}
         assert fixed.select_one('.catalog-media-select')
         result = client.get(f'/api/catalog/items?channel={mode}&mode=h&media=image&source=local').json
         assert result['query']['mode'] == mode
-        assert {item['id'] for item in result['items']} == {ids[f'local-{mode}-image']}
+        expected = set() if mode == 'music' else {ids[f'local-{mode}-image']}
+        assert {item['id'] for item in result['items']} == expected
         if mode == 'music':
-            detail = soup(client, f'/resources/{resources[mode]["id"]}/?' + urlencode({'return_to': entry['href']}))
-            assert detail.select_one('.nav-links [aria-current=page]').text == label
-            assert detail.select_one('.search-container input[name=channel]')['value'] == mode
+            detail = client.get(f'/resources/{resources["non-h"]["id"]}/?' + urlencode({'return_to': entry['href']}))
+            # The new Music shortcut is a non-H bookmark view. Legacy Music URLs
+            # still exclude resource-only details.
+            assert detail.status_code == 200
+            assert client.get(f'/resources/{resources["non-h"]["id"]}/?mode=music').status_code == 404
 
-    assert client.get_cookie('flowinone_browse_mode').value == 'h'
-    assert client.get_cookie('flowinone_media_scope').value == 'h'
-    assert soup(client, root).select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'h'
+    assert soup(client, root).select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'non-h'
     other_channel = 'album' if channel == 'video' else 'video'
-    assert soup(client, f'/navigator/?channel={other_channel}').select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'h'
+    assert soup(client, f'/navigator/?channel={other_channel}').select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'non-h'
     assert soup(client, root + '&mode=non-h').select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'non-h'
     legacy_music = soup(client, root + '&mode=music')
     assert legacy_music.select_one('.nav-links [aria-current=page]').text == 'Music'
-    assert {card['data-navigator-item'] for card in legacy_music.select('.gallery-card')} == {ids[f'resources-music-{channel}']}
+    assert not legacy_music.select(".gallery-card")
 
 
 @pytest.mark.parametrize('ui,width', [('baseline', 1280), ('workbench', 1440),
@@ -461,11 +470,16 @@ def test_media_scope_and_mode_destinations_on_desktop(channel_library, ui, width
     try:
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(channel='chrome', headless=True)
-            page = browser.new_page(viewport={'width': width, 'height': 900})
-            page.set_default_timeout(10000)
+            context = browser.new_context(viewport={'width': width, 'height': 900})
+            context.set_default_timeout(10000)
+            page = context.new_page()
+            other = context.new_page()
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
-            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel={channel}&ui={ui}')
+            base = f'http://127.0.0.1:{server.server_port}'
+            other.on('pageerror', lambda error: errors.append(str(error)))
+            other.goto(base + f'/navigator/?channel={channel}&mode=non-h&source=local&source=resources&limit=1&ui={ui}')
+            page.goto(base + f'/navigator/?channel={channel}&ui={ui}')
             picker = page.get_by_role('group', name='範圍', exact=True)
             active = picker.locator('[aria-pressed=true]')
             assert active.get_attribute('value') == 'non-h'
@@ -480,6 +494,37 @@ def test_media_scope_and_mode_destinations_on_desktop(channel_library, ui, width
             assert page.locator('#navigator-q').input_value() == 'Reference'
             assert page.locator(f'[data-navigator-item="{ids[f"local-h-{channel}"]}"]').count() == 1
 
+            def check_other():
+                args = params(other.url)
+                assert args['mode'] == ['non-h'] and set(args['source']) == {'local', 'resources'}
+                assert other.locator('#media-browse-scope [aria-pressed=true]').get_attribute('value') == 'non-h'
+                visible_ids = other.locator('[data-navigator-item]').evaluate_all(
+                    '(cards) => cards.map(card => card.dataset.navigatorItem)')
+                assert visible_ids and set(visible_ids) <= {
+                    ids[f'local-non-h-{channel}'], ids[f'resources-non-h-{channel}'],
+                }
+
+            other.bring_to_front()
+            other.reload()
+            check_other()
+            other.locator('#navigator-q').fill('Reference')
+            with other.expect_navigation():
+                other.locator('#navigator-q').press('Enter')
+            check_other()
+            first = other.locator('[data-navigator-item]').first.get_attribute('data-navigator-item')
+            following = other.locator('[data-browse-next]').get_attribute('href')
+            other.goto(base + following)
+            check_other()
+            assert other.locator('[data-navigator-item]').first.get_attribute('data-navigator-item') != first
+            other.go_back()
+            check_other()
+            other.go_forward()
+            check_other()
+            assert 'cursor=' in other.url
+            page.bring_to_front()
+            page.reload()
+            assert active.get_attribute('value') == 'h'
+
             nav = page.get_by_role('navigation', name='主要導覽').locator('.nav-links')
             nav.get_by_role('link', name='Music', exact=True).click()
             assert page.locator('.nav-links [aria-current=page]').inner_text() == 'Music'
@@ -487,7 +532,11 @@ def test_media_scope_and_mode_destinations_on_desktop(channel_library, ui, width
             nav.get_by_role('link', name='non-H', exact=True).click()
             assert page.locator('.nav-links [aria-current=page]').inner_text() == 'non-H'
             nav.get_by_role('link', name=CHANNEL_LABELS[channel], exact=True).click()
-            assert active.get_attribute('value') == 'h'
+            assert params(page.url)['mode'] == ['h']
+            if channel == 'album':
+                assert active.count() == 0
+            else:
+                assert active.get_attribute('value') == 'h'
             assert not errors
             if location := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(location) / f'scope-{channel}-{ui}-{width}.png'))
@@ -508,7 +557,7 @@ def test_channel_empty_results_and_invalid_channels_do_not_widen_scope(channel_l
     assert client.get('/navigator/?channel=invalid').status_code == 400
     assert client.get('/api/catalog/items?channel=invalid').status_code == 400
     management = soup(client, '/resources/?' + urlencode({'return_to': '/navigator/?channel=video'}))
-    assert [a.text.strip() for a in management.select('.nav-links [aria-current=page]')] == ['管理收藏']
+    assert management.select_one('a.app-settings[aria-current=page]')['aria-label'] == '設定與管理'
 
 
 @pytest.mark.parametrize("channel_library", ["video"], indirect=True)
@@ -518,7 +567,7 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
     source = '/navigator/?channel=video&view=list&shape=square&ui=workbench'
     page = soup(client, source)
     cards = page.select('.gallery-card')
-    assert len(cards) == 4
+    assert len(cards) == 5
     for card in cards:
         item_id = card['data-navigator-item']
         cover = card.select_one('.gallery-card-media')
@@ -533,12 +582,13 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
         assert watch.select_one('.video-watch-back')['href'] == back
         assert watch.select_one('html')['data-ui'] == 'workbench'
         assert watch.select_one('.nav-links [aria-current=page]').text == '影片'
+        assert not watch.select_one('.search-syntax')
         assert all(urlsplit(a['href']).path.startswith('/watch/') for a in watch.select('[data-related-item]'))
         assert bool(watch.select_one('.video-watch-stage video')) == (card['data-card-source'] in {'local', 'eagle'})
     mixed = soup(client, '/navigator/?scope=all&media=video&mode=non-h')
     assert {urlsplit(cover['href']).path for cover in mixed.select('.gallery-card-media')} == {
         f'/watch/{ids[f"{source}-non-h-video"]}/' for source in ('local', 'eagle', 'bookmarks', 'resources')
-    }
+    } | {f'/watch/{ids["bookmarks-music-video"]}/'}
     assert client.get(f'/watch/{ids["local-h-video"]}/').status_code == 404
     assert client.get(f'/watch/{ids["local-non-h-image"]}/').status_code == 404
 
@@ -551,6 +601,20 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
     assert watch.select_one('[data-video-embed]')['data-video-embed'] == 'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE'
     assert watch.select_one('.media-reading-actions a')['href'].startswith('https://www.youtube.com/watch?')
     assert watch.select_one('iframe') is None
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+def test_video_bookmark_folder_can_restore_its_source(channel_library):
+    app, _, ids, _, _, _ = channel_library
+    client = app.test_client()
+    page = soup(client, '/navigator/?channel=video&source=local&folder=Bookmarks+Bar+%2F+Watch')
+    form = page.select_one('.gallery-empty form')
+    fields = {field['name']: field['value'] for field in form.select('input, button[type=submit]')}
+    response = client.post(form['action'], data=fields)
+    assert response.status_code == 303
+    assert set(params(response.location)['source']) == {'bookmarks', 'local'}
+    restored = soup(client, response.location)
+    assert restored.select_one(f'[data-navigator-item="{ids["bookmarks-non-h-video"]}"]')
 
 
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
@@ -574,8 +638,6 @@ def test_eagle_video_alias_keeps_origin_scope_and_uses_watch_ranking(channel_lib
         add(conn, 'wrong-media', 'example.test', kind='image')
 
     client = app.test_client()
-    client.set_cookie('flowinone_browse_mode', 'non-h')
-    client.set_cookie('flowinone_browse_sources', 'local')
     original = ('/navigator/?scope=all&mode=h&source=eagle&site_domain=example.test'
                 f'&sort=recently_added&limit=48#item-{anchor}')
     args = urlencode({'return_to': original})
@@ -585,8 +647,7 @@ def test_eagle_video_alias_keeps_origin_scope_and_uses_watch_ranking(channel_lib
         assert page.select_one('.video-watch-back')['href'] == original
         assert page.select_one('.video-watch-layout > .video-watch-sidebar a[rel="next"], '
                                '.video-watch-layout > .video-watch-sidebar a[rel="prev"]')
-        assert not page.select('.video-watch-sidebar [data-related-item]')
-        cards = page.select('.video-watch-layout + #related [data-related-item]')
+        cards = page.select('.media-reading-content #related [data-related-item]')
         assert [card['data-related-item'] for card in cards] == [match]
         assert cards[0]['data-recommendation-token']
         assert urlsplit(cards[0]['href']).path == f'/watch/{match}/'

@@ -5,14 +5,15 @@ import hashlib
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from src.allinone_core.providers import PROFILE
+from src.allinone_core.works import HOSTS as YOUTUBE_HOSTS, work_target
 from sqlalchemy import text
 
 from src.flowinone.resource_library.canonical import normalize_resource_url
 from src.flowinone.resource_library.jobs import JobQueue
-from src.flowinone.resource_library.models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 from .bookmark_archive import origin_archive_sql
 
 TTL = timedelta(days=7)
@@ -51,14 +52,8 @@ def website_target(url):
         host = (parsed.hostname or '').lower().removeprefix('www.')
         if _MEDIA_PATH.search(parsed.path) or host.startswith(('cdn.', 'cdni.', 'img.', 'images.')):
             return None
-        if host in {'youtube.com', 'm.youtube.com', 'youtu.be'}:
-            parts = parsed.path.strip('/').split('/')
-            video = (parts[0] if host == 'youtu.be' else
-                     parts[1] if len(parts) == 2 and parts[0] in {'shorts', 'embed', 'live'} else
-                     parse_qs(parsed.query).get('v', [''])[0])
-            if not re.fullmatch(r'[\w-]{11}', video, flags=re.ASCII):
-                return None
-            return 'youtube:' + video, 'youtube', 'https://www.youtube.com/watch?v=' + video
+        if parsed.hostname in YOUTUBE_HOSTS:
+            return work_target(canonical)
         if host == PROFILE.get('clip_host'):
             match = re.match(r'^/([a-zA-Z0-9]+)/(?:video|embed)(?:/|$)', parsed.path)
             if not match:

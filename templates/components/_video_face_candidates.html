@@ -1,0 +1,25 @@
+{% if video_face_groups %}
+<details class="media-reading-metadata video-face-candidates" data-video-face-candidates>
+  <summary>同群影片</summary>
+  {% for group in video_face_groups %}
+  <section aria-labelledby="video-face-{{ group.tier }}">
+    <h2 id="video-face-{{ group.tier }}">{{ group.label }} · {{ group['items']|length }} 部</h2>
+    <ul class="video-face-works">
+      {% for candidate in group['items'] %}
+      <li data-face-candidate="{{ candidate.id }}">
+        <a class="video-face-title" href="{{ candidate.times[0].url|ui_href }}" data-video-leave>{{ candidate.title }}</a>
+        <ul class="video-face-times">
+          {% for evidence in candidate.times %}
+          <li>
+            <button type="button" class="action-button" data-video-face-seek="{{ evidence.current }}">本片 {{ evidence.current_label }}</button>
+            <a class="action-button" href="{{ evidence.url|ui_href }}" data-video-leave>候選 {{ evidence.peer_label }}</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</details>
+{% endif %}

@@ -1,10 +1,10 @@
-<form class="browse-mode-picker" id="browse-mode-form" method="post" action="{{ url_for('browse_modes.select_mode') }}"{% if media_scope_options %} hidden{% endif %}>
+<form class="browse-mode-picker" id="browse-mode-form" method="post" action="{{ url_for('browse_modes.select_mode') }}"{% if browse_scope_options %} hidden{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}">
-  {% if media_scope_options %}
+  {% if browse_scope_options and browse_channel in browse_media_channels %}
   <input type="hidden" name="scope" value="media">
-  {% else %}
-  <label for="browse-mode">模式</label><select id="browse-mode" name="mode" data-mode-select>{% for key, label in browse_modes %}<option value="{{ key }}" {% if browse_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% elif not browse_scope_options %}
+  <label for="browse-mode">模式</label><select id="browse-mode" name="mode" data-mode-select>{% for key, label in browse_modes if key != 'music' or browse_mode == 'music' %}<option value="{{ key }}" {% if browse_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   <noscript><button type="submit">切換</button></noscript>
   {% endif %}
 </form>

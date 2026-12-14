@@ -17,7 +17,7 @@ from src.flowinone.catalog.locking import database_is_locked
 
 from .database import ResourceDatabase, get_resource_database
 from .jobs import RETIRED_EAGLE_CAST_JOB, JobQueue
-from .models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 if TYPE_CHECKING:
     from .enrichment import EnrichmentService
@@ -42,7 +42,11 @@ class ResourceWorker:
 
         return EnrichmentService(self.database)
 
-    def _heartbeat(self) -> None:
+    def _claim(self, slots: int) -> list[dict]:
+        # Different attempts for the same job may overlap even inside this process.
+        return self.queue.claim(f"{self.owner}:{uuid.uuid4().hex}", limit=slots)
+
+    def _heartbeat(self, active_jobs=()) -> None:
         now = time.monotonic()
         if now - self._last_heartbeat < 20:
             return
@@ -61,10 +65,12 @@ class ResourceWorker:
                     ),
                 },
             )
+            self.queue.renew(conn, active_jobs)
         self._last_heartbeat = now
 
     def _process(self, job: dict) -> None:
         started = time.monotonic()
+        owner = job.get("lease_owner")
         try:
             if job.get("job_type") == "catalog_sync":
                 from src.flowinone.catalog.service import CatalogSyncService
@@ -105,7 +111,12 @@ class ResourceWorker:
             else:
                 self.enrichment.process_job(job)
         except Exception as exc:
-            status = self._retry_bookkeeping(lambda: self.queue.fail(str(job["id"]), str(exc)))
+            status = self._retry_bookkeeping(
+                lambda: self.queue.fail(str(job["id"]), str(exc), owner=owner)
+            )
+            if status == "lost":
+                LOGGER.warning("Ignoring stale failure for job %s", job["id"])
+                return
             if job.get("resource_id"):
                 self._retry_bookkeeping(lambda: self.enrichment.record_failure(job["resource_id"], str(exc)))
             LOGGER.warning(
@@ -131,7 +142,9 @@ class ResourceWorker:
                 if not exists:
                     from src.flowinone.bookmarks.mirror import prune_resource_files
                     prune_resource_files(self.database, resource_ids=(resource_id,))
-        self._retry_bookkeeping(lambda: self.queue.complete(str(job["id"])))
+        if not self._retry_bookkeeping(lambda: self.queue.complete(str(job["id"]), owner=owner)):
+            LOGGER.warning("Ignoring stale completion for job %s", job["id"])
+            return
         LOGGER.info(
             "resource_job_complete",
             extra={
@@ -171,7 +184,7 @@ class ResourceWorker:
         ) as executor:
             while not self.stop_event.is_set():
                 try:
-                    self._heartbeat()
+                    self._heartbeat(futures.values())
                 except Exception:
                     LOGGER.warning("worker heartbeat failed", exc_info=True)
                 for future, job in list(futures.items()):
@@ -180,7 +193,7 @@ class ResourceWorker:
                     try:
                         future.result()
                     except Exception:
-                        pass
+                        LOGGER.exception("Failed to finish job %s", job["id"])
                     futures.pop(future, None)
                     completed += 1
 
@@ -190,7 +203,7 @@ class ResourceWorker:
                 if max_jobs is not None:
                     slots = min(slots, max_jobs - completed - len(futures))
                 try:
-                    claimed = self.queue.claim(self.owner, limit=slots) if slots > 0 else []
+                    claimed = self._claim(slots) if slots > 0 else []
                 except Exception as exc:
                     if not database_is_locked(exc):
                         raise

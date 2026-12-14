@@ -12,6 +12,9 @@ from flask import Flask, abort, current_app, redirect, render_template, request,
 
 from src.flowinone.config import CHROME_BOOKMARK_PATH
 from src.flowinone.catalog.browse import CatalogService
+from src.flowinone.catalog.bookmark_media import bookmark_media_links
+from src.flowinone.catalog.reading import ReadingService
+from src.flowinone.web.browse_modes import current_mode
 
 from . import api as _api  # Register JSON routes on the shared Blueprint.
 from .ai import OpenAICompatibleClient
@@ -203,12 +206,20 @@ def resource_detail(resource_id: str):
     except ResourceNotFound:
         abort(404)
     resource["extracted_text"] = service.repository.latest_content_text(resource_id)[:100_000]
-    content_versions = ResourceVersionService(_database()).list_versions(
+    database = _database()
+    content_versions = ResourceVersionService(database).list_versions(
         resource_id, limit=5
+    )
+    current_context = _resource_current_context(resource_id)
+    reading = ReadingService(database)
+    links = bookmark_media_links(
+        reading.catalog, reading.for_origin('resources', resource_id), current_mode(),
+        return_to=current_context['return_url'] if current_context else None,
     )
     return render_resource_detail(
         title=f"{resource['title']} · Flowinone",
-        current_context=_resource_current_context(resource_id),
+        current_context=current_context,
+        bookmark_media_links=links,
         resource=resource,
         content_versions=content_versions,
         jobs=service.jobs.list_for_resource(resource_id),

@@ -6,7 +6,7 @@
   background: var(--fo-surface);
 }
 .app-brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--fo-text); text-decoration: none; }
-.app-brand-mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: var(--fo-text); color: var(--fo-surface); font-weight: 800; }
+.app-brand-mark { display: block; flex: none; }
 .app-brand strong, .app-brand small { display: block; line-height: 1.2; }
 .app-brand strong { font-size: .95rem; }
 .app-brand small { margin-top: 3px; color: var(--fo-muted-text); font-size: .68rem; }

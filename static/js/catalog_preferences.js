@@ -20,6 +20,7 @@
         url.searchParams.set('mode', group.dataset.preferenceMode);
         if (query.channel) url.searchParams.set('channel', query.channel);
         (query.sources || []).forEach(source => url.searchParams.append('source', source));
+        if (query.bookmark_group) url.searchParams.set('bookmark_group', query.bookmark_group);
         if (query.folder) url.searchParams.set('folder', query.folder);
         if (query.archive) url.searchParams.set('archive', query.archive);
         const response = await global.fetch(url.href, {method: 'POST', headers: {'Content-Type': 'application/json'},

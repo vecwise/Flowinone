@@ -112,7 +112,12 @@ def test_management_home_is_inventory_and_offline_sources_retain_counts(inventor
     client.set_cookie('flowinone_browse_sources', 'local')
     with db.write_transaction() as conn:
         conn.execute(text("INSERT INTO catalog_sync_state(source_kind,status,item_count,error_message,synced_at) VALUES('eagle','failed',1,'offline','2026-10-21T01:00:00Z')"))
-    page = BeautifulSoup(client.get('/library/').data, 'html.parser')
+    home = BeautifulSoup(client.get('/home/').data, 'html.parser')
+    entry = home.select_one('.app-nav a.app-settings[aria-label=設定與管理]')
+    assert entry is not None
+    response = client.get(entry['href'], follow_redirects=True)
+    assert response.status_code == 200 and response.request.path == '/library/'
+    page = BeautifulSoup(response.data, 'html.parser')
     assert len(page.select('[data-inventory-item]')) == 4
     assert page.select_one('.mode-tabs [aria-current="page"]').get_text() == '收藏總覽'
     assert not page.select_one('#catalog-incremental-sync')

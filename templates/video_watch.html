@@ -1,4 +1,5 @@
 {% extends "base_template.html" %}
+{% set video_watch_surface = true %}
 {% block custom_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/topic_collections.css') }}">
@@ -10,11 +11,6 @@
   <a class="detail-back video-watch-back" href="{{ back_url }}" data-video-leave>← 返回影片列表</a>
   <div class="video-watch-layout">
     <article class="media-reading-content" aria-labelledby="media-reading-title">
-      {% with video_title=item.title, video_favorite=item if item.id else none,
-              video_original=option.original if option.embed or option.source else none,
-              video_original_label='開啟原站 ↗', video_resource=item.resource_detail_uri %}
-      {% include 'components/_video_reading_header.html' %}
-      {% endwith %}
       {% if option.source or option.embed or option.original or item.thumbnail_ref %}
       <div class="media-reading-stage video-watch-stage{% if option.source %} video-player-stage{% endif %}"{% if media_reader %} data-video-reader='{{ media_reader|tojson }}'{% endif %}>
         {% if option.source %}
@@ -31,34 +27,46 @@
       <p class="sr-only" data-reading-status role="status"></p>
       {% endif %}
       {% if not option.source and not option.embed and not option.original %}<p role="status">這部收藏目前沒有可用的播放連結。</p>{% endif %}
+      {% with video_title=item.title, video_favorite=item if item.id else none,
+              video_original=option.original if option.embed or option.source else none,
+              video_original_label='開啟原站 ↗', video_resource=item.resource_detail_uri %}
+      {% include 'components/_video_reading_header.html' %}
+      {% endwith %}
       <section class="media-reading-info">
-        {% with series_next_in_rail=true %}{% include 'components/_series_navigation.html' %}{% endwith %}
-        <details class="media-reading-metadata video-metadata" open>
+        <details class="media-reading-metadata video-metadata"{% if video_metadata and video_metadata.cast_editing %} open{% endif %}>
           <summary>影片資訊</summary>
-          <p class="media-reading-source">{{ item.site_domain or item.launch_source_label }}{% if duration_label %} · {{ duration_label }}{% endif %}</p>
+          {% if item.card_description %}<p class="media-reading-description">{{ item.card_description }}</p>{% endif %}
           {% include 'components/_eagle_folder_paths.html' %}
           {% if video_metadata %}{% with video_facts_open=true %}{% include 'components/_video_metadata.html' %}{% endwith %}{% endif %}
+          {% include 'components/_video_face_candidates.html' %}
           {% if file_facts %}<p class="media-reading-facts">{{ file_facts|join(' · ') }}</p>{% endif %}
-          {% if item.card_description %}<p class="media-reading-description">{{ item.card_description }}</p>{% endif %}
         </details>
       </section>
+      <section id="related" class="detail-recommendations" aria-labelledby="video-related-heading" data-video-recommendations>
+        <div class="detail-recommendations-heading"><h2 id="video-related-heading">接著看</h2></div>
+        {% include 'components/_video_related.html' %}
+      </section>
+      {% with series_next_in_rail=true %}{% include 'components/_series_navigation.html' %}{% endwith %}
+      {% include 'components/_video_collections.html' %}
     </article>
-    {% if playlist_navigation or playlists %}
-    <aside class="video-watch-sidebar" aria-label="播放導覽">
-      {% if playlist_navigation %}
+    {% if playlist_navigation %}
+    <aside class="video-watch-sidebar" aria-label="播放清單">
       <nav class="video-watch-playlist-navigation" aria-label="播放清單導覽">
-        <div class="video-watch-playlist-heading">
-          <h2>{{ playlist_navigation.label }}</h2>
-          <p>第 {{ playlist_navigation.position }}／{{ playlist_navigation.total }} 部</p>
-        </div>
-        <div class="video-watch-playlist-steps">
-          {% for step, label in [('previous', '上一部'), ('next', '下一部')] %}
+        <div class="video-watch-playlist-header">
+          <div class="video-watch-playlist-heading">
+            <h2>{{ playlist_navigation.label }}</h2>
+            <p>第 {{ playlist_navigation.position }}／{{ playlist_navigation.total }} 部</p>
+          </div>
+          <div class="video-watch-playlist-steps">
+            {% for step, label in [('previous', '上一部'), ('next', '下一部')] %}
+            {% set icon %}<span aria-hidden="true">{{ '←' if step == 'previous' else '→' }}</span>{% endset %}
             {% if playlist_navigation[step] %}
-            <a class="action-button" href="{{ playlist_navigation[step] }}" rel="{{ 'prev' if step == 'previous' else 'next' }}" data-video-leave>{{ label }}</a>
+              <a class="action-button" href="{{ playlist_navigation[step] }}" rel="{{ 'prev' if step == 'previous' else 'next' }}" aria-label="{{ label }}" title="{{ label }}" data-video-leave>{{ icon }}</a>
             {% else %}
-            <button class="action-button" type="button" disabled>{{ label }}</button>
+              <button class="action-button" type="button" aria-label="{{ label }}" title="{{ label }}" disabled>{{ icon }}</button>
             {% endif %}
-          {% endfor %}
+            {% endfor %}
+          </div>
         </div>
         <ul class="video-watch-playlist-cards" data-video-playlist-cards>
           {% for card in playlist_navigation.cards %}
@@ -70,7 +78,10 @@
                 <img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="320" height="180" loading="lazy" decoding="async">
                 {% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}
               </span>
-              <strong>{{ card.title }}</strong>
+              <span>
+                <strong>{{ card.title }}</strong>
+                <small>{{ '目前播放' if current else card.launch_source_label }}</small>
+              </span>
             </{{ element }}>
           </li>
           {% endfor %}
@@ -79,26 +90,10 @@
         <a class="video-watch-playlist-all" href="{{ playlist_navigation.url }}" data-video-leave>查看完整列表</a>
         {% endif %}
       </nav>
-      {% endif %}
-      {% include 'components/_video_collections.html' %}
     </aside>
     {% endif %}
   </div>
   {% with video_topic_grid=true %}{% include 'components/_topic_collections.html' %}{% endwith %}
-  <section id="related" class="detail-recommendations" aria-labelledby="video-related-heading" data-video-recommendations>
-    <div class="detail-recommendations-heading"><h2 id="video-related-heading">接著看</h2></div>
-    <div class="detail-recommendations-grid">
-      {% for card in related %}
-      <a class="detail-recommendation" href="{{ card.watch_uri }}" data-related-item="{{ card.id }}" data-recommendation-token="{{ card.recommendation_token }}" data-video-leave>
-        <div class="detail-recommendation-cover">
-          <img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="320" height="180" loading="lazy" decoding="async">
-          {% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}
-        </div>
-        <h3>{{ card.title }}</h3><p>{{ card.recommendation_reason }}</p>
-      </a>
-      {% else %}<p class="detail-recommendations-empty">目前瀏覽範圍內沒有相關影片。</p>{% endfor %}
-    </div>
-  </section>
 </main>
 <script src="{{ url_for('static', filename='js/video_browse.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/recommendation_activity.js') }}" defer></script>

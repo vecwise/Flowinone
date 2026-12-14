@@ -29,8 +29,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "playwright"]
 vision = ["pytesseract>=0.3.13"]
+face-groups = [
+    "filelock>=3.13",
+    "numpy>=1.26",
+    "scipy>=1.12",
+    "opencv-python>=4.8",
+    "onnxruntime>=1.17,<2",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -48,7 +55,7 @@ py-modules = ["config", "routes", "run"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["eagle_api*", "file_handler*", "flowinone*"]
+include = ["allinone_core*", "eagle_api*", "file_handler*", "flowinone*"]
 
 [tool.setuptools.package-data]
 "*" = ["templates/*.html", "static/**/*", "data/**/*"]

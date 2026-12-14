@@ -1,6 +1,7 @@
 """Scoped progress endpoints and adapters for the existing media readers."""
 from dataclasses import replace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from src.flowinone.web.browse_urls import safe_browse_return
 from flask import abort, redirect, request
 from pydantic import Field, StrictBool, StrictStr
 from werkzeug.datastructures import MultiDict
@@ -12,7 +13,7 @@ from .query import CatalogQuery
 from .query_params import query_from_params, query_pairs
 from src.flowinone.web.api import ApiInput, api_error, parse_json
 from src.flowinone.web.browse_modes import apply_mode_preference, current_mode
-from src.flowinone.web.browse_sources import current_sources
+from src.flowinone.web.browse_sources import current_sources, explicit_sources
 
 
 class ProgressInput(ApiInput):
@@ -26,12 +27,12 @@ class ProgressInput(ApiInput):
 
 
 def scope(query=None,*,keep_cursor=False):
-    query = apply_mode_preference(query) if query else CatalogQuery.create(mode=current_mode())
-    return replace(query,sources=current_sources(),cursor=query.cursor if keep_cursor else '')
+    query = apply_mode_preference(query) if query else CatalogQuery.create(
+        mode=current_mode(), sources=current_sources())
+    return query if keep_cursor else replace(query, cursor='')
 
 
 def return_context():
-    from src.flowinone.web.ui import safe_browse_return
     parsed=urlsplit(safe_browse_return(request.args.get('return_to')) or '')
     if parsed.path != '/navigator/' and not parsed.path.startswith('/albums/'):
         return None
@@ -61,8 +62,9 @@ def reading_progress_get(item_id):
 def reading_progress_update(item_id):
     payload=parse_json(ProgressInput)
     try:
-        query=scope(CatalogQuery.create(**payload.query))
-        context=scope(CatalogQuery.create(**payload.context),keep_cursor=True) if payload.context is not None else None
+        query=scope(CatalogQuery.create(**{'sources':current_sources(), 'mode':current_mode(), **payload.query}))
+        context=scope(CatalogQuery.create(**{'sources':query.sources, 'mode':query.mode, **payload.context}),
+                      keep_cursor=True) if payload.context is not None else None
         return {'progress':ReadingService(_database()).save(item_id,query,position=payload.position,
             duration=payload.duration,member_id=payload.member_id,completed=payload.completed,
             context=context,observed_at=payload.observed_at)}
@@ -74,7 +76,6 @@ def reading_progress_update(item_id):
 
 @bp.get('/catalog/items/<item_id>/resume/')
 def reading_resume(item_id):
-    from src.flowinone.web.ui import safe_browse_return
 
     service=ReadingService(_database())
     context=return_context()
@@ -82,13 +83,15 @@ def reading_resume(item_id):
         import json
         progress=service.get(item_id)
         context=scope(CatalogQuery.create(**json.loads(progress['context_json'])),keep_cursor=True) if progress else scope()
+        if (sources := explicit_sources()) and sources != context.sources:
+            context = replace(context, sources=sources, cursor='')
     try:
         back = safe_browse_return(request.args.get('return_to'))
         target = urlsplit(back or '')
         if target.path != '/navigator/' or dict(parse_qsl(target.query)).get('album_reading'):
             back = '/navigator/?' + urlencode(query_pairs(context, cursor=context.cursor))
         focus_thumbnail = request.args.get('focus_thumbnail') or None
-        destination=service.resume_url(item_id,replace(scope(),mode=context.mode),return_to=back,member_id=focus_thumbnail)
+        destination=service.resume_url(item_id,context,return_to=back,member_id=focus_thumbnail)
         if not destination:
             abort(404,description='上次的頁面已不在目前範圍，請從圖集重新選擇。')
         if context.channel == 'video' and destination.startswith(('/video/', '/EAGLE_video/')):
@@ -128,7 +131,7 @@ def media_reader(item_id):
     service=ReadingService(_database())
     query=detail_query()
     try:
-        item=service.require(item_id,replace(scope(),mode=query.mode))
+        item=service.require(item_id, CatalogQuery.create(mode=query.mode, sources=query.sources))
     except LookupError:
         return None
     if item['item_type']=='image':

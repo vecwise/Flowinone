@@ -1,0 +1,57 @@
+{% set catalog_id = item.id if item.catalog_item else item.menu_id %}
+{% set eagle_key = item.eagle_key if item.catalog_item else item.id %}
+{% set mode = query.mode if query else browse_mode %}
+{% set original = item.menu_original or item.original_uri %}
+{% macro icon(path) -%}
+<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path d="{{ path }}"/></svg>
+{%- endmacro %}
+<div class="gallery-card-more-actions" role="group" aria-label="項目操作">
+  {% if cover_album and item.launch_source == 'eagle' and item.item_type == 'image' %}
+    {% with cover_member=item.id %}{% include 'components/_album_cover_form.html' %}{% endwith %}
+  {% endif %}
+  <button type="button" data-card-preview aria-haspopup="dialog">{{ icon('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0') }}快速預覽</button>
+  {% if item.catalog_item %}
+  <button type="button" data-card-favorite>{{ icon('M12 21 4 13C-3 6 7 0 12 7c5-7 15-1 8 6Z') }}<span>{{ '移出最愛' if item.favorite else '加入最愛' }}</span></button>
+  {% endif %}
+  {% if original or item.is_eagle_album %}
+  <a class="gallery-card-open" data-ui-fixed {% if original %}href="{{ original }}"{% else %}hidden data-album-origin="{{ url_for('catalog.album_original', item_id=item.id, mode=mode) }}"{% endif %} target="_blank" rel="noopener noreferrer">{{ icon('M14 4h6v6M20 4 10 14M10 5H4v15h15v-6') }}開啟原站</a>
+  <button type="button" data-card-copy {% if not original %}hidden{% endif %}>{{ icon('M9 9h11v11H9zM15 5V3H3v12h2') }}複製原網址</button>
+  {% endif %}
+  {% if item.launch_source == 'eagle' %}
+    {% if item.item_type in ['image','video'] or item.is_eagle_album or (item.item_type == 'folder' and eagle_management and metadata.category != 'smart-collections') %}
+    <a data-ui-fixed href="eagle://{{ 'folder' if item.item_type in ['folder','album'] else 'item' }}/{{ eagle_key|urlencode }}">{{ icon('M3 5h18v14H3zM7 15l4-5 3 3 2-2 3 4') }}在 Eagle 中開啟</a>
+    {% endif %}
+    {% if item.menu_folders %}
+    <a href="{{ url_for('eagle.view_eagle_folder', eagle_folder_id=item.menu_folders[0], source='eagle')|ui_href }}">{{ icon('M2 6h8l2 2h10v12H2Z') }}前往所在資料夾</a>
+    {% endif %}
+  {% elif item.menu_root in ['internal','external'] and item.collection_path %}
+    <a href="{{ url_for('local.view_both', folder_path=item.collection_path, src=item.menu_root, mode=mode)|ui_href }}">{{ icon('M2 6h8l2 2h10v12H2Z') }}前往所在資料夾</a>
+  {% endif %}
+  {% if item.catalog_item and item.item_type == 'image' and item.launch_source == 'local' %}
+  <button type="button" data-catalog-similar-item="{{ item.id }}">{{ icon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6') }}找相似圖片</button>
+  {% elif catalog_id %}
+  <button type="button" data-card-related="{{ catalog_id }}" {% if eagle_management %}data-item-mode="{{ item.browse_mode }}"{% endif %} aria-haspopup="dialog">{{ icon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6') }}找相似作品</button>
+  {% endif %}
+  {% if catalog_id %}
+  <a href="{{ url_for('local.inventory_detail', item_id=catalog_id) }}">{{ icon('M3 3h9l9 9-9 9-9-9ZM8 8h.1') }}分類與標籤</a>
+  {% endif %}
+  {% if item.catalog_item and item.has_bookmark_origin %}
+  <button type="button" data-download-bookmark="{{ item.id }}" aria-haspopup="dialog">{{ icon("M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5") }}下載書籤</button>
+  <button type="button" data-select-download="{{ item.id }}" aria-pressed="false">加入批次下載</button>
+  {% endif %}
+  {% if item.catalog_item and item.has_bookmark_origin %}<button type="button" data-bookmark-archive="{{ item.id }}" data-bookmark-archived="{{ 1 if item.bookmark_archived else 0 }}">{{ '還原書籤來源' if item.bookmark_archived else '封存書籤來源' }}</button>{% endif %}
+  {% if 'resources' in item.sources and item.resource_detail_uri and item.launch_uri != item.resource_detail_uri %}<a href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}
+  {% if item.thumbnail_id %}
+  <div class="thumbnail-card-tools">
+    <button class="action-button" type="button" data-thumbnail-retry="{{ item.thumbnail_id }}" aria-label="強制重爬縮圖：{{ item.title }}">強制重爬縮圖</button>
+    <small data-thumbnail-state role="status">{{ {'ready':'縮圖已就緒','queued':'排隊中','fetching':'重爬中','retry':'待重試','failed':'上次重爬失敗','missing':'尚未爬取'}.get(item.thumbnail_status, '尚未爬取') }}</small>
+  </div>
+  {% endif %}
+  {% if item.catalog_item and query and query.mode and query.sort != 'personalized' %}{% include 'components/_preference_controls.html' %}{% endif %}
+  {% if catalog_id %}
+  <button type="button" class="card-hide" data-card-hide="{{ catalog_id }}">{{ icon('M3 3l18 18M5 7l-3 5s4 7 10 7l4-1M9 5l3-1c6 0 10 8 10 8l-3 4') }}從 Flowinone 隱藏</button>
+  {% endif %}
+  {% if item.trash_ticket %}
+  <button type="button" class="card-trash" data-trash-ticket="{{ item.trash_ticket }}" aria-haspopup="dialog">{{ icon('M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7') }}移至 Eagle 垃圾桶</button>
+  {% endif %}
+</div>

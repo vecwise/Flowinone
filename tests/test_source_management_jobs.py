@@ -22,9 +22,12 @@ def test_sync_status_exposes_only_active_catalog_jobs(tmp_path):
     assert active[0]['payload']['sources'] == ['resources']
     queue.claim('source-management-test', limit=1)
     assert client.get('/api/catalog/sync/status').get_json()['active_jobs'][0]['status'] == 'running'
-    queue.fail(job['id'], 'Temporary failure')
+    queue.fail(job['id'], 'Temporary failure', owner='source-management-test')
     assert client.get('/api/catalog/sync/status').get_json()['active_jobs'][0]['status'] == 'retry'
-    queue.complete(job['id'])
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE processing_jobs SET run_after='2000-01-01' WHERE id=?", (job['id'],))
+    queue.claim('retry')
+    queue.complete(job['id'], owner='retry')
     assert client.get('/api/catalog/sync/status').get_json()['active_jobs'] == []
 
 
@@ -61,7 +64,8 @@ def test_management_reload_tracks_existing_job(tmp_path, monkeypatch, ui, width)
             page.wait_for_function('document.querySelector("#catalog-incremental-sync").disabled')
             with db.write_transaction() as conn:
                 conn.execute(text("INSERT INTO catalog_sync_state(source_kind,status,item_count,synced_at) VALUES('resources','complete',7,'2026-10-22T00:00:00Z')"))
-            queue.complete(job['id'])
+            queue.claim('reload')
+            queue.complete(job['id'], owner='reload')
             page.wait_for_function('!document.querySelector("#catalog-incremental-sync").disabled')
             page.wait_for_timeout(1000)  # Completion also refreshes the source cards.
             assert page.locator('[data-catalog-sync-source="resources"] [data-catalog-sync-detail]').inner_text() == '7 筆'

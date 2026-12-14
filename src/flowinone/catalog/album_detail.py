@@ -3,12 +3,13 @@
 from collections import defaultdict
 from dataclasses import replace
 import json
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from flask import request, url_for
 from sqlalchemy import text
 
 from .albums import album_detail_link
+from .classification import labelled_values
 from .album_title_recommendations import related_album_titles, unique_album_installments
 from .discovery import DiscoveryService
 from .folders import eagle_folder_paths
@@ -19,7 +20,7 @@ from .recommendation_tag_roles import translation_credit
 from .recommendation_tags import ALBUM_RANKING, ALBUM_TAGS_ONLY, BASELINE, WEIGHTED_TAGS, album_tag_matches
 from .series import series_navigation
 from .site_domains import site_domain_from_url
-from .targets import BrowseTarget
+from .targets import BrowseTarget, BrowseTargetService
 
 EDITABLE_FIELDS = ('people', 'topics')
 RECOMMENDATION_LIMIT = 14
@@ -74,6 +75,21 @@ def _metadata(item, scope, domain):
             rows.append({'label': label, 'links': [(value, _browse_url(target), partial)
                                                   for value, target, partial in links]})
     return rows
+
+
+def _face_group_metadata(service, item, scope):
+    if item.get('item_type') != 'album' or 'eagle' not in scope.sources or not service._eagle_allowed():
+        return []
+    library = BrowseTargetService(service.database).eagle_library()
+    with service.database.engine.connect() as conn:
+        group = conn.execute(text("""SELECT group_id FROM catalog_album_face_profiles
+            WHERE library=:library AND album_id=:album"""), {'library': library, 'album': item['id']}).scalar()
+        if not group:
+            return []
+        query = replace(scope, target=BrowseTarget('face_group', group).key)
+        sql, params = service.membership_query(query)
+        count = conn.execute(text(f'SELECT COUNT(*) FROM ({sql})'), params).scalar()
+    return [{'label': '同群相簿', 'links': [(f'查看同群 · {count} 本', _browse_url(query), False)]}] if count > 1 else []
 
 
 def _recommendations(service, item, scope, back, domain, excluded, *, ranking):
@@ -199,6 +215,65 @@ def _related_sections(service, item, scope, back, excluded):
     return [{'key': 'people', 'label': '同人物', 'groups': groups}] if groups else []
 
 
+def _page_url(value):
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    if not url[:8].lower().startswith(('http://', 'https://')) or not site_domain_from_url(url):
+        return None
+    if '\\' in url or any(c.isspace() or ord(c) < 32 for c in url):
+        return None
+    parts = urlsplit(url)
+    if parts.path in ('', '/') and not (parts.query or parts.fragment):
+        return None
+    if parts.username is not None or parts.path.lower().endswith(
+            ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp', '.svg')):
+        return None
+    return url
+
+
+def _annotation_page(description):
+    if not description:
+        return None
+    if direct := _page_url(description):
+        return direct
+    fields = labelled_values(description, include_previous=False)
+    for key in ('galleryUrl', 'metadata.galleryUrl', 'metadata.page_url', 'metadata.url', 'source', 'url'):
+        if url := _page_url(fields.get(key)):
+            return url
+    return None
+
+
+def _album_original(service, item):
+    if url := _page_url(item.get('original_url')):
+        return url
+    for origin in item.get('origins', ()):
+        if origin['source_kind'] == 'eagle' and not origin['stale'] and (url := _page_url(origin['original_url'])):
+            return url
+    if url := _annotation_page(item.get('description')):
+        return url
+    # A folder often stores its source on the downloaded pages. Never turn
+    # a shared host or an arbitrary first cover into a link to the whole work.
+    with service.database.engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT DISTINCT COALESCE(NULLIF(o.original_url,''), i.original_url) AS url,
+                   n.raw_description AS note
+            FROM catalog_album_members m
+            JOIN catalog_items i ON i.id=m.member_id AND i.item_type='image'
+                AND i.is_deleted=0 AND i.availability='available'
+            JOIN catalog_origins o ON o.catalog_item_id=i.id AND o.source_kind='eagle' AND o.stale=0
+            LEFT JOIN catalog_metadata_inputs n ON n.catalog_item_id=i.id AND n.source='eagle:'||o.source_key
+            WHERE m.album_id=:album
+        """), {'album': item['id']})
+        source = None
+        for row in rows:
+            candidate = _annotation_page(row.note) or _page_url(row.url)
+            if candidate and source and candidate != source:
+                return None
+            source = candidate or source
+        return source
+
+
 def _site_domain(service, item, scope):
     domain = site_domain_from_url(item.get('original_url'))
     if not domain and item['item_type'] == 'album':
@@ -241,14 +316,24 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
     back = back or _browse_url(scope)
     domain = _site_domain(service, item, scope)
     eagle_paths = []
+    eagle_folder_url = None
     if item.get('is_eagle_album'):
         folder = BrowseTarget.parse(query.target)
-        eagle_paths = eagle_folder_paths(service, [folder.reference], scope)
+        eagle_paths = eagle_folder_paths(service, [folder.reference])
+        eagle_folder_url = url_for('eagle.view_eagle_folder', eagle_folder_id=folder.reference,
+                                   source=query.sources)
     series = series_navigation(service, item['id'], scope)
     from .topic_collection_web import topic_cards
-    return {'item': item, 'metadata': _metadata(item, search, domain), 'search_url': _browse_url(search),
+    links = []
+    if external and item.get('launch_source') in {'bookmarks', 'resources'}:
+        from .bookmark_media import bookmark_media_links
+        links = bookmark_media_links(service, item['id'], query.mode, return_to=back)
+    metadata = _metadata(item, search, domain) + _face_group_metadata(service, item, scope)
+    return {'item': item, 'metadata': metadata, 'search_url': _browse_url(search),
+            'original_page': _album_original(service, item) if not external else None,
             'topic_collections': topic_cards(service, item['id'], query),
-            'back': back, 'external': external, 'eagle_paths': eagle_paths,
+            'back': back, 'external': external, 'eagle_paths': eagle_paths, 'eagle_folder_url': eagle_folder_url,
+            'bookmark_media_links': links,
             'series': series,
             **({} if defer_related else _related(service, item, scope, back, domain, next_book, series))}
 

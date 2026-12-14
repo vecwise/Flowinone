@@ -2,15 +2,13 @@
 
 from collections import defaultdict
 import json
-import os
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import text
 
 from src.file_handler import eagle_integration
 from src.file_handler.models import ExternalServiceError
-from src.file_handler.paths import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, _media_thumbnail_candidates
+from src.file_handler.paths import _usable_cover_thumbnail
 from src.flowinone.ordering import natural_sort_key
 
 from .browse import CatalogService
@@ -18,19 +16,6 @@ from .folders import eagle_folders
 from .presentation import _card_thumbnail
 from .query import CatalogQuery, _json
 from .source_records import filter_source_records
-
-
-def _usable_cover(reference, root):
-    if not reference or not reference.startswith('/serve_thumbnail/'):
-        return False
-    path = unquote(urlsplit(reference).path.removeprefix('/serve_thumbnail/'))
-    source = Path(path if os.name == 'nt' else '/' + path.lstrip('/')).resolve()
-    if not source.is_relative_to(root) or not source.is_file():
-        return False
-    ext = source.suffix.lower().lstrip('.')
-    return ext in IMAGE_EXTENSIONS or (ext in VIDEO_EXTENSIONS and any(
-        Path(poster).is_file() for poster in _media_thumbnail_candidates(source)
-    ))
 
 
 def eagle_folder_covers(database, folder_ids, mode):
@@ -94,7 +79,7 @@ def eagle_folder_covers(database, folder_ids, mode):
     covers = {}
     for folder_id, ranked in candidates.items():
         for _, reference in sorted(ranked):
-            if _usable_cover(reference, root):
+            if _usable_cover_thumbnail(reference, root):
                 covers[folder_id] = reference
                 break
     return covers
@@ -117,7 +102,7 @@ def eagle_smart_folder_covers(database, records, mode):
                 continue
             card = {'item_type': item['media_type'], 'thumbnail_ref': item['thumbnail_route']}
             reference = _card_thumbnail(card, {'source_kind': 'eagle'}, {}, album_reading=True)
-            if _usable_cover(reference, root):
+            if _usable_cover_thumbnail(reference, root):
                 covers[record['id']] = reference
                 break
     return covers

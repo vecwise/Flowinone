@@ -138,6 +138,7 @@ class CatalogQueryInput(ApiInput):
     sources: list[CatalogSource] = list(CatalogSource.__args__)
     type: StrictStr | None = Field(default=None, max_length=40)
     item_type: StrictStr | None = Field(default=None, max_length=40)
+    bookmark_group: StrictStr = Field(default="", max_length=500)
     folder: StrictStr | None = Field(default=None, max_length=500)
     tags: list[StrictStr] = []
     site_domain: StrictStr = Field(default='', max_length=254)
@@ -243,6 +244,11 @@ class LimitQuery(ApiQuery):
     limit: int = Field(default=8, ge=1, le=100)
 
 
+class ResourceSimilarQuery(LimitQuery):
+    mode: Literal['', 'music', 'h', 'non-h'] = ''
+    source: list[CatalogSource] = []
+
+
 class SimilarImageQuery(ApiQuery):
     limit: int = Field(default=12, ge=1, le=40)
     max_distance: int = Field(default=8, ge=0, le=32)
@@ -273,6 +279,7 @@ class CatalogListQuery(ApiQuery):
     scope: Literal["all", "gallery", "resources"] = "all"
     source: list[CatalogSource] = []
     type: str = Field(default="", max_length=40)
+    bookmark_group: str = Field(default="", max_length=500)
     folder: str = Field(default="", max_length=500)
     tags: list[str] = []
     site_domain: str = Field(default='', max_length=254)
@@ -431,6 +438,11 @@ class CatalogBrowseTargetOutput(ApiOutput):
     url: str
 
 
+class BookmarkMediaLinkOutput(ApiOutput):
+    url: str
+    label: str
+
+
 class CatalogItemOutput(ApiOutput):
     id: str
     title: str
@@ -439,6 +451,7 @@ class CatalogItemOutput(ApiOutput):
     sources: list[str] = []
     match_reason: dict[str, str] | None = None
     playback_uri: str | None = None
+    bookmark_media_links: list[BookmarkMediaLinkOutput] | None = None
     topic_collections: list[dict[str, str]] | None = None
     browse_targets: list[CatalogBrowseTargetOutput] = []
     website_metrics: dict[str, Any] | None = None

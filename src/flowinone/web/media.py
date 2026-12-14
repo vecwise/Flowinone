@@ -4,14 +4,29 @@ from __future__ import annotations
 
 import os
 import platform
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
 from flask import Blueprint, abort, current_app, redirect, request, send_file
 
 from src.flowinone import config
-from src.file_handler.paths import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, _media_thumbnail_candidates
+from src.flowinone.catalog.media_thumbnails import (
+    generated_image_cover,
+    image_fingerprint,
+    is_small_cover_original,
+    request_image_cover,
+    video_cover,
+)
+from src.file_handler.paths import (
+    IMAGE_EXTENSIONS,
+    VIDEO_EXTENSIONS,
+    _media_thumbnail_candidates,
+    _resolve_cover_source,
+    _thumbnail_mimetype,
+)
 from src.flowinone.paths import data_dir
+from src.flowinone.resource_library.database import DatabaseUpgradeRequired
 
 from src.file_handler import (
     AccessDenied,
@@ -25,6 +40,7 @@ from src.file_handler import (
 )
 
 from .ui import render_media_detail
+from .database import request_database
 
 from .common import (
     build_detail_actions,
@@ -109,82 +125,60 @@ def _serve_media_by_full_path(media_path: str, extensions: set[str]):
     return _send_media(candidate)
 
 
-def _thumbnail_mimetype(path: Path) -> str | None:
-    """Eagle sometimes saves JPEG or WebP bytes under a PNG filename."""
-    try:
-        with path.open('rb') as thumbnail:
-            header = thumbnail.read(32)
-    except OSError:
-        return None
-    if header.startswith(b'\x89PNG\r\n\x1a\n'):
-        return 'image/png'
-    if header.startswith(b'\xff\xd8\xff'):
-        return 'image/jpeg'
-    if header.startswith((b'GIF87a', b'GIF89a')):
-        return 'image/gif'
-    if header.startswith(b'RIFF') and header[8:12] == b'WEBP':
-        return 'image/webp'
-    if header[4:8] == b'ftyp' and any(header[offset:offset + 4] in (b'avif', b'avis')
-                                     for offset in (8, 16, 20, 24, 28)):
-        return 'image/avif'
-    return None
-
-
 @bp.get("/serve_thumbnail/<path:media_path>")
 def serve_thumbnail_by_full_path(media_path: str):
     source = _absolute_media_path(media_path)
     ext = source.suffix.lower().lstrip(".")
-    is_video = ext in VIDEO_EXTENSIONS
-    is_image = ext in IMAGE_EXTENSIONS
     fallback = request.args.get("fallback")
-    if not (is_video or is_image) and fallback not in {'placeholder', 'album'}:
+    if ext not in VIDEO_EXTENSIONS | IMAGE_EXTENSIONS and fallback not in {'placeholder', 'album'}:
         abort(404)
     original = source.resolve()
     root = next((root for root in _allowed_media_roots() if original.is_relative_to(root)), None)
     if root is None:
         abort(403)
-    pending_album_cover = False
+    pending_cover = False
+    original_mimetype = None
 
     cache_root = data_dir().resolve() / "thumbnails" / "items"
-    for path in _media_thumbnail_candidates(source):
-        thumbnail = Path(path)
-        if not thumbnail.is_file():
-            continue
-        candidate = thumbnail.resolve()
-        if candidate.is_relative_to(root) or candidate.is_relative_to(cache_root):
-            if mimetype := _thumbnail_mimetype(candidate):
-                return _send_media(candidate, mimetype=mimetype)
+    recovered = _resolve_cover_source(source, root)
+    original = recovered.resolve()
+    if not original.is_relative_to(root):
+        abort(403)
+    for cover_source in dict.fromkeys((source, recovered)):
+        for path in _media_thumbnail_candidates(cover_source):
+            thumbnail = Path(path)
+            if not thumbnail.is_file():
+                continue
+            candidate = thumbnail.resolve()
+            if candidate.is_relative_to(root) or candidate.is_relative_to(cache_root):
+                if mimetype := _thumbnail_mimetype(candidate):
+                    return _send_media(candidate, mimetype=mimetype)
 
-    if is_image:
-        if fallback not in {'placeholder', 'album'} and original.is_file():
-            # Revalidate so a newly added thumbnail can replace the original.
-            if mimetype := _thumbnail_mimetype(original):
-                return _send_media(original, max_age=0, mimetype=mimetype)
-        if fallback in {'placeholder', 'album'}:
-            from src.flowinone.catalog.media_thumbnails import (
-                generated_image_cover, image_fingerprint, is_small_album_original, request_image_cover,
-            )
-            from src.flowinone.resource_library.database import DatabaseUpgradeRequired
-            from .database import request_database
-
-            fingerprint = image_fingerprint(original)
-            if fingerprint:
-                generated = generated_image_cover(original, fingerprint)
-                if generated.is_file() and generated.resolve().is_relative_to(cache_root):
-                    return _send_media(generated, max_age=0)
-                if fallback == 'album' and is_small_album_original(original):
-                    if mimetype := _thumbnail_mimetype(original):
-                        return _send_media(original, max_age=0, mimetype=mimetype)
-                try:
-                    pending = request_image_cover(request_database(), original, root, fingerprint)
-                    pending_album_cover = fallback == 'album' and pending
-                except DatabaseUpgradeRequired:
-                    pass
-    filename = "default_video_thumbnail.svg" if is_video else "default_thumbnail.svg"
-    response = current_app.send_static_file(filename)
-    response.cache_control.max_age = 0
-    if pending_album_cover:
+    ext = recovered.suffix.lower().lstrip('.')
+    is_video = ext in VIDEO_EXTENSIONS
+    if is_video:
+        if poster := video_cover(original, cache_root):
+            return _send_media(poster, max_age=0, mimetype='image/jpeg')
+    elif ext in IMAGE_EXTENSIONS and (fingerprint := image_fingerprint(original)):
+        generated = generated_image_cover(original, fingerprint)
+        if generated.resolve().is_relative_to(cache_root) and generated.is_file():
+            return _send_media(generated, max_age=0)
+        original_mimetype = _thumbnail_mimetype(original)
+        if original_mimetype and is_small_cover_original(original):
+            return _send_media(original, max_age=0, mimetype=original_mimetype)
+        try:
+            pending_cover = request_image_cover(request_database(), original, root, fingerprint)
+        except (DatabaseUpgradeRequired, OSError, sqlite3.Error):
+            pass
+    if original_mimetype:
+        # A usable original can fill the cover while the worker makes its thumbnail.
+        response = _send_media(original, max_age=0, mimetype=original_mimetype)
+    else:
+        filename = "default_video_thumbnail.svg" if is_video else "default_thumbnail.svg"
+        response = current_app.send_static_file(filename)
+        response.cache_control.max_age = 0
         response.cache_control.no_store = True
+    if pending_cover and (fallback == 'album' or not original_mimetype):
         response.headers.add('Server-Timing', 'album-thumbnail-pending')
     return response
 

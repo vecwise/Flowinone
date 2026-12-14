@@ -13,7 +13,8 @@ from .canonical import normalize_resource_url
 from .database import ResourceDatabase, get_resource_database
 from .importers import BookmarkRecord, load_bookmarks
 from .jobs import JobQueue
-from .models import AppState, utc_now_text
+from src.flowinone.identifiers import utc_now_text
+from .models import AppState
 from .projection import refresh_all_resource_catalog, refresh_resource_catalog
 from .repository import ResourceRepository
 from src.flowinone.bookmarks.identity import record_dict, reconcile_bound_bookmarks, registry_exists
@@ -153,11 +154,16 @@ class ResourceService:
         format_hint: Optional[str] = None,
         enqueue: bool = True,
     ) -> ImportSummary:
+        path = path.expanduser().resolve()
+        # A replacement during import must remain eligible for the next pass.
+        stat = path.stat()
         records = load_bookmarks(path, format_hint)
-        summary = self.import_records(records, enqueue=enqueue, source_path=str(path.expanduser().resolve()))
-        stat = path.expanduser().stat()
+        summary = self.import_records(records, enqueue=enqueue, source_path=str(path))
+        refresh_all_resource_catalog(self.database)
+        if summary.failed:
+            return summary
         with self.database.session(write=True) as session:
-            key = f"import:{path.expanduser().resolve()}"
+            key = f"import:{path}"
             state = session.get(AppState, key)
             value = f"{stat.st_mtime_ns}:{stat.st_size}:{utc_now_text()}"
             if state is None:
@@ -165,7 +171,6 @@ class ResourceService:
             else:
                 state.value = value
                 state.updated_at = utc_now_text()
-        refresh_all_resource_catalog(self.database)
         return summary
 
     def import_file_if_changed(

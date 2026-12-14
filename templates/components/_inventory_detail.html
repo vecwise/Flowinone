@@ -23,6 +23,9 @@
   {% endif %}
   {% if item.metadata_inputs %}<details><summary>解析來源與未對應欄位</summary>{% for input in item.metadata_inputs %}<section><h4>{{ input.source }}</h4><p>{{ input.original_url or '未提供網站網址，使用通用對應' }} · 解析版本 {{ input.parser_version }}</p>{% if input.unrecognized %}<p>未對應或無法解析：{% for key in input.unrecognized %}{{ key }}{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}<pre>{{ input.raw_description }}</pre></section>{% endfor %}</details>{% endif %}
   <h3>全部來源與位置</h3>
+  {% if bookmark_media_links %}<div class="action-row">
+    {% include 'components/_bookmark_media_links.html' %}
+  </div>{% endif %}
   <p class="inventory-detail-note">以下為上次同步保留的紀錄。開啟原始內容可能需要來源連線。</p>
   {% for origin in item.origins %}<section class="inventory-origin">
     <h4>{{ source_labels.get(origin.source_kind, origin.source_kind) }}{% if origin.unavailable %} · 來源暫停{% endif %}{% if origin.stale %} · 來源失效{% elif origin.source_kind == 'bookmarks' and item.archived %} · 書籤已封存{% endif %}</h4>

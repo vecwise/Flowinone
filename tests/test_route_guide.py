@@ -39,7 +39,7 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     monkeypatch.setattr(route_guide.eagle_client, "get_smart_folders", unexpected_request)
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: False)
     home = BeautifulSoup(client.get("/", follow_redirects=True).data, "html.parser")
-    assert home.select_one('.app-settings a[href="/route-guide/"]')
+    assert home.select_one('a.app-settings[href="/library/"]')
     statements = []
 
     def record(_connection, _cursor, statement, *_args):
@@ -69,7 +69,7 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     assert credits_route.select_one('.route-guide-template code').get_text() == 'manage.html'
     assert client.get(credits_route.select_one("a")["href"]).status_code == 200
     assert page.select_one("#routes-compare") is None
-    assert page.select_one('.app-settings a[aria-current="page"]')["href"] == "/route-guide/"
+    assert page.select_one('.mode-tabs a[aria-current="page"]')["href"] == "/route-guide/"
     assert page.select_one('main form[method="post"]') is None
     assert "缺少樣本" in page.select_one('[data-route-endpoint="media.view_image"]').get_text()
     assert "來源未就緒" in page.select_one('[data-route-endpoint="eagle.eagle_stream"]').get_text()
@@ -79,7 +79,7 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     non_pages = {"static", "ready", "media.serve_thumbnail_by_full_path",
                  "media.serve_image_by_full_path", "media.serve_video_by_full_path",
                  "resource_library.resource_asset", "catalog.catalog_video_playback",
-                 "catalog.catalog_image_content", "media.browse_media_content"}
+                 "catalog.catalog_image_content", "catalog.album_original", "media.browse_media_content"}
     assert not (non_pages & represented)
     html_endpoints = {rule.endpoint for rule in app.url_map.iter_rules()
                       if "GET" in rule.methods and not rule.rule.startswith("/api/")
@@ -147,11 +147,9 @@ def test_new_guide_links_keep_ui_and_video_example_respects_mode_and_sources(gui
             )
             if key == "local-h":
                 expected = item_id
-    client.set_cookie("flowinone_browse_mode", "h")
-    client.set_cookie("flowinone_media_scope", "non-h")
-    client.set_cookie("flowinone_browse_sources", "local")
-
-    page = BeautifulSoup(client.get("/route-guide/?ui=workbench").data, "html.parser")
+            elif key == "bookmark-h":
+                bookmark = item_id
+    page = BeautifulSoup(client.get("/route-guide/?ui=workbench&source=local&mode=h").data, "html.parser")
     row = page.select_one('[data-route-endpoint="catalog.video_watch"]')
     assert "可測試" in row.get_text()
     href = row.select_one("a")["href"]
@@ -164,6 +162,11 @@ def test_new_guide_links_keep_ui_and_video_example_respects_mode_and_sources(gui
     assert watch.select_one("main[data-video-watch]")["data-video-watch"] == expected
     credits = page.select_one('[data-route-endpoint="catalog.album_credit_review"] a')
     assert credits["href"] == "/library/album-credit-review/?ui=workbench"
+
+    mixed = BeautifulSoup(client.get("/route-guide/?source=bookmarks&mode=non-h").data, "html.parser")
+    target = urlsplit(mixed.select_one('[data-route-endpoint="catalog.video_watch"] a')["href"])
+    assert target.path == f"/watch/{bookmark}/"
+    assert parse_qs(target.query)["mode"] == ["h"]
 
 
 def test_eagle_metadata_provides_real_folder_ids_without_loading_galleries(guide, monkeypatch):

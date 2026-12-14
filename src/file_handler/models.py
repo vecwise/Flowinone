@@ -67,6 +67,8 @@ class MediaEntry:
     id: Optional[str] = None
     thumbnail_status: Optional[str] = None
     thumbnail_provider: Optional[str] = None
+    duration_seconds: Optional[float] = None
+    original_url: Optional[str] = None
     cover_candidates: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> Dict[str, Any]:

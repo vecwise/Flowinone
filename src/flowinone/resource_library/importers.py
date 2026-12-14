@@ -10,7 +10,7 @@ from typing import Iterable, Iterator, Optional
 
 from bs4 import BeautifulSoup, Tag as SoupTag
 
-from .models import utc_now_text
+from src.flowinone.identifiers import utc_now_text
 
 
 CHROME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)

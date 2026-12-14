@@ -1,9 +1,7 @@
 (function initializeBrowsePresentation(global) {
   'use strict';
   const shapes = ['auto', 'landscape', 'portrait', 'square'];
-  const isBrowsePath = (path) => path === '/navigator/' || path.startsWith('/navigator/views/')
-    || /^\/albums\/[^/]+\/$/.test(path)
-    || /^\/(both|folders|chrome|chrome_youtube|EAGLE_folders|EAGLE_tags|EAGLE_smart_folders|EAGLE_smart_folder|EAGLE_folder|EAGLE_tag|EAGLE_stream)\//.test(path);
+  const {isBrowsePath} = global.FlowinoneBrowsePaths;
 
   function createBrowsePresentation(root = global.document) {
     const grid = root?.querySelector('[data-gallery-shape]');
@@ -25,16 +23,19 @@
       const hint = root.querySelector('[data-gallery-shape-hint]');
       if (hint) {
         const scope = grid.dataset.mediaScope;
+        const albumHint = root.querySelector('.album-browse, .mixed-browse')
+          ? '瀑布流依封面原比例'
+          : root.querySelector('.navigator-page') ? '書籤封面原比例 · 其他圖集 3:4' : '圖集 3:4';
         hint.textContent = shape === 'auto'
           ? scope === 'video' ? '影片 16:9'
-            : scope === 'image' ? '圖片原比例' : scope === 'album' ? '直式 3:4'
-              : '圖片原比例 · 影片 16:9 · 圖集 3:4'
+            : scope === 'image' ? '圖片原比例' : scope === 'album' ? albumHint
+              : `圖片原比例 · 影片 16:9 · ${albumHint}`
           : '不影響篩選';
       }
       const links = batch ? [batch.next, ...batch.cards.flatMap(card => [...card.querySelectorAll('a[href]')])]
         : root.querySelectorAll('a[href]');
       links.forEach((link) => {
-        if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
+        if (link.hasAttribute('data-entry') || link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
         const target = new URL(link.href, global.location.href);
         if (target.origin !== url.origin) return;
         if (target.searchParams.has('return_to')

@@ -23,11 +23,14 @@ def register_resource_commands(app: Flask) -> None:
     def resources_sync(path_value, format_hint, no_enqueue):
         """Import a Chrome profile/export into rendered Resources."""
         target = path_value or Path(current_app.config["CHROME_BOOKMARK_PATH"])
-        summary = ResourceService(_database()).import_file(
-            target,
-            format_hint=format_hint,
-            enqueue=not no_enqueue,
-        )
+        try:
+            summary = ResourceService(_database()).import_file(
+                target,
+                format_hint=format_hint,
+                enqueue=not no_enqueue,
+            )
+        except RuntimeError as exc:
+            raise click.ClickException(str(exc)) from exc
         click.echo(summary.to_dict())
 
     @app.cli.command("resources-worker")

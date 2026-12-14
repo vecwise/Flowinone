@@ -16,7 +16,7 @@ from src.flowinone.resource_library.database import get_resource_database
 from src.flowinone.web import common
 
 
-def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: Path):
+def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: Path, automatic_eagle):
     external = tmp_path / "external"
     internal = tmp_path / "internal"
     eagle = tmp_path / "library.library"
@@ -71,7 +71,7 @@ def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: 
         page = client.get(detail_url)
         assert page.status_code == 200
         watch = BeautifulSoup(page.data, "html.parser").select_one(".video-watch-page")
-        assert watch.select_one(".video-watch-layout + [data-video-recommendations]")
+        assert watch.select_one(".video-watch-layout > .media-reading-content [data-video-recommendations]")
         source = watch.select_one(".video-watch-stage video")
         assert source["src"].startswith("/serve_video/")
         stream = client.get(source["src"], headers={"Range": "bytes=0-5"})

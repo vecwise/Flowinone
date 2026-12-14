@@ -9,7 +9,7 @@ from .modes import MODE_LABELS, normalize_mode
 from .presentation import visible_items
 from .query import CatalogQuery
 from src.flowinone.web.browse_modes import current_mode
-from src.flowinone.web.browse_sources import current_sources
+from src.flowinone.web.browse_sources import current_sources, explicit_sources
 from src.flowinone.web.ui_variants import is_ui_url
 
 
@@ -50,7 +50,7 @@ def home_collection_options(key):
             flash('首頁集合設定已更新；原始作品仍保留。','collection')
             target=request.form.get('return_to','')
             if not is_ui_url(target):
-                target=url_for('catalog.home_collection_options',key=key)
+                target=url_for('catalog.home_collection_options',key=key,source=explicit_sources())
             if urlsplit(target).path.startswith('/home/'):
                 parsed=urlsplit(target)
                 pairs=[(k,v) for k,v in parse_qsl(parsed.query) if k!='home_resume']

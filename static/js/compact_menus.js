@@ -22,6 +22,12 @@
   }));
   window.addEventListener('resize', fitPanels);
   window.addEventListener('scroll', fitPanels, { passive: true });
+  // Cards can arrive in later batches. Their named details group allows one open menu.
+  const openCardMenu = () => document.querySelector('details.gallery-card-more[open]');
+  document.addEventListener('click', (event) => {
+    const cardMenu = openCardMenu();
+    if (cardMenu && !cardMenu.contains(event.target)) cardMenu.open = false;
+  }, true);
   document.addEventListener('click', (event) => {
     const example = event.target.closest?.('[data-search-example]');
     const search = example?.form?.querySelector('input[type="search"][name="q"]');
@@ -35,10 +41,10 @@
   });
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
-    const menu = menus.find((candidate) => candidate.open);
+    const menu = openCardMenu() || menus.find((candidate) => candidate.open);
     if (!menu) return;
     menu.open = false;
-    menu.querySelector('summary')?.focus();
+    menu.querySelector('summary')?.focus({preventScroll: true});
     event.preventDefault();
   });
 })();
