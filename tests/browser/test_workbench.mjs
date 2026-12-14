@@ -6,15 +6,15 @@ import vm from 'node:vm';
 const script = fs.readFileSync(new URL('../../static/js/workbench.js', import.meta.url), 'utf8');
 const element = (extra = {}) => ({...extra, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; },
   appendChild(child) { child.parentNode = this; }, setAttribute(key, value) { this[key] = value; }, removeAttribute(key) { delete this[key]; }});
-function harness({storage = new Map(), response = {ok: true, json: async () => ({})}} = {}) {
+function harness({storage = new Map(), response = {ok: true, json: async () => ({})}, query = {}, fixedMedia = false} = {}) {
   const search = element({value: 'draft text', placeholder: 'original'});
   const select = element();
   const media = element({querySelector: () => select});
-  const form = element({querySelector: (s) => s === '#navigator-q' ? search : media});
+  const form = element({querySelector: (s) => s === '#navigator-q' ? search : fixedMedia ? null : media});
   media.parentNode = form;
   const header = element(), home = element(), slot = element();
   const feedback = element({hidden: true}), message = element(), undo = element(), dismiss = element();
-  const page = {dataset: {navigatorQuery: 'signature', navigatorQueryPayload: JSON.stringify({sources: ['bookmarks']})}};
+  const page = {dataset: {navigatorQuery: 'signature', navigatorQueryPayload: JSON.stringify({sources: ['bookmarks'], ...query})}};
   const selectors = {'[data-navigator-query-payload]': page, '#navigator-query': form,
     '[data-workbench-search]': header, '[data-workbench-search-home]': home, '[data-workbench-media-slot]': slot,
     '[data-bookmark-archive-feedback]': feedback, '[data-bookmark-archive-message]': message,
@@ -43,6 +43,16 @@ test('switching UI moves the same search form and media selector, preserving an 
 });
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+for (const channel of ['video', 'album']) test(`${channel} channel keeps its search hint when switching UI without a type selector`, () => {
+  const h = harness({query: {channel}, fixedMedia: true});
+  assert.equal(h.form.parentNode, h.header);
+  assert.equal(h.search.placeholder, 'original');
+  h.root.documentElement.dataset.ui = 'baseline';
+  h.root.listeners['flowinone:ui-changed']();
+  assert.equal(h.form.parentNode, h.home);
+  assert.equal(h.search.placeholder, 'original');
+  assert.equal(h.search.value, 'draft text');
+});
 test('archive reload preserves the draft and position, and undo submits the inverse action', async () => {
   const h = harness();
   const trigger = element({dataset: {bookmarkArchive: 'id', bookmarkArchived: '0'}});

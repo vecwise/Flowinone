@@ -6,7 +6,8 @@
   <div class="nav-links">
     {% set on_home = request.endpoint == 'catalog.collection_home' %}
     <a class="{{ 'is-active' if on_home else '' }}" href="{{ url_for('catalog.collection_home') }}" {% if on_home %}aria-current="page"{% endif %}>首頁</a>
-    <a class="{{ 'is-active' if not on_home and not managing and not testing_routes and not testing_ui else '' }}" href="{{ url_for('catalog.navigator_page', scope='all') }}" {% if not on_home and not managing and not testing_routes and not testing_ui %}aria-current="page"{% endif %}>我的收藏</a>
+    <a class="{{ 'is-active' if not on_home and not managing and not testing_routes and not testing_ui and not browse_channel else '' }}" href="{{ url_for('catalog.navigator_page', scope='all') }}" {% if not on_home and not managing and not testing_routes and not testing_ui and not browse_channel %}aria-current="page"{% endif %}>我的收藏</a>
+    {% for channel, label in browse_channels.items() %}<a class="{{ 'is-active' if browse_channel == channel else '' }}" href="{{ url_for('catalog.navigator_page', channel=channel) }}" {% if browse_channel == channel %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     <a class="{{ 'is-active' if managing else '' }}" href="{{ url_for('local.content_library') }}" {% if managing %}aria-current="page"{% endif %}>管理收藏</a>
   </div>
   <form class="browse-mode-picker" id="browse-mode-form" method="post" action="{{ url_for('browse_modes.select_mode') }}">
@@ -17,7 +18,7 @@
   </form>
   {% if request.endpoint == 'catalog.navigator_page' %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
   {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home'] %}
-  <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">搜尋所選來源的收藏</label><input id="globalSearch" type="search" placeholder="搜尋所選來源" name="q"><input type="hidden" name="scope" value="all">{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
+  <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label><input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q"><input type="hidden" name="scope" value="all">{% if browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
   {% endif %}
   <details class="app-settings compact-menu">
     <summary>設定</summary>

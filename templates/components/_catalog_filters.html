@@ -2,6 +2,8 @@
   <div class="workbench-search-home" data-workbench-search-home></div>
   <form id="navigator-query" class="gallery-query navigator-query" method="get" role="search" aria-label="收藏搜尋與篩選">
     <input type="hidden" name="scope" value="{{ query.scope }}">
+    {% if query.channel %}<input type="hidden" name="channel" value="{{ query.channel }}"><input type="hidden" name="media" value="{{ query.media }}">{% endif %}
+    {% if query.album_reading %}<input type="hidden" name="album_reading" value="1">{% endif %}
     {% if query.mode %}<input type="hidden" name="mode" value="{{ query.mode }}">{% endif %}
     <input type="hidden" name="resume_scroll" value="0">
     {% if query.archive == 'archived' %}<input type="hidden" name="archive" value="archived">{% endif %}
@@ -20,16 +22,16 @@
     {% if query.seed %}<input type="hidden" name="seed" value="{{ query.seed }}">{% endif %}
     <div class="gallery-search-field">
       <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-      <label class="sr-only" for="navigator-q">{{ '搜尋' ~ collection.label if collection else '搜尋目前收藏' }}</label>
-      <input id="navigator-q" type="search" name="q" value="{{ query.q }}" placeholder="{{ '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋標題、標籤或收藏內容' }}" autocomplete="off">
+      <label class="sr-only" for="navigator-q">{{ '搜尋這本圖集' if query.album_reading else '搜尋' ~ browse_channel_label if query.channel else '搜尋' ~ collection.label if collection else '搜尋目前收藏' }}</label>
+      <input id="navigator-q" type="search" name="q" value="{{ query.q }}" placeholder="{{ '搜尋這本圖集內的標題、標籤或內容' if query.album_reading else '搜尋' ~ browse_channel_label ~ '標題、標籤或內容' if query.channel else '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋標題、標籤或收藏內容' }}" autocomplete="off">
     </div>
     <button class="action-button primary" type="submit">搜尋</button>
-    <div class="gallery-select-field catalog-media-select">
+    {% if not query.channel %}<div class="gallery-select-field catalog-media-select">
       <label class="sr-only" for="navigator-media">內容類型</label>
       <select id="navigator-media" name="media" data-media-filter>
         {% for key, label in media_labels.items() %}<option value="{{ key }}" {% if query.media == key %}selected{% endif %}>類型：{{ label }}</option>{% endfor %}
       </select>
-    </div>
+    </div>{% endif %}
   </form>
   <div class="workbench-media-slot" data-workbench-media-slot></div>
   {% if not collection and capture_collection_url %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
@@ -95,5 +97,5 @@
       {% endif %}
       </div>
     </details>
-  {% include 'components/_catalog_topics.html' %}
+  {% if not query.album_reading %}{% include 'components/_catalog_topics.html' %}{% endif %}
 </div>

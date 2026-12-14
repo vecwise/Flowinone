@@ -44,6 +44,13 @@ def select_mode():
     value = request.form.get('return_to', '')
     if not is_ui_url(value):
         value = url_for('catalog.collection_home', mode=mode)
+    from .browse_channels import channel_for_url
+    channel = channel_for_url(value)
+    if channel and urlsplit(value).path != '/navigator/':
+        from .ui import safe_browse_return
+        from urllib.parse import parse_qs
+        original = parse_qs(urlsplit(value).query).get('return_to', [''])[0]
+        value = safe_browse_return(original) or url_for('catalog.navigator_page', channel=channel)
     target = urlsplit(value)
     if target.path.rstrip('/') == '/navigator':
         pairs = [(key, value) for key, value in parse_qsl(target.query)

@@ -27,6 +27,7 @@ from .presentation import SOURCE_LABELS, bookmark_source_health as _bookmark_sou
 from .query import CATALOG_SOURCES, CatalogQuery
 from .preferences import PreferenceChanged
 from .media import MEDIA_LABELS
+from .channels import CHANNEL_LABELS
 from .similarity import CatalogSimilarityService
 from .sync import CatalogSyncService
 from .eagle_library import EagleLibraryService
@@ -82,6 +83,8 @@ def _navigator_query() -> CatalogQuery:
         item_type = None
     return apply_source_preference(CatalogQuery.create(
         q=request.args.get("q"), scope=scope, sources=sources,
+        channel=request.args.get('channel'),
+        album_reading=request.args.get('album_reading'),
         mode=request.args.get('mode'),
         item_type=item_type,
         media=request.args.get("media"),
@@ -104,9 +107,13 @@ def _navigator_query() -> CatalogQuery:
 
 def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) -> list[tuple[str, str]]:
     pairs = [("scope", query.scope)]
+    if query.channel:
+        pairs.append(('channel', query.channel))
+    if query.album_reading:
+        pairs.append(('album_reading', '1'))
     if query.mode:
         pairs.append(('mode', query.mode))
-    return_to = _album_return_url()
+    return_to = _album_return_url() if not query.channel or query.album_reading else None
     if return_to:
         pairs.append(("return_to", return_to))
     if query.q:
@@ -178,6 +185,8 @@ def _navigator_url(query: CatalogQuery, *, cursor: str | None = None) -> str:
 def _quick_filter_url(query: CatalogQuery, **changes) -> str:
     values = query.public_dict()
     values.update(changes)
+    if values.get('album_reading') and not str(values.get('target') or '').startswith('eagle_folder:'):
+        values['album_reading'] = False
     values["cursor"] = ""
     return _navigator_url(CatalogQuery.create(**values))
 
@@ -189,7 +198,7 @@ def _with_scope(query: CatalogQuery, scope: str) -> CatalogQuery:
 
 
 def _gallery_home(query: CatalogQuery) -> bool:
-    return not any((query.q, query.item_type, query.media, query.folder, query.target, query.tags, query.attribute,
+    return not any((query.q, query.item_type, query.media if not query.channel else '', query.folder, query.target, query.tags, query.attribute,
                     query.favorite, query.unviewed, query.duration_min is not None,
                     query.duration_max is not None, query.added_from, query.added_to,
                     query.cursor, query.sort != "recently_added", query.reverse, query.archive == "archived"))
@@ -215,7 +224,7 @@ def _gallery_filter_chips(query: CatalogQuery) -> list[dict]:
             key, name = value.split('=', 1)
             add(f"{labels.get(key, key)}：{name}" + ('（成員包含）' if query.attribute_scope == 'members' else ''),
                 attribute=tuple(v for v in query.attribute if v != value))
-    if query.media:
+    if query.media and not query.channel:
         add(MEDIA_LABELS[query.media], media="")
     if query.item_type:
         add(ITEM_TYPE_LABELS.get(query.item_type, query.item_type), type="", item_type="")
@@ -280,6 +289,8 @@ def _navigator_recent_sessions(service: CatalogService) -> list[dict]:
     sessions = []
     for session in service.recent_sessions(12):
         saved_query = dict(session.get("query") or {})
+        if request.args.get('channel') and saved_query.get('channel') != request.args['channel']:
+            continue
         from src.flowinone.web.browse_modes import current_mode
         if saved_query.get('mode') and saved_query['mode'] != current_mode():
             continue
@@ -332,6 +343,8 @@ def _navigator_recent_sessions(service: CatalogService) -> list[dict]:
             from .modes import ModeService
             if not ModeService(_database()).matching_ids([session['focused_item_id']], session_query.mode):
                 continue
+            if session_query.channel and not service.matching_ids(session_query, [session['focused_item_id']]):
+                continue
             session["url"] += f"#item-{session['focused_item_id']}"
             try:
                 session["focused_title"] = service.get(session["focused_item_id"])["title"]
@@ -383,6 +396,8 @@ def _navigator_saved_searches(service: CatalogService) -> list[dict]:
     saved_searches = []
     for saved in service.list_saved_searches():
         query = CatalogQuery.create(**(saved.get("query") or {}))
+        if request.args.get('channel') and query.channel != request.args['channel']:
+            continue
         from src.flowinone.web.browse_modes import current_mode
         if query.mode and query.mode != current_mode():
             continue
@@ -544,7 +559,7 @@ def navigator_page():
     next_url = None
     if payload["next_cursor"]:
         next_url = _navigator_url(query, cursor=payload["next_cursor"])
-    folder_children = service.folder_children(query.folder, archive=query.archive)
+    folder_children = service.folder_children(query.folder, archive=query.archive, context=query if query.channel else None)
     folder_crumbs = []
     folder_parts = query.folder.split(" / ") if query.folder else []
     for depth in range(1, len(folder_parts) + 1):
@@ -552,11 +567,13 @@ def navigator_page():
         folder_crumbs.append({"name": path.rsplit(" / ", 1)[-1], "url": _quick_filter_url(query, folder=path)})
     topics = _navigator_topics(
         service, query, payload["facets"], active_sources=active_sources,
-    ) if active_sources else []
+    ) if active_sources and not query.album_reading else []
     collection = g.navigator_target if query.target.startswith('collection:') else None
-    reset_query = CatalogQuery.create(scope=query.scope, sources=query.sources, archive=query.archive, mode=query.mode,
-                                     target=query.target if collection else '',
-                                     media=query.media if collection else '')
+    reset_query = CatalogQuery.create(scope=query.scope, sources=query.sources, archive=query.archive, mode=query.mode, channel=query.channel,
+                                     album_reading=query.album_reading,
+                                     target=query.target if collection or query.album_reading else '',
+                                     media=query.media if collection else '',
+                                     sort='page_order' if query.album_reading else 'recently_added')
     random_values = query.public_dict()
     random_values.update({"sort": "random", "seed": 0, "cursor": ""})
     active_context = getattr(g, "navigator_context", None)
@@ -580,6 +597,7 @@ def navigator_page():
         "尚未瀏覽的最愛" if query.favorite and query.unviewed else
         "我的最愛" if query.favorite else
         "尚未瀏覽" if query.unviewed else
+        CHANNEL_LABELS[query.channel] if query.channel else
         f"{MEDIA_LABELS[query.media]}收藏" if query.media else "全部收藏"
     )
     source_summary = "全部來源" if set(query.sources) == set(CATALOG_SOURCES) else "＋".join(
@@ -591,7 +609,8 @@ def navigator_page():
         or query.duration_max is not None or query.added_from or query.added_to or query.archive == "archived"
     )
     return render_catalog_browse(
-        **(sidebar_context(_database(), query, eagle_allowed=eagle_available) if not collection
+        **(sidebar_context(_database(), CatalogQuery.create(channel=query.channel, mode=query.mode, sources=query.sources)
+                          if query.album_reading else query, eagle_allowed=eagle_available) if not collection
            else {'workbench_nav': [], 'workbench_sections': []}),
         collection=collection,
         capture_collection_url=url_for('catalog.collection_editor', capture='1') + '&' + urlencode(

@@ -26,10 +26,10 @@
     <div class="workbench-folders-heading"><h2 id="workbench-{{ section.key }}-title">{{ section.label }}</h2><span>含子資料夾</span></div>
     {% if section.note %}<p class="workbench-sidebar-note">{{ section.note }}</p>{% endif %}
     <div class="workbench-folder-tree">{{ folder_nodes(section.nodes) }}</div>
-    {% if not section.nodes and not section.note %}<p class="workbench-sidebar-note">尚無資料夾，請檢查來源與同步。</p>{% endif %}
+    {% if not section.nodes and not section.note %}<p class="workbench-sidebar-note">{{ '目前沒有包含' ~ browse_channel_label ~ '的資料夾。' if browse_channel else '尚無資料夾，請檢查來源與同步。' }}</p>{% endif %}
   </section>
   {% endfor %}
   <p class="workbench-sidebar-note" data-workbench-folder-empty hidden>找不到符合的已載入資料夾。</p>
-  <small class="workbench-sidebar-note">數字為此範圍已索引的項目；本機未索引資料夾仍可展開。</small>
+  <small class="workbench-sidebar-note">{{ '數字為此範圍已索引的' ~ browse_channel_label ~ '；僅顯示包含' ~ browse_channel_label ~ '的資料夾。' if browse_channel else '數字為此範圍已索引的項目；本機未索引資料夾仍可展開。' }}</small>
 </aside>
 <div class="bookmark-archive-feedback" data-bookmark-archive-feedback hidden role="status"><span data-bookmark-archive-message></span><button type="button" data-bookmark-archive-undo>復原</button><button type="button" data-bookmark-archive-dismiss aria-label="關閉封存提示">×</button></div>

@@ -27,17 +27,20 @@
       const viewInput = root.querySelector('form.navigator-query input[name="view"]');
       if (viewInput) viewInput.value = normalized === 'list' ? 'list' : '';
       root.querySelectorAll('a[href]').forEach((link) => {
-        if (link.hasAttribute?.('data-ui-fixed')) return;
+        if (link.hasAttribute?.('data-ui-fixed') || link.hasAttribute?.('data-album-return')) return;
         const destination = new URL(link.href, global.location.href);
         if (destination.origin !== global.location.origin) return;
-        if (destination.searchParams.has('return_to')) {
+        // Browse links carry their own presentation. In an album reader their
+        // return_to belongs to the outer cover list, which must stay intact.
+        if (destination.searchParams.has('return_to')
+            && (!isBrowsePath(destination.pathname) || !url.searchParams.has('album_reading'))) {
           const returnUrl = new URL(destination.searchParams.get('return_to'), global.location.href);
           if (returnUrl.origin !== global.location.origin || !isBrowsePath(returnUrl.pathname)) return;
           if (normalized === 'list') returnUrl.searchParams.set('view', 'list');
           else returnUrl.searchParams.delete('view');
           destination.searchParams.set('return_to', returnUrl.pathname + returnUrl.search + returnUrl.hash);
           link.href = destination.pathname + destination.search + destination.hash;
-          return;
+          if (!isBrowsePath(destination.pathname)) return;
         }
         if (!isBrowsePath(destination.pathname) && !link.hasAttribute?.('data-browse-link')) return;
         if (normalized === 'list') destination.searchParams.set('view', 'list');

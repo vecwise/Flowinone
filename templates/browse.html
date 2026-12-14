@@ -39,7 +39,7 @@
     <div class="gallery-results-heading">
       {% if browse.kind == 'catalog' %}<div class="catalog-result-title"><h1>{{ gallery_heading }}</h1>{% endif %}
       <h2 id="navigator-results-heading">{{ '這批 ' if browse.batch_only else '' }}{{ browse.total }} 個項目</h2>
-      {% if browse.kind == 'catalog' %}<span class="catalog-source-summary">來源：{{ source_summary }}</span></div>{% endif %}
+      {% if browse.kind == 'catalog' %}<span class="catalog-source-summary">{% if query.channel %}{{ browse_channel_label }}專區 · {% endif %}來源：{{ source_summary }}</span></div>{% endif %}
       <div class="browse-display-controls">
       {% include 'components/_gallery_columns.html' %}
       {% if browse.kind == 'catalog' %}{% include 'components/_catalog_sort.html' %}{% endif %}
@@ -88,7 +88,7 @@
     <div class="gallery-grid" data-gallery-view="{{ view }}" data-gallery-names="{{ request.args.get('names', 'auto') if request.args.get('names', 'auto') in ['auto', 'show', 'hide'] else 'auto' }}" data-gallery-shape="{{ request.args.get('shape', 'auto') if request.args.get('shape', 'auto') in ['auto','landscape','portrait','square'] else 'auto' }}" data-media-scope="{{ media_scope }}">
       {% for item in browse['items'] %}{% include 'components/_item_card.html' %}{% endfor %}
     </div>
-    {% if not browse['items'] %}<section class="gallery-empty"><h3>目前沒有符合的項目</h3>
+    {% if not browse['items'] %}<section class="gallery-empty"><h3>{{ '目前沒有符合的內容' if query and query.album_reading else '目前沒有符合的' ~ browse_channel_label if browse.kind == 'catalog' and query.channel else '目前沒有符合的項目' }}</h3>
       {% if browse.kind == 'catalog' and (query.folder or query.archive == 'archived') and 'bookmarks' not in query.sources %}
       <p>目前來源未包含書籤，請加入書籤來源以瀏覽{% if query.archive == 'archived' %}已封存書籤{% else %}此資料夾{% endif %}。</p>
       <button class="action-button primary" type="submit" form="global-source-form" name="source_action" value="add_bookmarks">加入書籤來源</button>

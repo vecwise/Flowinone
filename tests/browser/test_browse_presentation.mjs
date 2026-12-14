@@ -4,7 +4,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../../static/js/browse_presentation.js', import.meta.url), 'utf8');
-function harness(shape = 'auto') {
+function harness(shape = 'auto', extraLinks = [], reading = false) {
   const gallery = {dataset: {galleryShape: 'auto', mediaScope: 'album'}};
   const control = {value: shape, addEventListener(name, fn) { this[name] = fn; }};
   const input = {value: 'auto'};
@@ -20,8 +20,9 @@ function harness(shape = 'auto') {
     link('http://localhost/navigator/?ui=baseline', ['data-ui-fixed']),
     link('http://localhost/resources/demo/?return_to=https%3A%2F%2Fevil.example%2Fnavigator%2F'),
     link('http://localhost/both/folder/?src=internal&offset=24'),
+    ...extraLinks,
   ];
-  const location = {href: `http://localhost/navigator/?media=album&source=local&source=bookmarks&tags=design&tags=art&seed=123&cursor=current&context=saved&ui=curator&shape=${shape}#item-demo`};
+  const location = {href: `http://localhost/navigator/?media=album&source=local&source=bookmarks&tags=design&tags=art&seed=123&cursor=current&context=saved&ui=curator&shape=${shape}${reading ? '&album_reading=1' : ''}#item-demo`};
   const selectors = {'[data-gallery-shape]': gallery, '[data-gallery-shape-option]': control,
     '[data-shape-input]': input, '[data-gallery-shape-hint]': hint, '#navigator-type': type};
   const window = {location, history: {state: {example: true}, replaceState(state, _, url) { this.state = state; location.href = url.href; }},
@@ -74,4 +75,19 @@ test('changing content submits the complete search form and clears a conflicting
   assert.equal(state.type.value, '');
   assert.equal(state.radio.form.submitted, true);
   assert.equal(state.input.value, 'portrait');
+});
+
+test('album pagination changes shape without overwriting its cover return context', () => {
+  const outer = '/navigator/?channel=album&shape=portrait#item-cover';
+  const batch = {href: `http://localhost/navigator/?channel=album&album_reading=1&cursor=next&return_to=${encodeURIComponent(outer)}`, hasAttribute: () => false};
+  const back = {href: `http://localhost${outer}`, hasAttribute: (name) => name === 'data-album-return'};
+  const state = harness('square', [batch, back], true);
+  const url = new URL(batch.href, 'http://localhost');
+  assert.equal(url.searchParams.get('shape'), 'square');
+  assert.equal(url.searchParams.get('return_to'), outer);
+  assert.equal(back.href, `http://localhost${outer}`);
+  state.control.value = 'auto';
+  state.control.change();
+  assert.equal(new URL(batch.href, 'http://localhost').searchParams.has('shape'), false);
+  assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('return_to'), outer);
 });

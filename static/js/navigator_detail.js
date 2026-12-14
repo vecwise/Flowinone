@@ -13,6 +13,11 @@
     const query = JSON.parse(page.dataset.navigatorQueryPayload || '{}');
     const params = new URLSearchParams();
     if (query.mode) params.set('mode', query.mode);
+    if (query.channel) params.set('channel', query.channel);
+    if (query.album_reading) {
+      params.set('album_reading', '1');
+      params.set('target', query.target);
+    }
     (query.sources || []).forEach((source) => params.append('source', source));
     if (query.folder) params.set('folder', query.folder);
     if (query.archive === 'archived') params.set('archive', 'archived');

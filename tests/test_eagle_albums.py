@@ -4,7 +4,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import pytest
@@ -59,6 +59,7 @@ def albums(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "get_eagle_catalog_page", page)
         monkeypatch.setattr(module, "get_eagle_catalog_folders", folder_snapshot)
     monkeypatch.setattr("src.flowinone.catalog.targets.get_eagle_catalog_folders", folder_snapshot)
+    monkeypatch.setattr("src.flowinone.catalog.folders.get_eagle_catalog_folders", folder_snapshot)
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: True)
     monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags",
                         lambda: {"eagle": True, "chrome": False, "youtube": False, "db": False})
@@ -376,3 +377,143 @@ def test_folder_snapshot_keeps_names_descriptions_and_parent_identity(monkeypatc
     assert signature == hashlib.sha256(b"tree").hexdigest()
     assert folders["work"] == {"name": TITLE, "parent_id": "parent", "description": "說明"}
     assert eagle_integration.get_eagle_catalog_folders()[1]["work"] == TITLE
+
+
+def test_album_member_new_tab_link_preserves_the_album_and_outer_search(albums):
+    _app, client, _db, _sync, _catalog, _source, _folders, _items, signature, _calls = albums
+    outer = '/navigator/?media=album&q=forest&source=eagle&ui=workbench#item-album'
+    from urllib.parse import urlencode
+    album_url = '/navigator/?' + urlencode({
+        'source': 'eagle', 'target': f'eagle_folder:{signature}:work',
+        'sort': 'page_order', 'view': 'list', 'shape': 'portrait', 'names': 'hide',
+        'return_to': outer, 'ui': 'workbench',
+    })
+    response = client.get(album_url)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.data, 'html.parser')
+    link = page.select_one('[data-navigator-item] .gallery-card-media')
+    detail_query = parse_qs(urlsplit(link['href']).query)
+    assert detail_query['return_to'] == [album_url]
+    assert detail_query['ui'] == ['workbench']
+    returned = parse_qs(urlsplit(detail_query['return_to'][0]).query)
+    assert returned['target'] == [f'eagle_folder:{signature}:work']
+    assert returned['sort'] == ['page_order']
+    assert returned['view'] == ['list']
+    assert returned['return_to'] == [outer]
+
+
+def test_album_channel_opens_the_existing_reader_and_returns_to_its_cover(albums):
+    _app, client, _db, _sync, _catalog, _source, _folders, _items, signature, _calls = albums
+    root = '/navigator/?channel=album&source=eagle&q=' + TITLE + '&view=list&shape=portrait&names=hide'
+    page = BeautifulSoup(client.get(root).data, 'html.parser')
+    assert page.select_one('.nav-links [aria-current=page]').text == '漫畫／圖集'
+    assert {card['data-media-category'] for card in page.select('.gallery-card')} == {'album'}
+    folders_page = BeautifulSoup(client.get('/navigator/?channel=album&source=eagle').data, 'html.parser')
+    for link in folders_page.select('.workbench-folder-link'):
+        folder_page = BeautifulSoup(client.get(link['href']).data, 'html.parser')
+        assert len(folder_page.select('.gallery-card')) == int(link.select_one('small').text)
+        assert {card['data-media-category'] for card in folder_page.select('.gallery-card')} == {'album'}
+    target = page.select_one('.gallery-card-media')['href']
+    values = parse_qs(urlsplit(target).query)
+    assert values['channel'] == ['album'] and values['album_reading'] == ['1']
+    assert values['target'] == [f'eagle_folder:{signature}:work']
+    assert values['view'] == ['list'] and values['shape'] == ['portrait']
+    assert 'q' not in values and 'tags' not in values
+    seen = []
+    while target:
+        response = client.get(target)
+        assert response.status_code == 200
+        reader = BeautifulSoup(response.data, 'html.parser')
+        assert reader.select_one('.nav-links [aria-current=page]').text == '漫畫／圖集'
+        assert reader.select_one('#navigator-q')['placeholder'] == '搜尋這本圖集內的標題、標籤或內容'
+        assert reader.select_one('[data-workbench-range=all] small').text == '2'
+        assert not reader.select_one('[data-folder-key$=":videos"]')
+        assert reader.select_one('[data-folder-key$=":parent"] .workbench-folder-link small').text == '2'
+        assert reader.select_one('#navigator-query input[name=album_reading]')['value'] == '1'
+        assert reader.select_one('#navigator-sort-form input[name=album_reading]')['value'] == '1'
+        for link in reader.select('.workbench-library-nav a, .workbench-folder-link'):
+            assert parse_qs(urlsplit(link['href']).query)['channel'] == ['album']
+            assert 'album_reading' not in parse_qs(urlsplit(link['href']).query)
+        seen.extend(card.select_one('h3').get_text(strip=True) for card in reader.select('.gallery-card'))
+        link = reader.select_one('[data-browse-next]')
+        target = link['href'] if link else None
+    assert seen == [*[f'{number}.jpg' for number in range(1, 101)], 'video']
+    back = reader.select_one('[data-album-return]')['href']
+    assert parse_qs(urlsplit(back).query)['channel'] == ['album']
+    assert len(BeautifulSoup(client.get(back).data, 'html.parser').select('.gallery-card')) == 1
+
+
+def test_album_reader_search_sort_preview_and_saved_view_remain_inside_the_book(albums, monkeypatch):
+    _app, client, db, sync, catalog, _source, _folders, items, signature, _calls = albums
+    for item in items:
+        if item['id'] in {'loose', 'page-1', 'page-2'}:
+            item['tags'] = ['shared']
+    sync.sync(['eagle'])
+    query = CatalogQuery.create(channel='album', album_reading=True,
+        target=f'eagle_folder:{signature}:work', sources=['eagle'], sort='page_order', limit=1)
+    assert query.media == ''
+    member = catalog.list(query)['items'][0]
+    root = '/navigator/?' + urlencode({
+        'channel': 'album', 'album_reading': '1', 'target': query.target, 'source': 'eagle',
+        'sort': 'title', 'q': '1.jpg', 'return_to': '/navigator/?channel=album&source=eagle'})
+    response = client.get(root)
+    assert response.status_code == 200
+    page = BeautifulSoup(response.data, 'html.parser')
+    assert page.select('.gallery-card')
+    assert {card['data-media-category'] for card in page.select('.gallery-card')} == {'image'}
+    reset_url = page.select_one('.catalog-clear')['href']
+    assert parse_qs(urlsplit(reset_url).query)['sort'] == ['page_order']
+    reset = client.get(reset_url)
+    reset_page = BeautifulSoup(reset.data, 'html.parser')
+    assert reset_page.select_one('#navigator-results-heading').text == '101 個項目'
+    assert reset_page.select_one('#navigator-sort option[selected]')['value'] == 'page_order'
+    assert [card.select_one('h3').get_text(strip=True) for card in reset_page.select('.gallery-card')] == [
+        f'{number}.jpg' for number in range(1, 49)
+    ]
+    values = {'channel': 'album', 'album_reading': '1', 'target': query.target, 'source': 'eagle'}
+    preview = client.get(f'/api/catalog/items/{member["id"]}', query_string=values)
+    assert preview.status_code == 200 and preview.json['item_type'] == 'image'
+    for target in preview.json['browse_targets']:
+        target_values = parse_qs(urlsplit(target['url']).query)
+        assert target_values['channel'] == ['album'] and 'album_reading' not in target_values
+        target_page = BeautifulSoup(client.get(target['url']).data, 'html.parser')
+        assert {card['data-media-category'] for card in target_page.select('.gallery-card')} <= {'album'}
+        if target['kind'] == 'eagle_folder':
+            assert len(target_page.select('.gallery-card')) == 1
+    related = client.get(f'/api/catalog/items/{member["id"]}/related', query_string=values).json['items']
+    assert related and {item['id'] for item in related} <= catalog.matching_ids(query, [item['id'] for item in related])
+    saved = client.post('/api/catalog/saved-searches', json={'label': '閱讀這本圖集', 'query': query.public_dict()})
+    assert saved.status_code == 201 and saved.json['query']['album_reading'] is True
+    saved_page = client.get(f'/navigator/views/{saved.json["id"]}/', follow_redirects=True)
+    assert saved_page.status_code == 200
+    assert BeautifulSoup(saved_page.data, 'html.parser').select_one('[data-card-type=image]')
+    with db.engine.connect() as conn:
+        loose = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:loose'")).scalar_one()
+    assert client.get(f'/api/catalog/items/{loose}', query_string=values).status_code == 404
+    assert client.get(f'/api/catalog/items/{member["id"]}?channel=album').status_code == 404
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_image_details', lambda key: (
+        {'name': '1.jpg', 'tags': ['shared']},
+        {'name': '1.jpg', 'source_url': '/static/default_thumbnail.svg', 'thumbnail_route': '/static/default_thumbnail.svg'}))
+    detail = client.get('/EAGLE_image/page-1/', query_string={'return_to': root})
+    assert detail.status_code == 200
+    detail_page = BeautifulSoup(detail.data, 'html.parser')
+    assert detail_page.select_one('.nav-links [aria-current=page]').text == '漫畫／圖集'
+    assert detail_page.select_one('#globalSearch')['placeholder'] == '搜尋漫畫／圖集'
+    assert all(parse_qs(urlsplit(link['href']).query)['channel'] == ['album']
+               for link in detail_page.select('.navigator-browse-group a'))
+
+
+def test_album_reader_source_removal_and_invalid_reading_context_are_safe(albums):
+    _app, client, _db, _sync, _catalog, _source, _folders, _items, signature, _calls = albums
+    root = f'/navigator/?channel=album&album_reading=1&target=eagle_folder:{signature}:work'
+    page = BeautifulSoup(client.get(root).data, 'html.parser')
+    token = page.select_one('#global-source-form input[name=csrf_token]')['value']
+    response = client.post('/browse-sources/', data={'csrf_token': token, 'source': 'local', 'return_to': root})
+    values = parse_qs(urlsplit(response.location).query)
+    assert response.status_code == 303 and values['channel'] == ['album']
+    assert 'target' not in values and 'album_reading' not in values
+    assert client.get(response.location).status_code == 200
+    for values in ({'channel': 'album', 'album_reading': True},
+                   {'channel': 'video', 'album_reading': True, 'target': f'eagle_folder:{signature}:work'}):
+        with pytest.raises(ValueError):
+            CatalogQuery.create(**values)

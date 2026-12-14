@@ -23,9 +23,9 @@
     {% if entries %}<div class="media-reading-group navigator-browse-group" aria-label="{{ label }}"><h2>{{ label }}</h2><div class="gallery-tags">{% for entry in entries %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% endfor %}</div></div>{% endif %}
     {% endfor %}
     {% if not detail.browse_targets|selectattr('kind', 'equalto', 'tag')|list and detail.tags %}
-    <div class="media-reading-group"><h2>標籤</h2><div class="gallery-tags">{% for tag in detail.tags %}<a href="{{ url_for('catalog.navigator_page', tags=tag) }}">{{ tag }}</a>{% endfor %}</div></div>
+    <div class="media-reading-group"><h2>標籤</h2><div class="gallery-tags">{% for tag in detail.tags %}<a href="{{ url_for('catalog.navigator_page', tags=tag, channel=browse_channel or none) }}">{{ tag }}</a>{% endfor %}</div></div>
     {% endif %}
-    {% if not detail.browse_targets|selectattr('kind', 'equalto', 'eagle_folder')|list and metadata.folders %}
+    {% if not browse_channel and not detail.browse_targets|selectattr('kind', 'equalto', 'eagle_folder')|list and metadata.folders %}
     <div class="media-reading-group"><h2>資料夾</h2><div class="gallery-tags">{% for folder in metadata.folders %}<a href="{{ folder.url }}">{{ folder.name }}</a>{% endfor %}</div></div>
     {% endif %}
     <details class="media-reading-metadata"><summary>檔案資訊與位置</summary>{% include 'components/_metadata_panel.html' %}</details>

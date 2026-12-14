@@ -22,7 +22,7 @@ class Element {
   click(event = {}) { return this.listeners.click?.(event); }
 }
 
-function harness(firstItem = {}, secondItem = {}) {
+function harness(firstItem = {}, secondItem = {}, queryOverrides = {}) {
   const names = [
     'status', 'content', 'image', 'video', 'source', 'folder', 'title', 'description', 'tags',
     'launch', 'read', 'related', 'back', 'close', 'people', 'people-group', 'folders', 'folders-group',
@@ -34,7 +34,7 @@ function harness(firstItem = {}, secondItem = {}) {
   dialog.close = () => { dialog.open = false; dialog.listeners.close?.(); };
   const link = new Element();
   link.closest = () => ({dataset: {navigatorItem: 'first'}});
-  const page = new Element({navigatorQueryPayload: JSON.stringify({scope: 'gallery', sources: ['bookmarks'], q: 'old', media: 'video', tags: ['design'], tag_mode: 'all', attribute: ['country=日本', 'country=台灣'], country_mode: 'any', favorite: true})});
+  const page = new Element({navigatorQueryPayload: JSON.stringify({scope: 'gallery', sources: ['bookmarks'], q: 'old', media: 'video', tags: ['design'], tag_mode: 'all', attribute: ['country=日本', 'country=台灣'], country_mode: 'any', favorite: true, ...queryOverrides})});
   const document = {
     querySelector: (selector) => selector === '[data-gallery-detail]' ? dialog : page,
     querySelectorAll: () => [link],
@@ -66,6 +66,30 @@ function harness(firstItem = {}, secondItem = {}) {
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+for (const channel of ['video', 'album']) test(`${channel} previews and recommendation requests carry the fixed channel`, async () => {
+  const {link, requests} = harness({}, {}, {channel});
+  link.click({button: 0, preventDefault() {}});
+  await flush();
+  const lookups = requests.filter((request) => !request.options);
+  assert.equal(lookups.length, 2);
+  for (const request of lookups) {
+    assert.equal(new URL(request.url, 'http://localhost').searchParams.get('channel'), channel);
+  }
+});
+
+test('album member previews retain the reading target in both requests', async () => {
+  const target = 'eagle_folder:library:book';
+  const {link, requests} = harness({item_type: 'image'}, {}, {channel: 'album', album_reading: true, target, media: ''});
+  link.click({button: 0, preventDefault() {}});
+  await flush();
+  for (const request of requests.filter((entry) => !entry.options)) {
+    const params = new URL(request.url, 'http://localhost').searchParams;
+    assert.equal(params.get('channel'), 'album');
+    assert.equal(params.get('album_reading'), '1');
+    assert.equal(params.get('target'), target);
+  }
+});
 
 test('related cards use the same server reason as standalone details', async () => {
   for (const expected of ['共同標籤：排版', '標題線索：design、reference', '相同來源', '相關內容']) {

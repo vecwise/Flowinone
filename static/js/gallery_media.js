@@ -40,16 +40,18 @@
     update(current);
     global.history.replaceState(global.history.state, '', current);
     root.querySelectorAll('a[href]').forEach((link) => {
-      if (link.hasAttribute('data-ui-fixed')) return;
+      if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return')) return;
       const url = new URL(link.href, current);
       if (url.origin !== current.origin) return;
-      if (url.searchParams.has('return_to')) {
+      const browseLink = url.pathname === '/navigator/' || url.pathname.startsWith('/navigator/views/');
+      if (url.searchParams.has('return_to') && (!browseLink || !current.searchParams.has('album_reading'))) {
         const back = new URL(url.searchParams.get('return_to'), current);
         if (back.origin !== current.origin) return;
         update(back);
         url.searchParams.set('return_to', back.pathname + back.search + back.hash);
-      } else if (url.pathname === '/navigator/' || /^\/(both|folders|chrome|chrome_youtube|EAGLE_)/.test(url.pathname)) update(url);
-      else return;
+      }
+      if (browseLink || (!url.searchParams.has('return_to') && /^\/(both|folders|chrome|chrome_youtube|EAGLE_)/.test(url.pathname))) update(url);
+      else if (!url.searchParams.has('return_to')) return;
       link.href = url.pathname + url.search + url.hash;
     });
     const form = root.querySelector('form.navigator-query');

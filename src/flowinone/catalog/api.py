@@ -96,6 +96,8 @@ def workbench_local_children():
         relative = child.relative_to(base).as_posix()
         key = f'local_folder:{root}:{relative}'
         node = indexed.get(key) or {'key':key,'name':child.name,'path':relative,'root':root,'count':0,'children':[]}
+        if query.channel and not node['count']:
+            continue
         nodes.append(decorate(node))
     return {'nodes':nodes}
 
@@ -162,12 +164,13 @@ def api_item(item_id: str):
         service = CatalogService(_database())
         item = service.get(item_id)
         context = _preview_query()
-        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive, mode=context.mode)
+        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive, mode=context.mode, channel=context.channel,
+                                         album_reading=context.album_reading, target=context.target if context.album_reading else '')
         if item_id not in service.matching_ids(visibility, [item_id]):
             return api_error("Catalog item is outside selected sources", 404)
         visible = visible_items(service, {"items": [item]}, context)
         item["browse_targets"] = BrowseTargetService(_database()).for_item(
-            item_id, sources=context.sources, eagle_allowed=service._eagle_allowed(),
+            item_id, sources=context.sources, eagle_allowed=service._eagle_allowed(), context=context,
         )
         if visible and visible[0]["item_type"] == "video" and visible[0].get("launch_source") in {"local", "eagle"}:
             visible[0]["playback_uri"] = url_for("catalog.catalog_video_playback", item_id=item_id, source=visible[0]["launch_source"])
@@ -306,6 +309,7 @@ def api_related(item_id: str):
 def _preview_query() -> CatalogQuery:
     requested = tuple(source for source in request.args.getlist("source") if source in CATALOG_SOURCES)
     return apply_source_preference(CatalogQuery.create(scope="all", sources=requested or CATALOG_SOURCES,
+        channel=request.args.get('channel'), album_reading=request.args.get('album_reading'), target=request.args.get('target'),
         mode=request.args.get('mode'), folder=request.args.get("folder"), archive=request.args.get("archive")))
 
 

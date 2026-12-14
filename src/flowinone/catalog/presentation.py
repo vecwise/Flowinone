@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, urlsplit, urlencode
+from urllib.parse import parse_qsl, quote, urlsplit, urlencode, urlunsplit
 
 from flask import has_request_context, request
 
@@ -76,6 +76,19 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["thumbnail_ref"] = metadata.get("thumbnail_ref") or item.get("thumbnail_ref")
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
             item["media_uri"] = f"/catalog/items/{quote(item['id'], safe='')}/{item['item_type']}?{urlencode({'source': source})}"
+            # Native new-tab and no-script navigation bypass the preview's
+            # context decoration, so the HTML link must carry it as well.
+            if has_request_context() and request.path.rstrip('/') == '/navigator':
+                destination = urlsplit(item['launch_uri'] or '')
+                return_to = request.full_path.rstrip('?')
+                if (not destination.scheme and not destination.netloc
+                        and destination.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/'))
+                        and len(return_to) <= 4000):
+                    pairs = [(key, value) for key, value in parse_qsl(destination.query, keep_blank_values=True)
+                             if key != 'return_to']
+                    pairs.append(('return_to', return_to))
+                    from src.flowinone.web.ui_variants import ui_href
+                    item['launch_uri'] = ui_href(urlunsplit(destination._replace(query=urlencode(pairs))))
         item["media_width"] = metadata.get("width") or 0
         item["media_height"] = metadata.get("height") or 0
         item["thumbnail_is_fallback"] = source == "bookmarks" and not item["thumbnail_ref"]
@@ -99,6 +112,8 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             pairs = [("scope", "all"), *(("source", value) for value in query.sources),
                      ("target", f"eagle_folder:{metadata['library_signature']}:{metadata['folder_id']}"),
                      ("sort", "page_order")]
+            if query.channel == 'album':
+                pairs.extend([('channel', query.channel), ('album_reading', '1'), ('mode', query.mode)])
             if has_request_context():
                 pairs.extend((key, request.args[key]) for key in ("view", "shape", "names") if request.args.get(key))
                 if request.path.rstrip("/") == "/navigator":

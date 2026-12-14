@@ -31,17 +31,19 @@
           : '不影響篩選';
       }
       root.querySelectorAll('a[href]').forEach((link) => {
-        if (link.hasAttribute('data-ui-fixed')) return;
+        if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return')) return;
         const target = new URL(link.href, global.location.href);
         if (target.origin !== url.origin) return;
-        if (target.searchParams.has('return_to')) {
+        if (target.searchParams.has('return_to')
+            && (!isBrowsePath(target.pathname) || !url.searchParams.has('album_reading'))) {
           const back = new URL(target.searchParams.get('return_to'), url);
           if (back.origin !== url.origin || !isBrowsePath(back.pathname)) return;
           applyParam(back, shape);
           target.searchParams.set('return_to', back.pathname + back.search + back.hash);
-        } else if (isBrowsePath(target.pathname) || link.hasAttribute('data-browse-link')) {
+        }
+        if (isBrowsePath(target.pathname) || link.hasAttribute('data-browse-link')) {
           applyParam(target, shape);
-        } else return;
+        } else if (!target.searchParams.has('return_to')) return;
         link.href = target.pathname + target.search + target.hash;
       });
       if (global.CustomEvent) root.dispatchEvent(new global.CustomEvent('flowinone:shape-changed'));

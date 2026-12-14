@@ -153,3 +153,23 @@ test('smart collection navigation follows appearance changes without decorating 
   const action = '/library/collections/custom-one/delete/';
   assert.equal(api.withUI(action, 'workbench', 'http://localhost'), action);
 });
+
+test('preference management tabs and Lab return follow the current appearance', () => {
+  const {window, root, api} = setup('http://localhost/library/preferences/?profile_mode=music&page=2&ui=baseline#feedback');
+  const tab = element('A', {href: '/library/preferences/?profile_mode=h&page=2&ui=baseline#feedback'});
+  root.links.push(tab);
+  api.controller.apply('workbench');
+  const target = new URL(tab.getAttribute('href'), window.location.href);
+  assert.equal(target.searchParams.get('ui'), 'workbench');
+  assert.equal(target.searchParams.get('profile_mode'), 'h');
+  assert.equal(target.searchParams.get('page'), '2');
+  assert.equal(target.hash, '#feedback');
+  const lab = new URL('/ui-lab/', window.location.href);
+  lab.searchParams.set('return_to', '/library/preferences/?profile_mode=music&page=2&ui=baseline#feedback');
+  const decorated = new URL(api.withUI(lab.pathname + lab.search, 'workbench', window.location.href), window.location.href);
+  const returned = new URL(decorated.searchParams.get('return_to'), window.location.href);
+  assert.equal(returned.searchParams.get('ui'), 'workbench');
+  assert.equal(returned.searchParams.get('profile_mode'), 'music');
+  assert.equal(returned.searchParams.get('page'), '2');
+  assert.equal(returned.hash, '#feedback');
+});

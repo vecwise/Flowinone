@@ -161,10 +161,12 @@ def render_media_detail(**context):
 
 def detail_browse_targets(source, key):
     from .database import request_database
-    from .browse_sources import current_sources
     from src.flowinone.catalog.targets import BrowseTargetService
+    from .detail_recommendations import detail_query
 
-    return BrowseTargetService(request_database()).for_origin(source, key, sources=current_sources())
+    context = detail_query()
+    return BrowseTargetService(request_database()).for_origin(source, key, sources=context.sources,
+                                                             context=context)
 
 
 def safe_browse_return(value):

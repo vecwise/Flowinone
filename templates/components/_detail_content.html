@@ -26,7 +26,7 @@
     </section>{% endif %}
     {% endfor %}
     {% else %}
-    <div class="gallery-tags" {% if preview %}data-gallery-detail-tags{% endif %} aria-label="標籤">{% for tag in detail.tags or [] %}<a href="{{ url_for('catalog.navigator_page', scope='all', tags=tag) }}">{{ tag }}</a>{% endfor %}</div>
+    <div class="gallery-tags" {% if preview %}data-gallery-detail-tags{% endif %} aria-label="標籤">{% for tag in detail.tags or [] %}<a href="{{ url_for('catalog.navigator_page', scope='all', tags=tag, channel=browse_channel or none) }}">{{ tag }}</a>{% endfor %}</div>
     {% endif %}
     {% if preview %}
     <section class="navigator-browse-group" data-gallery-detail-people-group hidden aria-labelledby="navigator-detail-people-title">

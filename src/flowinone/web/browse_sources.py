@@ -61,7 +61,7 @@ def source_return_url(value: str, sources: tuple[str, ...]) -> str:
                    or (folder_target.startswith(('eagle_tree:', 'eagle_folder:')) and 'eagle' not in sources)
                    or (folder_target.startswith('local_folder:') and 'local' not in sources))
         if removed:
-            pairs = [(key, item) for key,item in pairs if key not in {'folder','target'}]
+            pairs = [(key, item) for key,item in pairs if key not in {'folder','target','album_reading'}]
             pairs.append(('folder_reset','1'))
             target = target._replace(query=urlencode(pairs))
     return urlunsplit(target._replace(scheme="", netloc=""))
@@ -91,4 +91,12 @@ def register_browse_sources(app):
 
     @app.context_processor
     def browse_source_context():
-        return {"browse_source_options": SOURCE_OPTIONS, "browse_selected_sources": current_sources()}
+        from .browse_channels import current_channel
+        from src.flowinone.catalog.channels import CHANNEL_LABELS
+        channel, sources = current_channel(), current_sources()
+        if channel and request.endpoint != 'catalog.navigator_page':
+            from .detail_recommendations import detail_query
+            sources = detail_query().sources
+        return {"browse_source_options": SOURCE_OPTIONS, "browse_selected_sources": sources,
+                "browse_channel": channel, "browse_channel_label": CHANNEL_LABELS.get(channel, ''),
+                "browse_channels": CHANNEL_LABELS}

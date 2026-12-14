@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .media import MEDIA_LABELS
+from .channels import CHANNEL_LABELS
 
 CATALOG_SOURCES = ("local", "eagle", "bookmarks", "resources")
 CATALOG_SORTS = (
@@ -31,14 +32,23 @@ def _normalize_tag(value: str) -> str:
     return " ".join(str(value or "").strip().casefold().split())[:160]
 
 
+def _search_terms(query: str) -> list[str]:
+    """Ignore standalone separators which unicode61 does not index as words."""
+    return [
+        token for token in re.findall(r"[\w\u3400-\u9fff-]+", query, flags=re.UNICODE)
+        if any(character.isalnum() for character in token)
+    ][:24]
+
+
 def _fts_query(query: str) -> str:
-    tokens = re.findall(r"[\w\u3400-\u9fff-]+", query, flags=re.UNICODE)
-    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"*' for token in tokens[:24])
+    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"*' for token in _search_terms(query))
 
 
 @dataclass(frozen=True)
 class CatalogQuery:
     q: str = ""
+    channel: str = ""
+    album_reading: bool = False
     mode: str = ""
     scope: str = "all"
     sources: tuple[str, ...] = CATALOG_SOURCES
@@ -118,9 +128,17 @@ class CatalogQuery:
         scope = str(values.get("scope") or "all").strip().lower()
         from .classification import parse_attributes, country_filter_mode
         attributes = parse_attributes(values.get('attribute'))
-        media = str(values.get("media") or "").strip().lower()
+        channel = str(values.get("channel") or "").strip().lower()
+        if channel and channel not in CHANNEL_LABELS:
+            raise ValueError("不支援的瀏覽專區。")
+        album_reading = values.get('album_reading') in (True, 1, '1', 'true', 'yes')
+        if album_reading and (channel != 'album' or not target.startswith('eagle_folder:')):
+            raise ValueError('圖集閱讀需要漫畫／圖集專區及明確的 Eagle 圖集。')
+        media = '' if album_reading else channel or str(values.get("media") or "").strip().lower()
         return cls(
             q=str(values.get("q") or "").strip()[:300],
+            channel=channel,
+            album_reading=album_reading,
             mode=mode,
             scope=scope if scope in {"all", "gallery", "resources"} else "all",
             sources=sources,
@@ -171,6 +189,8 @@ class CatalogQuery:
     def public_dict(self) -> dict[str, Any]:
         return {
             "q": self.q,
+            **({"channel": self.channel} if self.channel else {}),
+            **({'album_reading': True} if self.album_reading else {}),
             **({'mode': self.mode} if self.mode else {}),
             "scope": self.scope,
             "sources": list(self.sources),

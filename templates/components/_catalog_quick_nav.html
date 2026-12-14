@@ -1,7 +1,7 @@
 <div class="catalog-quick-bar">
   <nav class="catalog-quick-nav" aria-label="常用瀏覽範圍">
     <a href="{{ quick_filter_urls.all }}" {% if not query.favorite and not query.unviewed %}aria-current="true"{% endif %} title="保留目前搜尋與來源，查看全部項目">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>全部項目
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>{{ '本圖集全部內容' if query.album_reading else '全部' ~ browse_channel_label if query.channel else '全部項目' }}
     </a>
     <a href="{{ quick_filter_urls.toggle_favorites }}" {% if query.favorite %}aria-current="true"{% endif %} aria-label="{{ '取消只看最愛' if query.favorite else '只看我的最愛' }}" title="可與尚未瀏覽一起使用">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 3.7 12.3a5.2 5.2 0 0 1 7.4-7.4L12 6l.9-1.1a5.2 5.2 0 0 1 7.4 7.4Z"/></svg>我的最愛

@@ -83,6 +83,37 @@ test('reading links return to the same layout and theme', () => {
   assert.equal(returnUrl.hash, '#item-example');
 });
 
+test('album reading links update their own layout while preserving the outer cover list', () => {
+  const outer = '/navigator/?channel=album&q=cover&view=list#item-cover';
+  const reading = new URL('http://localhost/navigator/?channel=album&album_reading=1&target=eagle_folder%3Alibrary%3Abook&view=list');
+  reading.searchParams.set('return_to', outer);
+  const batch = {href: `${reading.href}&cursor=next`};
+  const cover = {href: `http://localhost${outer}`, hasAttribute: (name) => name === 'data-album-return'};
+  const result = harness(null, {href: reading.href, extraLinks: [batch, cover]});
+  result.buttons[0].click();
+  const updated = new URL(batch.href, 'http://localhost');
+  assert.equal(updated.searchParams.get('view'), null);
+  assert.equal(updated.searchParams.get('return_to'), outer);
+  assert.equal(updated.searchParams.get('cursor'), 'next');
+  assert.equal(updated.searchParams.get('album_reading'), '1');
+  assert.equal(cover.href, `http://localhost${outer}`);
+  result.buttons[1].click();
+  assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('view'), 'list');
+  assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('return_to'), outer);
+});
+
+test('opening an album after switching the cover layout captures that current layout', () => {
+  const cover = '/navigator/?channel=album&q=cover#item-cover';
+  const book = {href: `http://localhost/navigator/?channel=album&album_reading=1&return_to=${encodeURIComponent(cover)}`};
+  const result = harness(null, {href: `http://localhost${cover}`, extraLinks: [book]});
+  result.buttons[1].click();
+  const url = new URL(book.href, 'http://localhost');
+  assert.equal(url.searchParams.get('view'), 'list');
+  const back = new URL(url.searchParams.get('return_to'), 'http://localhost');
+  assert.equal(back.searchParams.get('view'), 'list');
+  assert.equal(back.hash, '#item-cover');
+});
+
 test('source folders, pagination and media return links keep reading mode and source parameters', () => {
   const folder = {href: 'http://localhost/both/nested/?src=internal'};
   const batch = {href: 'http://localhost/EAGLE_stream/?offset=24&limit=24'};

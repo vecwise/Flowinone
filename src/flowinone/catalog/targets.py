@@ -91,8 +91,10 @@ class BrowseTargetService:
         return cache[cache_key]
 
     @staticmethod
-    def entry(target: BrowseTarget, label: str, sources=()) -> dict:
+    def entry(target: BrowseTarget, label: str, sources=(), *, context=None) -> dict:
         pairs = [("scope", "all"), *(("source", source) for source in sources), ("target", target.key)]
+        if context and context.channel:
+            pairs.extend([('channel', context.channel), ('mode', context.mode)])
         return {"kind": target.kind, "target": target.key, "label": label,
                 "url": url_for("catalog.navigator_page") + "?" + urlencode(pairs)}
 
@@ -135,7 +137,7 @@ class BrowseTargetService:
         return {"kind": target.kind, "target": target.key,
                 "label": row["label"] or "未命名人物", "prefix": prefix}
 
-    def predicate(self, value: str, *, sources, eagle_allowed: bool, archive="active") -> tuple[str, dict]:
+    def predicate(self, value: str, *, sources, eagle_allowed: bool, archive="active", include_albums=False) -> tuple[str, dict]:
         target = BrowseTarget.parse(value)
         if target.kind == 'collection':
             from .collections import collection_predicate
@@ -169,11 +171,13 @@ class BrowseTargetService:
             params['target_folders'] = json.dumps(descendants(folders, target.reference))
         membership = ('IN (SELECT value FROM json_each(:target_folders))'
                       if target.kind == 'eagle_tree' else '=:target_id')
+        album_folder = ("WHEN json_extract(bo.metadata_json,'$.source_object')='folder' "
+                        "THEN json_array(json_extract(bo.metadata_json,'$.folder_id')) " if include_albums else '')
         return (f"""
             EXISTS (
                 SELECT 1 FROM catalog_origins bo,
                 json_each(CASE WHEN json_valid(bo.metadata_json)
-                          THEN CASE WHEN json_type(bo.metadata_json,'$.folders')='array'
+                          THEN CASE {album_folder} WHEN json_type(bo.metadata_json,'$.folders')='array'
                                THEN json_extract(bo.metadata_json,'$.folders') ELSE '[]' END
                           ELSE '[]' END) bf
                 WHERE bo.catalog_item_id=i.id AND bo.source_kind='eagle' AND bo.stale=0
@@ -184,20 +188,20 @@ class BrowseTargetService:
             )
         """, params)
 
-    def for_item(self, item_id: str, *, sources, eagle_allowed: bool) -> list[dict]:
+    def for_item(self, item_id: str, *, sources, eagle_allowed: bool, context=None) -> list[dict]:
         entries = []
         with self.database.engine.connect() as conn:
             tags = conn.execute(text(
                 "SELECT DISTINCT t.id,t.name FROM catalog_tags t JOIN catalog_item_tags it "
                 "ON it.tag_id=t.id WHERE it.catalog_item_id=:item ORDER BY t.name"
             ), {"item": item_id}).mappings()
-            entries.extend(self.entry(BrowseTarget("tag", row["id"]), row["name"], sources) for row in tags)
+            entries.extend(self.entry(BrowseTarget("tag", row["id"]), row["name"], sources, context=context) for row in tags)
             people = conn.execute(text(
                 "SELECT DISTINCT p.id,p.display_name FROM people p JOIN item_people ip "
                 "ON ip.person_id=p.id WHERE ip.catalog_item_id=:item ORDER BY p.display_name,p.id"
             ), {"item": item_id}).mappings()
             entries.extend(self.entry(BrowseTarget("person", row["id"]),
-                                      row["display_name"] or "未命名人物", sources) for row in people)
+                                      row["display_name"] or "未命名人物", sources, context=context) for row in people)
             origins = list(conn.execute(text(
                 "SELECT metadata_json FROM catalog_origins WHERE catalog_item_id=:item "
                 "AND source_kind='eagle' AND stale=0"
@@ -207,10 +211,10 @@ class BrowseTargetService:
         if folder_ids:
             library, names = self.eagle_library(), self._folder_names()
             entries.extend(self.entry(BrowseTarget("eagle_folder", folder_id, library),
-                                      names.get(folder_id, folder_id), sources) for folder_id in folder_ids)
+                                      names.get(folder_id, folder_id), sources, context=context) for folder_id in folder_ids)
         return entries
 
-    def for_origin(self, source: str, key: str, *, sources) -> list[dict]:
+    def for_origin(self, source: str, key: str, *, sources, context=None) -> list[dict]:
         from .browse import CatalogService
         from .query import CatalogQuery
 
@@ -226,4 +230,4 @@ class BrowseTargetService:
         catalog = CatalogService(self.database)
         if not catalog.matching_ids(CatalogQuery.create(sources=sources), [item_id]):
             return []
-        return self.for_item(item_id, sources=sources, eagle_allowed=catalog._eagle_allowed())
+        return self.for_item(item_id, sources=sources, eagle_allowed=catalog._eagle_allowed(), context=context)

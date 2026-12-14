@@ -2,6 +2,7 @@
 from sqlalchemy import text
 
 from .bookmark_archive import origin_archive_sql
+from .channels import CHANNEL_LABELS
 
 
 def local_load_url(query, root, path):
@@ -12,20 +13,25 @@ def local_load_url(query, root, path):
         [*_navigator_query_pairs(query), ('root',root), ('path',path)])
 
 
-def _mode_sql(database, mode):
-    if not mode:
-        return '1=1', {}
-    from .modes import ModeService
-    return ModeService(database).predicate(mode)
+def _mode_sql(database, mode, media=''):
+    clause, params = '1=1', {}
+    if mode:
+        from .modes import ModeService
+        clause, params = ModeService(database).predicate(mode)
+    if media:
+        from .media import media_category_sql
+        clause += f' AND ({media_category_sql()})=:browse_media'
+        params = {**params, 'browse_media': media}
+    return clause, params
 
 
-def library_counts(database, sources, *, eagle_allowed=True, mode=''):
+def library_counts(database, sources, *, eagle_allowed=True, mode='', media=''):
     selected = [source for source in sources if source != 'eagle' or eagle_allowed]
     if not selected:
         return dict(all=0, favorites=0, unviewed=0, archived=0)
     params = {f'source_{index}': source for index, source in enumerate(selected)}
     source_marks = ','.join(':'+key for key in params)
-    mode_clause, mode_params = _mode_sql(database, mode)
+    mode_clause, mode_params = _mode_sql(database, mode, media)
     params.update(mode_params)
     active = origin_archive_sql('o')
     with database.engine.connect() as conn:
@@ -42,8 +48,8 @@ def library_counts(database, sources, *, eagle_allowed=True, mode=''):
     return {'all': row['total'], 'favorites': row['favorites'], 'unviewed': row['unviewed'], 'archived': row['archived']}
 
 
-def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False, mode=''):
-    mode_clause, mode_params = _mode_sql(database, mode)
+def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False, mode='', media=''):
+    mode_clause, mode_params = _mode_sql(database, mode, media)
     with database.engine.connect() as conn:
         rows = conn.execute(text(f"""
             WITH RECURSIVE paths AS (
@@ -89,7 +95,7 @@ def source_folder_trees(database, query, *, eagle_allowed):
     from src.file_handler.eagle_integration import _extract_folder_ids
     selected = [s for s in ('local', 'eagle') if s in query.sources and (s != 'eagle' or eagle_allowed)]
     rows = []
-    mode_clause, mode_params = _mode_sql(database, query.mode)
+    mode_clause, mode_params = _mode_sql(database, query.mode, query.channel)
     if selected and query.archive != 'archived':
         with database.engine.connect() as conn:
             rows = conn.execute(text(f"""SELECT o.catalog_item_id,o.source_kind,o.source_path,o.detail_uri,o.metadata_json
@@ -120,7 +126,10 @@ def source_folder_trees(database, query, *, eagle_allowed):
     for row in rows:
         if row['source_kind'] == 'eagle' and 'eagle' in selected:
             from .query import _json
-            for key in _extract_folder_ids(_json(row['metadata_json'], {}).get('folders')):
+            metadata = _json(row['metadata_json'], {})
+            folder_ids = ([metadata['folder_id']] if query.channel == 'album' and metadata.get('source_object') == 'folder' and metadata.get('folder_id')
+                          else _extract_folder_ids(metadata.get('folders')))
+            for key in folder_ids:
                 seen = set()
                 while key in eagle and key not in seen:
                     seen.add(key)
@@ -149,6 +158,8 @@ def source_folder_trees(database, query, *, eagle_allowed):
         parents = {key: node['parent'] for key, node in nodes.items()}
         for key, node in nodes.items():
             node['count'] = len(node.pop('members'))
+            if query.channel and node['count'] == 0:
+                continue
             if query.mode and node['count'] == 0 and (node.get('root') is None or query.mode != 'non-h'):
                 continue
             parent = node.pop('parent')
@@ -174,15 +185,17 @@ def sidebar_context(database, query, *, eagle_allowed):
     from flask import request
     from .blueprint import _navigator_url
     from .query import CatalogQuery
-    counts = library_counts(database, query.sources, eagle_allowed=eagle_allowed, mode=query.mode)
+    counts = library_counts(database, query.sources, eagle_allowed=eagle_allowed, mode=query.mode,
+                            media=query.channel)
     ranges = []
     selected = ('archived' if query.archive == 'archived' else 'favorites' if query.favorite else 'unviewed' if query.unviewed else 'all')
-    for key, label, flags in [('all','全部收藏',{}), ('favorites','我的最愛',{'favorite':True}),
+    for key, label, flags in [('all','全部' + CHANNEL_LABELS[query.channel] if query.channel else '全部收藏',{}), ('favorites','我的最愛',{'favorite':True}),
                               ('unviewed','尚未瀏覽',{'unviewed':True}), ('archived','已封存書籤',{'archive':'archived'})]:
-        destination = CatalogQuery.create(sources=query.sources, mode=query.mode, limit=query.limit, **flags)
+        destination = CatalogQuery.create(sources=query.sources, mode=query.mode, channel=query.channel, limit=query.limit, **flags)
         ranges.append({'key':key, 'label':label, 'count':counts[key], 'url':_navigator_url(destination),
                        'active': request.endpoint == 'catalog.navigator_page' and selected == key and not query.folder and not query.target})
-    bookmarks = bookmark_folder_tree(database, archive=query.archive, favorite=query.favorite, unviewed=query.unviewed, mode=query.mode) if 'bookmarks' in query.sources else []
+    bookmarks = bookmark_folder_tree(database, archive=query.archive, favorite=query.favorite, unviewed=query.unviewed,
+                                     mode=query.mode, media=query.channel) if 'bookmarks' in query.sources else []
     local, eagle, eagle_ready = source_folder_trees(database, query, eagle_allowed=eagle_allowed)
     def decorate(nodes, source, ancestors=()):
         for node in nodes:

@@ -130,6 +130,10 @@ def build_route_guide(database):
     ]
     browse[0]["links"] = [{"label": label, "url": url_for("catalog.navigator_page", scope="all", view=view)}
                            for label, view in (("視覺模式", "grid"), ("閱讀模式", "list"))]
+    from src.flowinone.catalog.channels import CHANNEL_LABELS
+    browse.extend(entry('catalog.navigator_page', label + '專區', 'browse.html', values={'channel': channel},
+                        note='搜尋、探索、推薦與清除篩選保有專區，沿用目前模式與來源。')
+                  for channel, label in CHANNEL_LABELS.items())
     browse.extend([
         entry('catalog.collection_home', 'Collection 首頁', 'collection_home.html'),
         entry('catalog.collection_entry', '履歷與求職 Collection', '→ browse.html', values={'collection_key': 'career'}),

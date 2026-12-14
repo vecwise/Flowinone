@@ -20,7 +20,7 @@ from .eagle_sync import EAGLE_SYNC_CURSOR_VERSION
 from .eagle_library import EagleLibraryService
 from .locking import database_is_locked
 from .media import media_category, media_category_sql
-from .query import CatalogQuery, _fts_query, _json
+from .query import CatalogQuery, _fts_query, _json, _search_terms
 from .targets import BrowseTargetService
 from .bookmark_archive import origin_archive_sql
 
@@ -197,9 +197,15 @@ class CatalogService:
         with self.database.engine.connect() as conn:
             return int(conn.execute(text(f"SELECT COUNT(*) FROM catalog_items i WHERE is_deleted=0 AND {visibility}")).scalar() or 0)
 
-    def folder_children(self, parent: str = "", *, limit: int = 24, archive: str = "active") -> list[dict[str, Any]]:
+    def folder_children(self, parent: str = "", *, limit: int = 24, archive: str = "active", context: CatalogQuery | None = None) -> list[dict[str, Any]]:
         """Show direct Chrome folder children while counting bookmarked items below them."""
         parent = parent.strip()[:500]
+        context_clause, context_params = '1=1', {}
+        if context and context.channel:
+            from .workbench import _mode_sql
+            context_clause, context_params = _mode_sql(self.database, context.mode, context.channel)
+            if 'bookmarks' not in context.sources:
+                return []
         with self.database.engine.connect() as conn:
             rows = conn.execute(text(f"""
                 WITH folders AS (
@@ -212,6 +218,7 @@ class CatalogService:
                     LEFT JOIN item_user_state state ON state.catalog_item_id=i.id
                     WHERE o.source_kind='bookmarks' AND o.stale=0 AND COALESCE(state.hidden,0)=0
                       AND {origin_archive_sql('o', archive)}
+                      AND {context_clause}
                 ), descendants AS (
                     SELECT item_id,
                            CASE WHEN :parent='' THEN path
@@ -228,7 +235,7 @@ class CatalogService:
                 SELECT name,COUNT(DISTINCT item_id) AS item_count
                 FROM children WHERE name!=''
                 GROUP BY name ORDER BY item_count DESC,name COLLATE NOCASE LIMIT :limit
-            """), {"parent": parent, "limit": max(1, min(limit, 100))}).mappings()
+            """), {"parent": parent, "limit": max(1, min(limit, 100)), **context_params}).mappings()
             return [
                 {"name": row["name"], "path": f"{parent} / {row['name']}" if parent else row["name"], "count": row["item_count"]}
                 for row in rows
@@ -333,6 +340,7 @@ class CatalogService:
         if query.target:
             condition, target_params = BrowseTargetService(self.database).predicate(
                 query.target, sources=query.sources, eagle_allowed=eagle_allowed, archive=query.archive,
+                include_albums=query.channel == 'album' and not query.album_reading,
             )
             conditions.append(condition)
             params.update(target_params)
@@ -434,7 +442,7 @@ class CatalogService:
                 # unicode61 treats uninterrupted Chinese as one token. Keep
                 # album substring matching, and allow topic resources to find
                 # Chinese phrases inside longer titles/descriptions/tags.
-                words = re.findall(r"[\w\u3400-\u9fff-]+", query.q.lower())[:24]
+                words = _search_terms(query.q.lower())
                 title_conditions = []
                 for number, word in enumerate(words):
                     params[f"album_word_{number}"] = word
@@ -628,6 +636,18 @@ class CatalogService:
         if query.mode:
             from .modes import ModeService
             mode_clause, mode_params = ModeService(self.database).predicate(query.mode)
+            visibility += f' AND {mode_clause}'
+        if query.channel:
+            # A channel's discovery metadata belongs to that content world.
+            # Ordinary Navigator facets retain their existing semantics.
+            facet_query = CatalogQuery.create(channel=query.channel, mode=query.mode,
+                                              sources=query.sources, archive=query.archive,
+                                              album_reading=query.album_reading,
+                                              target=query.target if query.album_reading else '')
+            joins, conditions, bindings, *_ = self._selection_plan(facet_query)
+            selected = 'SELECT i.id FROM catalog_items i ' + ' '.join(joins) + ' WHERE ' + ' AND '.join(conditions)
+            mode_clause = f'i.id IN ({selected})'
+            mode_params = bindings
             visibility += f' AND {mode_clause}'
         cached = self._browse_cache.get_facets(cache_key, cache_revision)
         if cached is None:

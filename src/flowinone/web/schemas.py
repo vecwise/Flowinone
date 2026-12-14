@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import Field, RootModel, StrictBool, StrictFloat, StrictInt, StrictStr, field_validator
 
 from .api import ApiInput, ApiOutput, ApiQuery
+from src.flowinone.catalog.channels import BrowseChannel
 
 
 CatalogSource = Literal["local", "eagle", "bookmarks", "resources"]
@@ -123,6 +124,8 @@ class BookmarkArchiveRequest(ApiInput):
 
 
 class CatalogQueryInput(ApiInput):
+    channel: BrowseChannel = ''
+    album_reading: StrictBool = False
     mode: Literal['', 'music', 'h', 'non-h'] = ''
     archive: Literal["active", "archived"] = "active"
     target: StrictStr | None = Field(default=None, max_length=1000)
@@ -249,6 +252,8 @@ class SavedSearchLimitQuery(ApiQuery):
 
 
 class CatalogListQuery(ApiQuery):
+    channel: BrowseChannel = ''
+    album_reading: bool = False
     mode: Literal['', 'music', 'h', 'non-h'] = ''
     archive: Literal["active", "archived"] = "active"
     target: str = Field(default="", max_length=1000)
