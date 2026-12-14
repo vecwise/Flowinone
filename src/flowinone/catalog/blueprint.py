@@ -353,7 +353,7 @@ def navigator_page():
     if request.args.get("manage") == "1":
         pairs = [(key, value) for key, value in request.args.items(multi=True) if key != "manage"]
         return_url = url_for("catalog.navigator_page") + ("?" + urlencode(pairs) if pairs else "")
-        return redirect(url_for("local.content_library", return_to=return_url) + "#collection-maintenance")
+        return redirect(url_for("local.source_management", return_to=return_url) + "#collection-maintenance")
     service = CatalogService(_database())
     try:
         query = _navigator_query()

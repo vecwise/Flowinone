@@ -116,7 +116,7 @@ def test_examples_preserve_local_source_and_encoded_paths_and_existing_resource(
     assert duplicate_row.select_one('.route-guide-template code').get_text() == "manage.html"
     assert target("catalog.navigator_saved_view").path == f'/navigator/views/{saved["id"]}/'
     for row in page.select('[data-route-method="POST"]'):
-        assert row.select_one("a")["href"] == "/library/#local-maintenance"
+        assert row.select_one("a")["href"] == "/library/sources/#local-maintenance"
 
 
 def test_eagle_metadata_provides_real_folder_ids_without_loading_galleries(guide, monkeypatch):

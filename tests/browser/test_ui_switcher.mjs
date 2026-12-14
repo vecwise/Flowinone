@@ -127,3 +127,17 @@ test('retired reader UI normalizes to baseline while preserving filters and nest
   assert.deepEqual(returned.searchParams.getAll('tags'), ['A', 'B']);
   assert.equal(returned.hash, '#item-one');
 });
+
+
+test('inventory pages preserve appearance while batch and API destinations stay undecorated', () => {
+  const {api} = setup();
+  for (const path of ['/library/', '/library/overview/', '/library/sources/', '/library/items/one/']) {
+    const target = new URL(api.withUI(path + '?source=local&sort=title#inventory-items', 'workbench', 'http://localhost'), 'http://localhost');
+    assert.equal(target.searchParams.get('ui'), 'workbench');
+    assert.equal(target.searchParams.get('source'), 'local');
+    assert.equal(target.hash, '#inventory-items');
+  }
+  for (const path of ['/library/batch/', '/api/catalog/items/one']) {
+    assert.equal(api.withUI(path, 'workbench', 'http://localhost'), path);
+  }
+});

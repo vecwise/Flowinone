@@ -42,7 +42,7 @@ def test_maintenance_results_keep_metrics_errors_and_json(ui_client, monkeypatch
     result = {"base_dir": "/library", "db_path": "/library/item.db", metric: 123,
               "errors": [("problem.jpg", "cannot read file")]}
     monkeypatch.setattr(local, function, lambda *args, **kwargs: result)
-    page = BeautifulSoup(ui_client.get("/library/").data, "html.parser")
+    page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
     token = page.select_one('input[name="csrf_token"]')["value"]
     response = ui_client.post(f"/{route}", data={"csrf_token": token})
     assert response.status_code == 200
@@ -118,7 +118,7 @@ def test_management_moves_controls_and_preserves_legacy_return_context(ui_client
     legacy = ui_client.get("/navigator/?manage=1&source=local&tags=A&tags=B&view=list")
     assert legacy.status_code == 302
     destination = urlsplit(legacy.headers["Location"])
-    assert destination.path == "/library/"
+    assert destination.path == "/library/sources/"
     assert destination.fragment == "collection-maintenance"
     return_to = parse_qs(destination.query)["return_to"][0]
     assert parse_qs(urlsplit(return_to).query) == {"source": ["local"], "tags": ["A", "B"], "view": ["list"]}
@@ -150,14 +150,14 @@ def test_version_comparison_belongs_to_detail_and_duplicate_review_to_management
     assert duplicates.select_one('.nav-links a[aria-current="page"]')["href"] == "/library/"
     assert duplicates.select_one('.mode-tabs a[aria-current="page"]')["href"] == "/catalog/duplicate-review/"
     assert duplicates.select_one('script[src="/static/js/duplicate_review.js"]')
-    assert duplicates.select_one('a[href="/library/#catalog-similarity-rebuild"]')
+    assert duplicates.select_one('a[href="/library/sources/#catalog-similarity-rebuild"]')
 
 
 def test_navigation_exposes_all_enabled_source_views(ui_client, monkeypatch):
     monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags", lambda: {
         "eagle": True, "chrome": True, "youtube": True, "db": True,
     })
-    page = BeautifulSoup(ui_client.get("/library/").data, "html.parser")
+    page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
     assert [link.get_text(strip=True) for link in page.select('.nav-links a')] == ["我的收藏", "管理收藏"]
     assert page.select_one('.app-settings a[href="/route-guide/"]')
     assert page.select_one('.app-settings a[data-ui-lab-entry]')
@@ -197,7 +197,7 @@ def test_source_failure_keeps_navigation_and_retry_on_shared_browse(ui_client, m
     page = BeautifulSoup(response.data, "html.parser")
     assert page.select_one('[data-page-family="browse"] [role="alert"]')
     assert page.find('a', href='/EAGLE_stream/?offset=24&limit=24&view=list').get_text() == '重試載入'
-    assert page.find('a', href='/library/')
+    assert page.find('a', href='/library/sources/')
     monkeypatch.setattr("src.flowinone.web.eagle.get_eagle_images_by_tag", unavailable)
     assert ui_client.get("/EAGLE_tag/design/").status_code == 500
 

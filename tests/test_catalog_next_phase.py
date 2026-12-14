@@ -509,7 +509,7 @@ def test_source_overview_uses_catalog_facets_and_keeps_source_pages(tmp_path):
     )
     app.config.update(TESTING=True, FLOWINONE_RESOURCE_DB_PATH=str(database.path))
     register_routes(app)
-    page = BeautifulSoup(app.test_client().get("/library/").data, "html.parser")
+    page = BeautifulSoup(app.test_client().get("/library/sources/").data, "html.parser")
     assert page.select_one('a[href="/navigator/?scope=all"]') is not None
     resource = page.select_one('[data-source="resources"]')
     assert "1 筆" in resource.get_text()
@@ -736,7 +736,7 @@ def test_new_catalog_routes_render(tmp_path, monkeypatch):
     )
     assert gallery.data.count(b'type="checkbox" name="source"') == 4
     assert len(BeautifulSoup(gallery.data, "html.parser").select('#global-source-form input[checked]')) == 3
-    management_page = BeautifulSoup(client.get("/library/").data, "html.parser")
+    management_page = BeautifulSoup(client.get("/library/sources/").data, "html.parser")
     assert not BeautifulSoup(gallery.data, "html.parser").select("[data-catalog-sync-source]")
     sync_rows = management_page.select("[data-catalog-sync-source]")
     assert [row["data-status"] for row in sync_rows] == [

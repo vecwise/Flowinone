@@ -1,0 +1,23 @@
+<article class="inventory-detail">
+  <h2 id="inventory-detail-title">{{ item.title }}</h2>
+  <p>{% for status in item.statuses %}<span class="inventory-badge">{{ status_labels[status] }}</span>{% endfor %}</p>
+  <dl>
+    <dt>類型</dt><dd>{{ item_type_labels.get(item.item_type, item.item_type) }}</dd>
+    <dt>說明</dt><dd>{{ item.description or '未記錄說明' }}</dd>
+    <dt>標籤</dt><dd>{{ item.tags|join('、') or '無標籤' }}</dd>
+    <dt>最近索引</dt><dd>{{ item.indexed_display }}</dd>
+    <dt>來源更新時間</dt><dd>{{ item.updated_display if item.source_updated_at else '來源未提供' }}</dd>
+    <dt>收藏識別碼</dt><dd><code>{{ item.id }}</code></dd>
+  </dl>
+  <h3>全部來源與位置</h3>
+  <p class="inventory-detail-note">以下為上次同步保留的紀錄。開啟原始內容可能需要來源連線。</p>
+  {% for origin in item.origins %}<section class="inventory-origin">
+    <h4>{{ source_labels.get(origin.source_kind, origin.source_kind) }}{% if origin.unavailable %} · 來源暫停{% endif %}{% if origin.stale %} · 來源失效{% elif origin.source_kind == 'bookmarks' and item.archived %} · 書籤已封存{% endif %}</h4>
+    <dl>
+      <dt>資料夾／位置</dt><dd>{{ origin.location }}</dd>
+      {% if origin.original_url and origin.original_url != origin.location %}<dt>原始網址</dt><dd>{{ origin.original_url }}</dd>{% endif %}
+      <dt>最後索引到此來源</dt><dd>{{ origin.last_seen_display }}</dd>
+    </dl>
+    {% if origin.link and not item.is_deleted %}<a class="action-button" href="{{ origin.link }}" target="_blank" rel="noopener noreferrer">開啟此來源</a>{% else %}<p>目前沒有可開啟的來源連結。</p>{% endif %}
+  </section>{% endfor %}
+</article>

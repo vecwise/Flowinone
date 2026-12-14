@@ -193,7 +193,7 @@ def test_management_routes_and_direct_source_protection(library, monkeypatch):
     db, service, sync, catalog, source, items = library
     app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(db.path)})
     client = app.test_client()
-    page = client.get('/library/')
+    page = client.get('/library/sources/')
     assert page.status_code == 200
     assert '預覽 Eagle 殘留資料' in page.get_data(as_text=True)
     assert client.get('/api/catalog/eagle/library').json['state'] == 'active'

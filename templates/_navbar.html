@@ -1,4 +1,4 @@
-{% set managing = request.endpoint in ['local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
+{% set managing = request.endpoint in ['local.source_management', 'local.inventory_detail', 'local.collection_overview', 'local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
 {% set testing_routes = request.endpoint == 'local.route_guide' %}
 {% set testing_ui = request.endpoint == 'local.ui_lab' %}
 <nav class="app-nav" aria-label="主要導覽">

@@ -16,6 +16,9 @@ from .common import get_feature_flags
 def _examples(database, flags):
     examples = {}
     with database.engine.connect() as connection:
+        inventory_id = connection.execute(text("SELECT i.id FROM catalog_items i WHERE EXISTS(SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id) LIMIT 1")).scalar()
+        if inventory_id:
+            examples["inventory_item"] = {"item_id": inventory_id}
         for source in ("local", "eagle"):
             for kind in ("image", "video"):
                 rows = connection.execute(text(
@@ -105,7 +108,7 @@ def build_route_guide(database):
             links.append({"label": "前往準備資料", "url": url_for(fallback)})
         if method == "POST":
             status = "需提交表單" if available else status
-            links = [{"label": "前往操作頁", "url": url_for("local.content_library") + ("#local-maintenance" if available else "")}]
+            links = [{"label": "前往操作頁", "url": url_for("local.source_management") + ("#local-maintenance" if available else "")}]
         return {"endpoint": endpoint, "label": label, "route": route or rules[endpoint],
                 "method": method, "template": template, "status": status,
                 "note": note, "links": links}
@@ -136,7 +139,11 @@ def build_route_guide(database):
         entry("resource_library.resource_versions", "Resource 內容版本與差異", "detail.html", sample="resource", fallback="resource_library.resource_index"),
     ]
     manage = [
-        entry("local.content_library", "來源與同步", "manage.html"),
+        entry("local.content_library", "收藏總覽", "manage.html"),
+        entry("local.collection_overview", "收藏總覽相容入口", "manage.html"),
+        entry("local.inventory_detail", "收藏來源紀錄", "manage.html", values=None,
+              sample="inventory_item"),
+        entry("local.source_management", "來源與同步", "manage.html"),
         entry("resource_library.resource_index", "新增與匯入", "manage.html"),
         entry("local.view_item_db", "本機索引", "manage.html", feature="db"),
         entry("local.route_guide", "頁面測試導覽（本頁）", "manage.html"),

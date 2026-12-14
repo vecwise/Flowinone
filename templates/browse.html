@@ -11,7 +11,7 @@
   {% if browse.kind != 'catalog' %}{% with page_heading=browse.heading, page_description=browse.description, page_links=browse.links %}{% include 'components/_page_header.html' %}{% endwith %}{% endif %}
   <div class="browse-controls">
   {% if browse.error %}
-    <section class="gallery-empty" role="alert"><h2>無法載入來源</h2><p>{{ browse.error }}</p><a class="action-button primary" href="{{ request.full_path.rstrip('?') }}">重試載入</a><a class="action-button" href="{{ url_for('local.content_library') }}">檢查來源與同步</a></section>
+    <section class="gallery-empty" role="alert"><h2>無法載入來源</h2><p>{{ browse.error }}</p><a class="action-button primary" href="{{ request.full_path.rstrip('?') }}">重試載入</a><a class="action-button" href="{{ url_for('local.source_management') }}">檢查來源與同步</a></section>
   {% elif browse.kind == 'catalog' %}
     {% include 'components/_catalog_filters.html' %}
     {% include 'components/_catalog_quick_nav.html' %}

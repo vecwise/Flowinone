@@ -7,10 +7,10 @@ import os
 import platform
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote, urlencode
+from urllib.parse import unquote, urlencode, urlsplit
 
 import click
-from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 
 from src.flowinone.config import DB_route_external, DB_route_internal
 from src.file_handler import (
@@ -78,8 +78,8 @@ def index():
     return redirect(url_for("catalog.navigator_page", scope="all"))
 
 
-@bp.get("/library/")
-def content_library():
+@bp.get("/library/sources/")
+def source_management():
     facets = CatalogService(request_database()).facets(CatalogQuery.create(scope="all"))
     flags = get_feature_flags()
     sources = [
@@ -112,6 +112,81 @@ def content_library():
         management_return_url=_safe_browse_return(),
         **management_context(request_database(), facets),
     )
+
+
+@bp.get("/library/")
+def content_library():
+    return collection_overview()
+
+
+def _inventory_service():
+    from src.flowinone.catalog.inventory import InventoryService
+    from src.flowinone.catalog.eagle_library import EagleLibraryService
+    database = request_database()
+    flags = get_feature_flags()
+    unavailable = []
+    if not flags.get("eagle") or not EagleLibraryService(database).visibility()["allowed"]:
+        unavailable.append("eagle")
+    if not flags.get("chrome"):
+        unavailable.append("bookmarks")
+    return InventoryService(database, unavailable_sources=unavailable)
+
+
+@bp.get("/library/overview/")
+def collection_overview():
+    from src.flowinone.catalog.eagle_library import EagleLibraryService
+    from src.flowinone.config import CHROME_BOOKMARK_PATH
+    from .ui import ITEM_TYPE_LABELS
+
+    inventory = _inventory_service().overview(request.args)
+    primary = EagleLibraryService(request_database()).primary() or {}
+    scopes = {
+        "local": "；".join(dict.fromkeys(filter(None, (DB_route_external, DB_route_internal)))) or "尚未設定本機資料夾",
+        "eagle": primary.get("path") or primary.get("name") or "既有 Eagle 索引；尚未固定主要資源庫",
+        "bookmarks": CHROME_BOOKMARK_PATH or "尚未設定 Chrome 書籤檔",
+        "resources": "手動加入、Chrome 及 JSON／HTML 匯入的網址",
+    }
+    for source in inventory["sources"]:
+        source["scope"] = scopes[source["key"]]
+
+    def inventory_url(**changes):
+        return url_for("local.content_library", **{**inventory["filters"], "page": inventory["page"], **changes})
+
+    return render_template("manage.html", title="收藏總覽 · Flowinone", management="overview",
+                           inventory=inventory, inventory_url=inventory_url, item_type_labels=ITEM_TYPE_LABELS)
+
+
+@bp.get("/library/items/<item_id>/")
+def inventory_detail(item_id):
+    from src.flowinone.catalog.inventory import SOURCE_LABELS, STATUS_LABELS
+    from .ui import ITEM_TYPE_LABELS
+    try:
+        item = _inventory_service().get(item_id)
+    except LookupError:
+        abort(404)
+    context = {"item": item, "source_labels": SOURCE_LABELS, "status_labels": STATUS_LABELS,
+               "item_type_labels": ITEM_TYPE_LABELS}
+    if request.args.get("panel") == "1":
+        return render_template("components/_inventory_detail.html", **context)
+    return render_template("manage.html", management="inventory-detail", title=f"{item['title']} · 收藏紀錄", **context)
+
+
+@bp.post("/library/batch/")
+def inventory_batch():
+    from src.flowinone.catalog.inventory_commands import ACTIONS, apply_inventory_action
+    action = request.form.get("action", "")
+    try:
+        count = apply_inventory_action(request_database(), request.form.getlist("item_id"), action)
+    except ValueError as exc:
+        abort(400, description=str(exc))
+    target = request.form.get("return_to", "")
+    try:
+        parsed = urlsplit(target)
+        safe = not parsed.netloc and not parsed.scheme and "\\" not in target and not any(ord(char) < 32 for char in target) and parsed.path in {"/library/", "/library/overview/"}
+    except ValueError:
+        safe = False
+    flash(f"已完成「{ACTIONS[action]}」：{count} 筆。只更新 Flowinone 的個人狀態。", "inventory")
+    return redirect(target if safe else url_for("local.content_library"), code=303)
 
 
 @bp.get("/ui-lab/")

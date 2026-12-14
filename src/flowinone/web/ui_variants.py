@@ -17,7 +17,7 @@ UI_VARIANTS = (
 UI_KEYS = frozenset(item["key"] for item in UI_VARIANTS)
 # Only HTML pages and their legacy redirects participate. Never decorate assets or APIs.
 UI_ENDPOINTS = frozenset({
-    "local.index", "local.content_library", "local.route_guide", "local.ui_lab",
+    "local.index", "local.content_library", "local.source_management", "local.collection_overview", "local.inventory_detail", "local.route_guide", "local.ui_lab",
     "local.view_source_folders", "local.view_both", "local.view_grid", "local.view_slide",
     "local.view_item_db", "media.view_image", "media.view_video",
     "chrome.view_chrome_root", "chrome.view_chrome_folder", "chrome.view_chrome_youtube",
