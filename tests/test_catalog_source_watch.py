@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timedelta, timezone
 from threading import Thread
 from time import monotonic, sleep
 
@@ -16,6 +17,42 @@ from src.flowinone.catalog.watch import CatalogSourceWatcher
 from src.flowinone.resource_library.database import get_resource_database
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.resource_library.worker import ResourceWorker
+
+
+def test_unchanged_polls_only_persist_at_observation_checkpoint(tmp_path, monkeypatch):
+    class Clock(datetime):
+        current = datetime(2026, 11, 22, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+    monkeypatch.setattr(watch, "datetime", Clock)
+    database = get_resource_database(tmp_path / "watch-checkpoint.db")
+    signature = "first"
+    watcher = CatalogSourceWatcher(
+        database, signatures={"bookmarks": lambda: signature}, debounce_seconds=0
+    )
+    watcher.set_enabled(True)
+    baseline = watcher.process_once()
+
+    for _ in range(3):
+        Clock.current += timedelta(seconds=30)
+        assert watcher.process_once() == baseline
+        assert watcher.status() == baseline
+
+    Clock.current += timedelta(seconds=30)
+    checkpoint = watcher.process_once()
+    assert checkpoint["last_checked_at"] == Clock.current.isoformat()
+    assert watcher.status() == checkpoint
+    assert JobQueue(database).counts() == {}
+
+    Clock.current += timedelta(seconds=30)
+    signature = "second"
+    changed = watcher.process_once()
+    assert changed["sources"]["bookmarks"]["state"] == "queued"
+    assert changed["last_checked_at"] == Clock.current.isoformat()
+    assert watcher.status() == changed
 
 
 def test_watcher_baselines_then_queues_one_debounced_source_change(tmp_path):

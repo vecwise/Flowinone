@@ -33,16 +33,18 @@ def mode_library(tmp_path, monkeypatch):
             for mode in ('non-h', 'h', 'music'):
                 key = f'{source}-{mode}'
                 cover = f'/static/collection_{"non_h" if mode == "non-h" else mode}.svg'
+                folder = 'Reference / hin' if (source, mode) == ('bookmarks', 'h') else 'Reference'
                 ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                     item_type='web_page', title=f'Resume {key}', description='Shared reference',
                     original_url=f'https://example.test/{key}', detail_uri=f'https://example.test/{key}',
                     thumbnail_ref=cover, tags=((mode, source), ('shared', source)),
-                    metadata={'folder_path': 'Reference'}, captured_at='2026-10-21')
+                    metadata={'folder_path': folder}, captured_at='2026-10-21')
         ids['unknown'] = sync._upsert(conn, identity_key='unknown', source_kind='resources', source_key='unknown',
             item_type='web_page', title='Unknown reference', detail_uri='https://example.test/unknown')
         ids['overlap'] = sync._upsert(conn, identity_key='overlap', source_kind='resources', source_key='overlap',
             item_type='web_page', title='Shared H music reference', detail_uri='https://example.test/overlap',
             tags=(('h', 'resources'), ('music', 'resources')))
+    ClassificationService(db).update(ids['bookmarks-music'], {'browse_mode': ['music']})
     return app, app.test_client(), db, ids
 
 
@@ -141,7 +143,7 @@ def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_l
     with db.write_transaction() as conn:
         new = {}
         for key, source, path, metadata in [
-            ('folder-h', 'bookmarks', '', {'folder_path': 'Work / H / More'}),
+            ('folder-h', 'bookmarks', '', {'folder_path': 'Work / hin / More'}),
             ('folder-music', 'local', 'Music/Set/track.mp4', {}),
             ('audio', 'local', 'Recordings/track.flac', {}),
             ('not-h', 'local', 'HTML/History/article.html', {}),
@@ -164,6 +166,56 @@ def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_l
     rules['h']['tags'].append('non-h')
     modes.save_rules(rules)
     assert service.list(CatalogQuery.create(mode='h'))['total_estimate'] > original
+
+
+def test_bookmark_sync_persists_hin_mode_and_moves_shared_items(mode_library, monkeypatch):
+    from types import SimpleNamespace
+    from src.flowinone.catalog import sync as sync_module
+    from src.flowinone.catalog.source_records import filter_source_records
+
+    _app, _client, db, _ids = mode_library
+    sync, modes = CatalogSyncService(db), ModeService(db)
+    url = 'https://open.spotify.com/track/test'
+    identity, _ = sync._url_identity(url)
+    with db.write_transaction() as conn:
+        item = sync._upsert(conn, identity_key=identity, source_kind='resources', source_key='shared-bookmark',
+                            item_type='web_page', title='Shared bookmark', original_url=url)
+    assert modes.resolved(item) == 'music'
+    records = [
+        {'url': url, 'title': 'Shared bookmark', 'folder_path': 'Bookmarks Bar / hin / Nested'},
+        {'url': url, 'title': 'Duplicate outside hin', 'folder_path': 'Bookmarks Bar / hiding'},
+    ]
+    monkeypatch.setattr(sync_module, 'iter_chrome_bookmark_records', lambda: iter(records))
+    monkeypatch.setattr(sync_module, 'lookup_thumbnail_for_bookmark',
+                        lambda *args: SimpleNamespace(route=None, sub_type=None))
+    assert sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert modes.resolved(item) == 'H'
+    records.pop(0)
+    assert sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert modes.resolved(item) == 'non-H'
+    classification = ClassificationService(db)
+    classification.update(item, {'browse_mode': ['H']})
+    assert modes.resolved(item) == 'H'
+    classification.update(item, {}, reset=['browse_mode'])
+    with db.engine.connect() as conn:
+        assert conn.execute(text('SELECT browse_mode FROM catalog_items WHERE id=:id'), {'id': item}).scalar_one() == 'non-h'
+        assert conn.execute(text('SELECT COUNT(*) FROM catalog_browse_mode_dirty')).scalar_one() == 0
+
+    def unexpected_classification(*args):
+        pytest.fail('Indexed read invoked the write-time classifier')
+
+    monkeypatch.setattr(ModeService, 'expression', unexpected_classification)
+    query = CatalogQuery.create(mode='non-h', sources=['bookmarks'])
+    assert CatalogService(db).matching_ids(query, [item]) == {item}
+    assert item in {row['id'] for row in CatalogService(db).list(query)['items']}
+    assert modes.matching_ids([item], 'non-h') == {item}
+    assert modes.resolved(item) == 'non-H'
+    folders = [
+        {'name': 'hin', 'media_type': 'folder', 'folder_labels': ['Bookmarks Bar', 'hin']},
+        {'name': 'Nested', 'media_type': 'folder', 'path_display': 'Bookmarks Bar / hin / Nested'},
+        {'name': 'hindsight', 'media_type': 'folder', 'path_display': 'Bookmarks Bar / hindsight'},
+    ]
+    assert [folder['name'] for folder in filter_source_records(db, folders, 'bookmarks', 'h')] == ['hin', 'Nested']
 
 
 def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_library):

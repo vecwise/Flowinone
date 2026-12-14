@@ -129,12 +129,24 @@ class ResourceDatabase:
             connect_args={"timeout": 30, "check_same_thread": False},
         )
         event.listen(self.engine, "connect", self._configure_connection)
+        event.listen(self.engine, "commit", self._publish_catalog_classification)
         self._session_factory = sessionmaker(
             bind=self.engine,
             class_=Session,
             expire_on_commit=False,
             autoflush=False,
         )
+
+    def _publish_catalog_classification(self, conn: Connection) -> None:
+        from src.flowinone.catalog.media import refresh_media_categories
+        from src.flowinone.catalog.modes import ModeService
+
+        mode_changed = ModeService.refresh(conn)
+        media_changed = refresh_media_categories(conn)
+        if mode_changed or media_changed:
+            from src.flowinone.catalog.browse import CatalogService
+
+            CatalogService.mark_browse_data_changed(self, connection=conn)
 
     @staticmethod
     def _configure_connection(dbapi_connection, _connection_record) -> None:

@@ -1,17 +1,9 @@
-"""One mutually exclusive, source-independent browse classification.
-
-Manual override > explicit source field > H evidence > music evidence > non-H.
-Rules inspect exact tags/folder segments/domains, never infer H from names,
-nationality, free text, or a video's mere existence. Unknown defaults to non-H,
-as explicitly requested by the owner. Management retains the entire inventory.
-"""
+"""Persist one mutually exclusive browse mode for each Catalog item."""
 from copy import deepcopy
 from functools import lru_cache
 import json
 import re
-from threading import RLock
 from urllib.parse import urlsplit
-from weakref import WeakKeyDictionary
 
 from flask import g, has_request_context
 from sqlalchemy import text
@@ -26,8 +18,7 @@ DEFAULT_RULES = {
               'folders': ['music', '音樂', '音乐'], 'domains': ['music.youtube.com', 'open.spotify.com', 'music.apple.com', 'soundcloud.com', 'bandcamp.com']},
 }
 AUDIO_PATTERN = r'(?i)\.(?:mp3|flac|wav|m4a|aac|ogg|opus|aiff|aif|wma)(?:$|[?#])'
-_SNAPSHOTS = WeakKeyDictionary()
-_SNAPSHOT_LOCK = RLock()
+BOOKMARK_H_FOLDER = r'(?i)(?:^|/)\s*hin\s*(?:/|$)'
 
 
 @lru_cache(maxsize=4096)
@@ -55,10 +46,14 @@ class ModeService:
         key = str(self.database.path)
         if key not in cache:
             with self.database.engine.connect() as conn:
-                raw = conn.execute(text('SELECT metadata_json FROM runtime_state WHERE component=:key'),
-                                   {'key': RULES_COMPONENT}).scalar()
-            cache[key] = self.validate_rules(json.loads(raw)) if raw else deepcopy(DEFAULT_RULES)
+                cache[key] = self._load_rules(conn)
         return cache[key]
+
+    @classmethod
+    def _load_rules(cls, conn):
+        raw = conn.execute(text('SELECT metadata_json FROM runtime_state WHERE component=:key'),
+                           {'key': RULES_COMPONENT}).scalar()
+        return cls.validate_rules(json.loads(raw)) if raw else deepcopy(DEFAULT_RULES)
 
     @staticmethod
     def validate_rules(rules):
@@ -89,47 +84,19 @@ class ModeService:
                 VALUES(:key,:now,:rules) ON CONFLICT(component) DO UPDATE SET
                 heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json'''),
                 {'key': RULES_COMPONENT, 'now': utc_now_text(), 'rules': json.dumps(rules, ensure_ascii=False)})
+            CatalogService.mark_browse_data_changed(self.database, connection=conn)
         if has_request_context():
             g.pop('browse_mode_rules', None)
-        CatalogService.mark_browse_data_changed(self.database)
 
     def predicate(self, mode, alias='i'):
-        """Reuse a revision-bound partition across page/count/facet/tree queries.
-
-        Classification is independent of selected sources. Sync, overrides and
-        rule edits already advance the durable Catalog revision across workers.
-        Candidate-limited checks still use the direct expression below.
-        """
-        mode = normalize_mode(mode)
         if not re.fullmatch('[a-z_]+', alias):
             raise ValueError('Invalid SQL alias')
-        from .browse import CATALOG_BROWSE_CACHE_COMPONENT
-        with self.database.engine.connect() as conn:
-            revision = conn.execute(text('SELECT metadata_json FROM runtime_state WHERE component=:key'),
-                                    {'key': CATALOG_BROWSE_CACHE_COMPONENT}).scalar() or ''
-        with _SNAPSHOT_LOCK:
-            cached = _SNAPSHOTS.get(self.database)
-            if not cached or cached[0] != revision:
-                expression, bindings = self.expression()
-                groups = {key: [] for key in MODE_LABELS}
-                with self.database.engine.connect() as conn:
-                    for item_id, item_mode in conn.execute(text(f'SELECT i.id,({expression}) FROM catalog_items i'), bindings):
-                        groups[item_mode].append(item_id)
-                entries = {}
-                for key, values in groups.items():
-                    other = [item for other_mode, items in groups.items() if other_mode != key for item in items]
-                    excluded = len(other) < len(values)
-                    entries[key] = ('NOT IN' if excluded else 'IN', json.dumps(other if excluded else values))
-                cached = (revision, entries)
-                _SNAPSHOTS[self.database] = cached
-            operator, ids_json = cached[1][mode]
-        return f'{alias}.id {operator} (SELECT value FROM json_each(:mode_partition_ids))', {'mode_partition_ids': ids_json}
+        return f'{alias}.browse_mode=:stored_browse_mode', {'stored_browse_mode': normalize_mode(mode)}
 
     def resolved(self, item_id):
-        expression, params = self.expression()
         with self.database.engine.connect() as conn:
-            value = conn.execute(text(f'SELECT ({expression}) FROM catalog_items i WHERE i.id=:mode_item_id'),
-                                 {**params, 'mode_item_id': item_id}).scalar()
+            value = conn.execute(text('SELECT browse_mode FROM catalog_items WHERE id=:id'),
+                                 {'id': item_id}).scalar()
         return MODE_LABELS.get(value, 'non-H')
 
     def library_modes(self):
@@ -158,17 +125,34 @@ class ModeService:
                 {'now':utc_now_text(),'data':json.dumps(modes)})
             CatalogService.mark_browse_data_changed(self.database, connection=conn)
 
-    def expression(self, alias='i'):
-        """Return a SQL CASE expression with parameter bindings for any item alias."""
-        if not re.fullmatch('[a-z_]+', alias):
-            raise ValueError('Invalid SQL alias')
-        rules, params = self.rules(), {}
+    @classmethod
+    def refresh(cls, conn, *, backfill=False):
+        """Publish modes from the same transaction as their classification inputs."""
+        if not backfill and not conn.exec_driver_sql('SELECT 1 FROM catalog_browse_mode_dirty LIMIT 1').scalar():
+            return False
+        expression, params = cls.expression(conn)
+        scope = '' if backfill else 'WHERE i.id IN (SELECT item_id FROM catalog_browse_mode_dirty)'
+        conn.execute(text(f'''WITH resolved AS MATERIALIZED (
+            SELECT i.id, ({expression}) AS mode FROM catalog_items i {scope}
+        )
+        UPDATE catalog_items AS item SET browse_mode=resolved.mode
+        FROM resolved WHERE item.id=resolved.id AND item.browse_mode<>resolved.mode'''), params)
+        changed = bool(conn.exec_driver_sql('SELECT changes()').scalar())
+        conn.exec_driver_sql('DELETE FROM catalog_browse_mode_dirty')
+        return changed
+
+    @classmethod
+    def expression(cls, conn):
+        """Compile the write-time classification for Catalog item alias i."""
+        alias = 'i'
+        rules, params = cls._load_rules(conn), {'bookmark_h_folder': BOOKMARK_H_FOLDER}
+        folders = cls.eagle_folders(conn)
         predicates = {}
         for mode, group in rules.items():
             params[f'mode_{mode}_tags'] = json.dumps(group['tags'], ensure_ascii=False)
             params[f'mode_{mode}_domains'] = json.dumps(group['domains'])
             params[f'mode_{mode}_folder'] = (r'(?i)(?:^|[/\\])\s*(?:' + '|'.join(re.escape(v) for v in group['folders']) + r')\s*(?:[/\\]|$)') if group['folders'] else r'(?!)'
-            params[f'mode_{mode}_eagle_folders'] = json.dumps(self.eagle_folder_ids(group['folders']))
+            params[f'mode_{mode}_eagle_folders'] = json.dumps(cls.eagle_folder_ids(folders, group['folders']))
             tags = f'''EXISTS(SELECT 1 FROM catalog_item_tags mt JOIN catalog_tags mtag ON mtag.id=mt.tag_id
                 WHERE mt.catalog_item_id={alias}.id AND mtag.normalized_name IN (SELECT value FROM json_each(:mode_{mode}_tags)))'''
             # Only the hostname component matches; paths and lookalike domains cannot qualify.
@@ -222,19 +206,23 @@ class ModeService:
         # An explicit whole-library assignment overrides automatic source facts;
         # individual human choices (including the owning album) still win.
         assigned_library = f'CASE WHEN {library_mode} IS NOT NULL THEN COALESCE({manual_album},{library_mode}) END'
-        return f"COALESCE({manual},{assigned_library},{explicit},{source_mode},{inherited},CASE WHEN {predicates['h']} OR {adult_field} THEN 'h' WHEN {music} THEN 'music' ELSE 'non-h' END)", params
+        bookmarks = f'''(SELECT CASE MAX(CASE WHEN (CASE WHEN json_valid(bo.metadata_json)
+                THEN json_extract(bo.metadata_json,'$.folder_path') END) REGEXP :bookmark_h_folder THEN 1 ELSE 0 END)
+                WHEN 1 THEN 'h' WHEN 0 THEN 'non-h' END
+            FROM catalog_origins bo WHERE bo.catalog_item_id={alias}.id
+                AND bo.source_kind='bookmarks' AND bo.stale=0)'''
+        return f"""COALESCE({manual},{assigned_library},{bookmarks},{explicit},{source_mode},{inherited},
+            CASE WHEN {predicates['h']} OR {adult_field} THEN 'h' WHEN {music} THEN 'music' ELSE 'non-h' END)""", params
 
-    def eagle_folder_ids(self, names):
-        """Use a persisted, library-bound snapshot; never contact Eagle in a query."""
-        cache = g.setdefault('mode_eagle_snapshot', {}) if has_request_context() else {}
-        key = str(self.database.path)
-        if key not in cache:
-            with self.database.engine.connect() as conn:
-                raw = conn.execute(text("SELECT metadata_json FROM runtime_state WHERE component='eagle_mode_folders'")).scalar()
-                library = conn.execute(text("SELECT source_signature FROM catalog_sync_state WHERE source_kind='eagle'")).scalar()
-            snapshot = json.loads(raw) if raw else {}
-            cache[key] = snapshot.get('folders', {}) if snapshot.get('library') == library else {}
-        folders = cache[key]
+    @staticmethod
+    def eagle_folders(conn):
+        raw = conn.execute(text("SELECT metadata_json FROM runtime_state WHERE component='eagle_mode_folders'")).scalar()
+        library = conn.execute(text("SELECT source_signature FROM catalog_sync_state WHERE source_kind='eagle'")).scalar()
+        snapshot = json.loads(raw) if raw else {}
+        return snapshot.get('folders', {}) if snapshot.get('library') == library else {}
+
+    @staticmethod
+    def eagle_folder_ids(folders, names):
         from .folders import descendants
         found = set()
         for folder_id, folder in folders.items():
@@ -243,21 +231,23 @@ class ModeService:
         return sorted(found)
 
     def matching_ids(self, ids, mode):
-        mode = normalize_mode(mode)
+        predicate, params = self.predicate(mode)
         if not ids:
             return set()
-        found = set()
-        expression, bindings = self.expression()
-        for start in range(0, len(ids), 300):
-            chunk = ids[start:start + 300]
-            params = {**bindings, 'active_mode': mode, **{f'mid{n}': value for n, value in enumerate(chunk)}}
-            marks = ','.join(f':mid{n}' for n in range(len(chunk)))
-            with self.database.engine.connect() as conn:
-                found.update(conn.execute(text(f'SELECT i.id FROM catalog_items i WHERE i.id IN ({marks}) AND ({expression})=:active_mode'), params).scalars())
-        return found
+        with self.database.engine.connect() as conn:
+            return set(conn.execute(text(f'''SELECT i.id FROM catalog_items i
+                WHERE i.id IN (SELECT value FROM json_each(:mode_ids)) AND {predicate}'''),
+                {**params, 'mode_ids': json.dumps(ids)}).scalars())
 
-    def record_mode(self, record):
+    def record_mode(self, record, source=None):
         """Classify unindexed source records with the same conservative rules."""
+        if source == 'bookmarks':
+            folders = record.get('folder_labels')
+            if isinstance(folders, (list, tuple)):
+                in_hin = any(str(name).strip().casefold() == 'hin' for name in folders)
+            else:
+                in_hin = re.search(BOOKMARK_H_FOLDER, str(record.get('folder_path') or record.get('path_display') or ''))
+            return 'h' if in_hin else 'non-h'
         raw_mode = record.get('browse_mode')
         if str(raw_mode or '').lower() in MODE_LABELS:
             return str(raw_mode).lower()

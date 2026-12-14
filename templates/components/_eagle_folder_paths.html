@@ -1,0 +1,13 @@
+{% if eagle_paths %}
+<nav class="eagle-folder-paths" aria-label="Eagle 資料夾路徑">
+  {% for path in eagle_paths %}
+  <ol role="list">
+    {% for crumb in path %}
+    <li>{% if not loop.first %}<span class="folder-path-separator" aria-hidden="true"></span>{% endif %}
+      <a href="{{ crumb.url|ui_href }}"{% if eagle_path_current and loop.last %} aria-current="page"{% endif %}>{{ crumb.name }}</a>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endfor %}
+</nav>
+{% endif %}

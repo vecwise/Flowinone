@@ -1,4 +1,4 @@
-"""Real browser timeline scrubbing and watch-page recommendation regressions."""
+"""Real browser playback controls, timeline scrubbing, and watch recommendations."""
 
 import os
 from pathlib import Path
@@ -77,13 +77,13 @@ def test_watch_ranks_people_series_and_topics_before_tags(channel_library):
     (1440, 'baseline', 'eagle'),
     (1440, 'workbench', 'local'),
 ])
-def test_native_video_timeline(channel_library, tmp_path, monkeypatch, width, ui, source):
+def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui, source):
     playwright = pytest.importorskip('playwright.sync_api')
-    app, _, ids, _, _, _ = channel_library
+    app, database, ids, _, _, _ = channel_library
     clip = tmp_path / 'timeline.mp4'
     subprocess.run([
         'ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=10',
-        '-t', '20', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(clip),
+        '-t', '20', '-c:v', 'libx264', '-g', '10', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(clip),
     ], check=True)
     app.config['FLOWINONE_MEDIA_ROOTS'] = [str(tmp_path)]
     result = SimpleNamespace(source_url='/serve_video/' + quote(str(clip).lstrip('/')))
@@ -95,20 +95,41 @@ def test_native_video_timeline(channel_library, tmp_path, monkeypatch, width, ui
     thread.start()
     try:
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch(channel='chrome', headless=True)
+            # Some Chrome versions deny element fullscreen in headless mode.
+            headed = os.environ.get('FLOWINONE_REVIEW_HEADED') == '1'
+            browser = p.chromium.launch(channel='chrome', headless=not headed)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             requests = []
             page.on('request', lambda req: requests.append(req.method + ' ' + req.url))
             item_id = ids[f'{source}-non-h-video']
-            page.goto(f'http://127.0.0.1:{server.server_port}/watch/{item_id}/?ui={ui}')
-            video = page.locator('.video-watch-stage video')
+            base = f'http://127.0.0.1:{server.server_port}'
+            page.goto(f'{base}/navigator/?channel=video&source={source}&ui={ui}')
+            card = page.locator(f'[data-navigator-item="{item_id}"]')
+            playwright.expect(card.locator('.navigator-favorite')).to_have_css('opacity', '1')
+            card.locator('.gallery-card-media').click()
+            page.wait_for_url(f'**/watch/{item_id}/**')
+            player = page.get_by_role('group', name='影片播放器')
+            controls = player.locator('[data-video-controls]')
+            video = player.locator('video')
             slider = page.get_by_role('slider', name='預覽時間軸')
+            volume = player.get_by_role('slider', name='音量')
+            playback_time = player.locator('[data-video-time]')
+            seek_feedback = player.locator('[data-video-seek-feedback]')
             preview = page.locator('[data-timeline-tooltip]')
             frame = preview.locator('canvas')
             playwright.expect(slider).to_be_enabled()
-            playwright.expect(video).to_have_attribute('controls', '')
+            page.keyboard.press('ArrowDown')
+            playwright.expect(volume).to_have_value('0.95')
+            page.keyboard.press('ArrowUp')
+            playwright.expect(volume).to_have_value('1')
+            page.keyboard.press('l')
+            playwright.expect(playback_time).to_have_text('0:10 / 0:20')
+            page.keyboard.press('j')
+            playwright.expect(playback_time).to_have_text('0:00 / 0:20')
+            assert not video.evaluate('v => v.controls')
             assert page.locator('.video-timeline video').count() == 0
             media_loads = sum(f'/items/{item_id}/video?' in request for request in requests)
+            item_posts = sum(request.startswith('POST') and f'/items/{item_id}/' in request for request in requests)
 
             bounds = slider.bounding_box()
             x, y = bounds['x'], bounds['y'] + bounds['height'] / 2
@@ -123,21 +144,177 @@ def test_native_video_timeline(channel_library, tmp_path, monkeypatch, width, ui
             page.wait_for_function("first => {const c = document.querySelector('.video-timeline canvas'); return !c.hidden && c.toDataURL() !== first;}", arg=first_frame)
             assert video.evaluate('v => v.currentTime === 0 && v.paused')
             assert sum(f'/items/{item_id}/video?' in request for request in requests) == media_loads + 1
-            assert not any(request.startswith('POST') and f'/items/{item_id}/' in request for request in requests)
+            assert sum(request.startswith('POST') and f'/items/{item_id}/' in request for request in requests) == item_posts
 
             page.mouse.move(0, 0)
             playwright.expect(preview).to_be_hidden()
             page.mouse.click(x + bounds['width'] * .5, y)
             assert 9 < video.evaluate('v => v.currentTime') < 11
             slider.press('ArrowRight')
+            playwright.expect(seek_feedback).to_have_text('+5 秒')
             assert 14 < video.evaluate('v => v.currentTime') < 16
+            page.mouse.move(x + bounds['width'] * .75, y)
+            page.mouse.down()
+            page.mouse.move(x + bounds['width'] * .25, y, steps=5)
+            page.mouse.up()
+            assert 4 < video.evaluate('v => v.currentTime') < 6
+            playwright.expect(seek_feedback).to_be_hidden()
             slider.press('Home')
             playwright.expect(slider).to_have_attribute('aria-valuetext', '0:00 ／ 0:20')
             playwright.expect(frame).to_be_visible()
             slider.press('Escape')
             playwright.expect(preview).to_be_hidden()
             playwright.expect(slider).to_be_focused()
-            assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
+
+            back = page.locator('.video-watch-back')
+            back.focus()
+            page.keyboard.press('l')
+            playwright.expect(playback_time).to_have_text('0:10 / 0:20')
+            page.get_by_role('heading', level=1).click()
+            page.keyboard.press('j')
+            playwright.expect(playback_time).to_have_text('0:00 / 0:20')
+            playwright.expect(back).not_to_be_focused()
+            playwright.expect(seek_feedback).to_have_text('−10 秒')
+            playwright.expect(seek_feedback).to_be_hidden(timeout=2000)
+            back.focus()
+            page.keyboard.press('Tab')
+            playwright.expect(player).to_be_focused()
+            for key, elapsed, feedback in [
+                ('ArrowLeft', '0:00', ''),
+                ('L', '0:10', '+10 秒'),
+                ('ArrowRight', '0:15', '+15 秒'),
+                ('l', '0:20', '+20 秒'),
+                ('ArrowRight', '0:20', '+20 秒'),
+                ('j', '0:10', '−10 秒'),
+                ('ArrowLeft', '0:05', '−15 秒'),
+                ('j', '0:00', '−20 秒'),
+            ]:
+                page.keyboard.press(key)
+                playwright.expect(playback_time).to_have_text(f'{elapsed} / 0:20')
+                playwright.expect(seek_feedback).to_have_text(feedback)
+            playwright.expect(seek_feedback).to_be_visible()
+            playwright.expect(seek_feedback).to_have_attribute('data-direction', 'backward')
+            if review:
+                page.screenshot(path=str(Path(review) / f'video-seek-{width}-{ui}.png'))
+            playwright.expect(seek_feedback).to_be_hidden(timeout=2000)
+            page.keyboard.press('l')
+            playwright.expect(seek_feedback).to_have_text('+10 秒')
+            playwright.expect(seek_feedback).to_have_attribute('data-direction', 'forward')
+            playwright.expect(seek_feedback).to_be_hidden(timeout=2000)
+            page.keyboard.press('l')
+            playwright.expect(seek_feedback).to_have_text('+10 秒')
+            playwright.expect(playback_time).to_have_text('0:20 / 0:20')
+            assert video.evaluate('v => v.paused')
+
+            enter_fullscreen = player.get_by_role('button', name='全螢幕', exact=True)
+            playwright.expect(enter_fullscreen).to_be_visible()
+            if headed:
+                page.bring_to_front()
+                player.evaluate('stage => stage.blur()')
+                page.keyboard.press('f')
+                exit_fullscreen = player.get_by_role('button', name='離開全螢幕')
+                playwright.expect(exit_fullscreen).to_be_visible()
+                assert player.evaluate('stage => document.fullscreenElement === stage')
+                playwright.expect(player).to_be_focused()
+                exit_fullscreen.press('j')
+                playwright.expect(seek_feedback).to_be_visible()
+                playwright.expect(seek_feedback).to_have_text('−10 秒')
+                page.keyboard.press('F')
+                playwright.expect(enter_fullscreen).to_be_visible()
+                assert page.evaluate('document.fullscreenElement === null')
+            else:
+                page.keyboard.press('j')
+            playwright.expect(playback_time).to_have_text('0:10 / 0:20')
+
+            player.get_by_role('button', name='靜音', exact=True).click()
+            assert video.evaluate('v => v.muted')
+            player.get_by_role('button', name='取消靜音').click()
+            assert not video.evaluate('v => v.muted')
+            volume.press('ArrowLeft')
+            playwright.expect(volume).to_have_value('0.95')
+            assert video.evaluate('v => v.volume') == pytest.approx(.95)
+            slider.press('ArrowDown')
+            playwright.expect(volume).to_have_value('0.9')
+            volume.press('ArrowUp')
+            playwright.expect(volume).to_have_value('0.95')
+            playwright.expect(playback_time).to_have_text('0:10 / 0:20')
+
+            settings = page.locator('.app-settings > summary')
+            settings.click()
+            playwright.expect(settings).to_be_focused()
+            page.keyboard.press('k')
+            pause = player.get_by_role('button', name='暫停', exact=True)
+            playwright.expect(pause.locator('svg:visible')).to_have_count(1)
+            page.wait_for_function('v => v.currentTime > 10.2', arg=video.element_handle(), polling=50, timeout=5000)
+            playwright.expect(page.locator('[data-reading-status]')).to_contain_text('已保存')
+            with page.expect_response(lambda response: response.request.method == 'POST'
+                                      and f'/items/{item_id}/progress' in response.url) as saved:
+                page.keyboard.press('k')
+            assert saved.value.ok
+            playwright.expect(player.get_by_role('button', name='播放', exact=True)).to_be_visible()
+            assert video.evaluate('v => v.paused')
+            saved_position = video.evaluate('v => v.currentTime')
+            page.reload()
+            page.wait_for_function(
+                'position => Math.abs(document.querySelector(".video-watch-stage video").currentTime - position) < .1',
+                arg=saved_position, polling=50, timeout=5000,
+            )
+            assert video.evaluate('v => v.paused')
+            paused_scroll = page.evaluate('scrollY')
+            page.keyboard.press('Space')
+            playwright.expect(pause).to_be_visible()
+            assert page.evaluate('scrollY') == paused_scroll
+            playwright.expect(controls).to_have_css('opacity', '1')
+            playwright.expect(controls).to_have_css('opacity', '0', timeout=5000)
+            if review:
+                page.screenshot(path=str(Path(review) / f'video-controls-idle-{width}-{ui}.png'))
+            bounds = player.bounding_box()
+            page.mouse.move(bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2)
+            playwright.expect(controls).to_have_css('opacity', '1')
+            playwright.expect(controls).to_have_css('opacity', '0', timeout=5000)
+            page.keyboard.press('j')
+            playwright.expect(seek_feedback).to_have_text('−10 秒')
+            playwright.expect(controls).to_have_css('opacity', '1')
+            page.keyboard.press('Space')
+            playwright.expect(player.get_by_role('button', name='播放', exact=True)).to_be_visible()
+            assert video.evaluate('v => v.paused')
+            assert page.evaluate('scrollY') == paused_scroll
+            with pytest.raises(playwright.TimeoutError):
+                page.wait_for_function("document.querySelector('[data-controls-idle]')", timeout=3200)
+            playwright.expect(controls).to_have_css('opacity', '1')
+
+            search = page.get_by_role('searchbox')
+            search.press('j')
+            search.press('k')
+            search.press('l')
+            search.press('Space')
+            search.press('f')
+            playwright.expect(search).to_have_value('jkl f')
+            assert video.evaluate('v => v.paused')
+            video.click()
+            playwright.expect(pause).to_be_visible()
+            playwright.expect(player).to_be_focused()
+            page.keyboard.press('k')
+            playwright.expect(player.get_by_role('button', name='播放', exact=True)).to_be_visible()
+            assert page.evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth')
+
+            favorite = page.locator('.media-reading-actions .favorite-button')
+            initial = source == 'local'
+            playwright.expect(favorite).to_have_attribute('aria-pressed', str(initial).lower())
+            favorite_url = '**' + favorite.get_attribute('data-favorite-url')
+            page.route(favorite_url, lambda route: route.fulfill(status=503), times=1)
+            favorite.click()
+            error = page.locator('[data-favorite-error]')
+            playwright.expect(error).to_be_visible()
+            playwright.expect(favorite).to_have_attribute('aria-pressed', str(initial).lower())
+            favorite.press('Space')
+            playwright.expect(error).to_be_hidden()
+            playwright.expect(favorite).to_have_attribute('aria-pressed', str(not initial).lower())
+            assert CatalogService(database).get(item_id)['favorite'] is not initial
+            if review:
+                page.screenshot(path=str(Path(review) / f'video-favorite-{width}-{ui}.png'))
+            page.reload()
+            playwright.expect(favorite).to_have_attribute('aria-pressed', str(not initial).lower())
             browser.close()
     finally:
         server.shutdown()

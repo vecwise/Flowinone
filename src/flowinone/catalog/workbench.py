@@ -1,7 +1,9 @@
 """Source-owned folder shortcuts, with exact descendant counts in one query."""
 from sqlalchemy import text
 
+from . import home_cache
 from .bookmark_archive import origin_archive_sql
+from .browse import CatalogService
 from .channels import CHANNEL_LABELS
 
 
@@ -49,6 +51,12 @@ def library_counts(database, sources, *, eagle_allowed=True, mode='', media=''):
 
 
 def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False, mode='', media=''):
+    cache_context = None
+    if media == 'video' and not (favorite or unviewed):
+        cache_context = CatalogService(database).catalog_revision(), media, mode, archive
+        cached = home_cache.load(database, 'navigator:bookmark_tree', cache_context)
+        if isinstance(cached, list):
+            return cached
     mode_clause, mode_params = _mode_sql(database, mode, media)
     with database.engine.connect() as conn:
         rows = conn.execute(text(f"""
@@ -85,6 +93,8 @@ def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed
         for node in values:
             sort(node['children'])
     sort(roots)
+    if cache_context:
+        home_cache.store(database, 'navigator:bookmark_tree', cache_context, roots)
     return roots
 
 
@@ -94,9 +104,24 @@ def source_folder_trees(database, query, *, eagle_allowed):
     from .folders import local_root, eagle_folders
     from src.file_handler.eagle_integration import _extract_folder_ids
     selected = [s for s in ('local', 'eagle') if s in query.sources and (s != 'eagle' or eagle_allowed)]
+    if not selected:
+        return [], [], False
+    library, folders = eagle_folders(database) if 'eagle' in selected else ('', {})
+    roots = {root: local_root(root) for root in ('external', 'internal')} if 'local' in selected else {}
+    available = {root: base.is_dir() for root, base in roots.items() if base is not None}
+    cache_context = None
+    if query.channel == 'video' and not (query.favorite or query.unviewed):
+        # Catalog membership and live source topology can change independently.
+        cache_context = (CatalogService(database).catalog_revision(), query.channel, query.mode, query.archive,
+                         selected, library, {key: (folder['name'], folder.get('parent_id'))
+                                             for key, folder in folders.items()},
+                         {root: (str(roots[root]), mounted) for root, mounted in available.items()})
+        cached = home_cache.load(database, 'navigator:source_trees', cache_context)
+        if isinstance(cached, list) and len(cached) == 2:
+            return cached[0], cached[1], bool(folders)
     rows = []
-    mode_clause, mode_params = _mode_sql(database, query.mode, query.channel)
-    if selected and query.archive != 'archived':
+    if query.archive != 'archived':
+        mode_clause, mode_params = _mode_sql(database, query.mode, query.channel)
         with database.engine.connect() as conn:
             rows = conn.execute(text(f"""SELECT o.catalog_item_id,o.source_kind,o.source_path,o.detail_uri,o.metadata_json
                 FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
@@ -110,19 +135,16 @@ def source_folder_trees(database, query, *, eagle_allowed):
             """), {'favorite': query.favorite, 'unviewed': query.unviewed,
                        'local':'local' in selected,'eagle':'eagle' in selected, **mode_params}).mappings().all()
     local, eagle = {}, {}
-    library, folders = eagle_folders(database) if 'eagle' in selected else ('', {})
     for key, value in folders.items():
         eagle[key] = {'key': f'eagle_tree:{library}:{key}', 'name': value['name'],
                       'parent': value.get('parent_id'), 'children': [], 'members': set()}
-    for root in (('external', 'internal') if 'local' in selected else ()):
-        base = local_root(root)
-        if base is not None:
-            key = f'local_folder:{root}:'
-            name = base.name or root
-            if local_root('external') == local_root('internal'):
-                name += '（外部）' if root == 'external' else '（內部）'
-            local[key] = {'key': key, 'name': name, 'parent': None, 'children': [],
-                          'members': set(), 'root': root, 'path': '', 'available': base.is_dir()}
+    for root, mounted in available.items():
+        key = f'local_folder:{root}:'
+        name = roots[root].name or root
+        if roots['external'] == roots['internal']:
+            name += '（外部）' if root == 'external' else '（內部）'
+        local[key] = {'key': key, 'name': name, 'parent': None, 'children': [],
+                      'members': set(), 'root': root, 'path': '', 'available': mounted}
     for row in rows:
         if row['source_kind'] == 'eagle' and 'eagle' in selected:
             from .query import _json
@@ -178,7 +200,10 @@ def source_folder_trees(database, query, *, eagle_allowed):
                 sort(node['children'])
         sort(roots)
         return roots
-    return assemble(local), assemble(eagle), bool(folders)
+    trees = assemble(local), assemble(eagle)
+    if cache_context:
+        home_cache.store(database, 'navigator:source_trees', cache_context, trees)
+    return *trees, bool(folders)
 
 
 def sidebar_context(database, query, *, eagle_allowed):

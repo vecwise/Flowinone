@@ -66,32 +66,120 @@ html[data-ui="workbench"] .navigator-page.video-browse .catalog-toolbar { border
 .video-watch-related-card small { display: block; margin-top: 4px; color: var(--fo-muted-text); overflow-wrap: anywhere; }
 .video-watch-related p { margin: 0; color: var(--fo-muted-text); font-size: .85rem; }
 
-.video-watch-stage:has(+ .video-timeline:not([hidden])) { border-radius: 8px 8px 0 0; }
-.video-timeline {
-  position: relative;
+.video-watch-stage:fullscreen {
+  height: 100%;
+  border-radius: 0;
+}
+.video-watch-stage:focus-visible {
+  outline: 2px solid var(--fo-ring);
+  outline-offset: 3px;
+}
+.video-watch-stage[data-player-ready] > video { cursor: pointer; }
+.video-seek-feedback {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.video-seek-feedback[data-direction="backward"] { left: 12%; }
+.video-seek-feedback[data-direction="forward"] { right: 12%; }
+.video-seek-feedback:not(:empty) {
+  min-width: 88px;
+  padding: 8px 16px;
+  border-radius: 24px;
+  background: rgb(16 18 20 / .88);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.video-player-controls {
+  --player-accent: color-mix(in srgb, var(--fo-primary) 65%, white);
+  position: absolute;
+  inset: auto 0 0;
+  padding: 20px 12px 6px;
+  background: linear-gradient(transparent, rgb(9 12 17 / .92) 60%);
+  color: #fff;
+  transition: opacity 150ms ease-out;
+}
+.video-watch-stage[data-controls-idle] .video-player-controls:not(:has(:focus-visible, :active)) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .video-player-controls { transition: none; }
+}
+.video-player-controls[hidden], .video-player-controls [hidden] { display: none; }
+.video-player-buttons {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 6px 12px;
-  border-radius: 0 0 8px 8px;
-  background: var(--fo-surface);
-  color: var(--fo-text);
+  gap: 4px;
 }
-.video-timeline[hidden], .video-timeline-tooltip[hidden], .video-timeline-tooltip canvas[hidden] { display: none; }
-.video-timeline label { flex: 0 0 auto; font-size: .8rem; }
-.video-timeline input {
-  flex: 1;
-  min-width: 0;
-  height: 24px;
-  margin: 0;
+.video-player-buttons > button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
-  accent-color: var(--fo-primary);
 }
-.video-timeline input:focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 2px; }
+.video-player-buttons > button:hover { background: rgb(255 255 255 / .14); }
+.video-player-buttons > button:active { background: rgb(255 255 255 / .23); }
+.video-player-buttons > button > svg { width: 22px; height: 22px; }
+.video-player-fullscreen { margin-inline-start: auto; }
+.video-player-volume {
+  width: 66px;
+  height: 30px;
+  margin: 0;
+  accent-color: var(--player-accent);
+  cursor: pointer;
+}
+.video-player-time {
+  margin-inline-start: 8px;
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.video-timeline { position: relative; }
+.video-timeline input {
+  --played: 0%;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  background: linear-gradient(to right, var(--player-accent) var(--played), rgb(255 255 255 / .36) var(--played)) center / 100% 4px no-repeat;
+  cursor: pointer;
+}
+.video-timeline input:disabled { opacity: .5; cursor: default; }
+.video-timeline input:enabled:is(:hover, :focus-visible) { background-size: 100% 6px; }
+.video-timeline input::-webkit-slider-thumb {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--player-accent);
+}
+.video-timeline input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--player-accent);
+}
+.video-watch-stage .video-player-controls :is(button, input):focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 0;
+}
 .video-timeline-tooltip {
   position: absolute;
   z-index: 2;
-  bottom: calc(100% + 48px);
+  bottom: calc(100% + 4px);
   transform: translateX(-50%);
   width: 168px;
   padding: 4px;

@@ -178,6 +178,27 @@ def test_claim_jobs_honors_domain_filter(tmp_path):
     assert [job["media_id"] for job in claimed] == [wanted.media_id]
 
 
+def test_idle_thumbnail_claim_does_not_need_sqlite_writer_lock(tmp_path, monkeypatch):
+    store = ThumbnailStore(str(tmp_path / "cache.db"), str(tmp_path / "thumbs"))
+    lookup = store.register_bookmark("https://example.com/article", "Example")
+    connect = store.connect
+
+    def connect_without_waiting():
+        conn = connect()
+        conn.execute("PRAGMA busy_timeout=0")
+        return conn
+
+    monkeypatch.setattr(store, "connect", connect_without_waiting)
+    locker = connect()
+    try:
+        locker.execute("BEGIN IMMEDIATE")
+        assert store.claim_jobs("worker", 1, excluded_domains={"example.com"}) == []
+    finally:
+        locker.close()
+
+    assert [job["media_id"] for job in store.claim_jobs("worker", 1)] == [lookup.media_id]
+
+
 def test_runtime_lease_can_be_released_only_by_its_owner(tmp_path):
     store = ThumbnailStore(str(tmp_path / "cache.db"), str(tmp_path / "thumbs"))
     first = f"{os.getpid()}:first"

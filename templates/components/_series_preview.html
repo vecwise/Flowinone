@@ -1,0 +1,70 @@
+<section class="resource-surface series-preview" aria-label="同系列候選清單">
+  {% if series_error %}<p class="resource-alert is-error" role="alert">{{ series_error }}</p>{% endif %}
+  {% for series_id in get_flashed_messages(category_filter=['series-confirmed']) %}
+  <p class="resource-alert is-success" role="status">已儲存系列作品。 <a href="{{ url_for('catalog.collection_entry', collection_key=series_id) }}">開啟 Collection</a></p>
+  {% endfor %}
+  <form class="inventory-filters" method="get" action="{{ url_for('catalog.series_preview') }}" role="search">
+    {% if 'ui' in request.args %}<input type="hidden" name="ui" value="{{ ui_key }}">{% endif %}
+    <label for="series-search">搜尋系列或收藏標題<input id="series-search" type="search" name="q" value="{{ series_q }}" maxlength="300"></label>
+    <button class="action-button" type="submit">搜尋</button>
+    {% if series_q %}<a class="action-button" href="{{ url_for('catalog.series_preview') }}">清除搜尋</a>{% endif %}
+  </form>
+  <p class="inventory-result-count" role="status">{{ series_total }} 個系列候選</p>
+  {% for group in series_groups %}
+  <section class="series-preview-group" aria-labelledby="series-title-{{ loop.index }}">
+    <div class="series-preview-heading">
+      <h2 id="series-title-{{ loop.index }}">{{ group.name }}</h2>
+      <p>{{ media_labels[group.media] }} · {{ group.episode_count }} 個集數</p>
+    </div>
+    <ul class="series-preview-reasons" aria-label="系列判定理由">
+      {% for reason in group.reasons %}<li>{{ reason }}</li>{% endfor %}
+    </ul>
+    {% if group.conflict %}<p class="series-preview-note">部分作品已確認到不同系列，或集數格式已變更，請先核對目前歸屬。</p>{% endif %}
+    <form method="post" action="{{ url_for('catalog.series_preview', q=series_q or none, page=series_page) }}" aria-labelledby="series-title-{{ loop.index }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="candidate" value="{{ group.key }}">
+    <input type="hidden" name="series_id" value="{{ group.confirmed.id if group.confirmed else '' }}">
+    <table class="data-table series-preview-table">
+      <caption class="sr-only">{{ group.name }}的集數與判定依據</caption>
+      <thead><tr><th scope="col">集數</th><th scope="col">收藏</th><th scope="col">判定理由</th></tr></thead>
+      <tbody>{% for entry in group.entries %}
+        <tr>
+          <td>{{ entry.episode }}</td>
+          <th scope="row">
+            {% if not entry.confirmed and not group.conflict %}
+            <input type="checkbox" name="item_id" value="{{ entry.id }}" aria-label="納入 {{ entry.episode }} · {{ entry.title }}"
+                   {% if request.method == 'POST' and request.form.get('candidate') == group.key %}{% if entry.id in request.form.getlist('item_id') %}checked{% endif %}{% elif not entry.duplicate_episode %}checked{% endif %}>
+            {% endif %}
+            <a href="{{ url_for('local.inventory_detail', item_id=entry.id) }}">{{ entry.title }}</a>
+            {% if entry.confirmed %}<small class="series-preview-note">已納入 <a href="{{ url_for('catalog.collection_entry', collection_key=entry.confirmed.id) }}">{{ entry.confirmed.label }}</a></small>{% endif %}
+          </th>
+          <td>{{ entry.reason }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+    {% if not group.conflict %}
+    <button class="action-button primary" type="submit">{{ '確認加入「' ~ group.confirmed.label ~ '」' if group.confirmed else '確認並建立 Collection' }}</button>
+    {% endif %}
+    </form>
+  </section>
+  {% else %}
+  <p class="inventory-empty">{{ '找不到符合搜尋條件的系列候選。' if series_q else '目前還沒有可預覽的系列。候選至少要有兩筆不同集數的收藏。' }}</p>
+  {% endfor %}
+  {% if series_pages > 1 %}
+  <nav class="resource-pagination" aria-label="同系列候選分頁">
+    {% if series_page > 1 %}<a class="action-button" href="{{ url_for('catalog.series_preview', q=series_q, page=series_page-1) }}">上一頁</a>{% endif %}
+    <span>第 {{ series_page }}／{{ series_pages }} 頁</span>
+    {% if series_page < series_pages %}<a class="action-button" href="{{ url_for('catalog.series_preview', q=series_q, page=series_page+1) }}">下一頁</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% if saved_series %}
+  <section class="series-preview-saved" id="confirmed-series" aria-labelledby="confirmed-series-title">
+    <h2 id="confirmed-series-title">已確認的系列</h2>
+    <ul>
+      {% for saved in saved_series %}
+      <li><a href="{{ url_for('catalog.collection_entry', collection_key=saved.id) }}">{{ saved.label }}</a><span>{{ saved.total }} 筆收藏</span></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</section>

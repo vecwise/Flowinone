@@ -28,7 +28,9 @@
     <header class="app-header">
       {% include '_navbar.html' %}
     </header>
+    <p id="navigator-action-status" class="sr-only" role="status"></p>
     {% block page_content %}{% endblock %}
+    <script src="{{ url_for('static', filename='js/favorites.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/compact_menus.js') }}"></script>
     <script src="{{ url_for('static', filename='js/reading_progress.js') }}"></script>
     <script src="{{ url_for('static', filename='js/classification_filters.js') }}"></script>

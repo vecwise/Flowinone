@@ -17,9 +17,13 @@
   </nav>
   <header class="album-heading">
     <h1 id="album-title">{{ album_detail.item.title }}</h1>
+    {% from 'components/_favorite_button.html' import favorite_button with context %}
+    {{ favorite_button(album_detail.item) }}
     {% if not album_detail.external %}
     {% with album_return_url=album_detail.back %}{% include 'components/_reading_controls.html' %}{% endwith %}
     {% endif %}
+    {% with eagle_paths=album_detail.eagle_paths, eagle_path_current=true %}{% include 'components/_eagle_folder_paths.html' %}{% endwith %}
+    {% with series=album_detail.series %}{% include 'components/_series_navigation.html' %}{% endwith %}
     <div class="album-work-info">
       {% if album_detail.metadata %}
       <details class="album-info" open>

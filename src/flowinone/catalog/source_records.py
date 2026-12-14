@@ -82,7 +82,7 @@ def filter_source_records(database, records, source, mode, *, mode_only=False):
                    if root is None or root == indexed_root}
         is_navigation = (record.get('media_type') or record.get('item_type')) in navigation
         visible = mode_allowed if is_navigation else allowed
-        if (indexed and indexed.intersection(visible)) or (not indexed and modes.record_mode(record) == mode):
+        if (indexed and indexed.intersection(visible)) or (not indexed and modes.record_mode(record, source) == mode):
             if is_navigation:
                 record = {**record, 'thumbnail_route': '/static/collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg'}
             filtered.append(record)

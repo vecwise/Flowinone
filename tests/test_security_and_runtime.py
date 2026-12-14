@@ -14,6 +14,7 @@ from src.flowinone.resource_library.database import (
     backup_database,
     get_resource_database,
 )
+from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.resource_library.repository import ResourceRepository
 from src.flowinone.resource_library.worker import ResourceWorker
 
@@ -183,3 +184,25 @@ def test_worker_heartbeat_is_reflected_in_resource_stats(tmp_path):
     worker = ResourceWorker(database, max_workers=1)
     worker._heartbeat()
     assert ResourceRepository(database).stats()["worker_online"] is True
+
+
+def test_idle_resource_claim_does_not_need_sqlite_writer_lock(tmp_path):
+    database = get_resource_database(tmp_path / "queue.db")
+    queue = JobQueue(database)
+    job = queue.queue("catalog_sync", resource_id=None)
+    first_claim = queue.claim("first")
+    assert [row["id"] for row in first_claim] == [job["id"]]
+
+    with database.engine.connect() as locker:
+        with database.engine.connect() as probe:
+            probe.exec_driver_sql("PRAGMA busy_timeout=0")
+        locker.exec_driver_sql("BEGIN IMMEDIATE")
+        assert queue.claim("second") == []
+        locker.exec_driver_sql(
+            "UPDATE processing_jobs SET lease_expires_at=? WHERE id=?",
+            ("2000-01-01T00:00:00+00:00", job["id"]),
+        )
+        locker.commit()
+
+    reclaimed = queue.claim("second")
+    assert [(row["id"], row["lease_owner"]) for row in reclaimed] == [(job["id"], "second")]

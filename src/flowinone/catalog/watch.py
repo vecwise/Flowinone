@@ -37,6 +37,7 @@ CATALOG_SOURCE_WATCH_SOURCES = ("local", "eagle", "bookmarks", "resources")
 DEFAULT_POLL_INTERVAL_SECONDS = 30
 DEFAULT_DEBOUNCE_SECONDS = 8
 DEFAULT_LOCAL_MAX_DIRECTORIES = 20_000
+OBSERVATION_CHECKPOINT_SECONDS = 120
 
 
 def _bounded_integer(value: Any, default: int, minimum: int, maximum: int) -> int:
@@ -179,6 +180,8 @@ class CatalogSourceWatcher:
         return parsed if isinstance(parsed, dict) else {}
 
     def _state(self) -> dict[str, Any]:
+        from src.flowinone.bookmarks.mirror import mirror_enabled
+
         with self.database.engine.connect() as conn:
             raw = conn.execute(
                 text(
@@ -187,11 +190,9 @@ class CatalogSourceWatcher:
                 ),
                 {"component": CATALOG_SOURCE_WATCH_COMPONENT},
             ).scalar_one_or_none()
-        state = self._parse_metadata(raw)
-        from src.flowinone.bookmarks.mirror import mirror_enabled
-        with self.database.engine.connect() as conn:
-            mirror = mirror_enabled(conn)
-        state['_auto_mirror'] = 'enabled' not in state and mirror
+            state = self._parse_metadata(raw)
+            mirror = "enabled" not in state and mirror_enabled(conn)
+        state['_auto_mirror'] = mirror
         state["enabled"] = bool(
             state.get("enabled", _enabled_from_environment() or mirror)
         )
@@ -273,6 +274,9 @@ class CatalogSourceWatcher:
         )
 
     def process_once(self, *, local_only: bool = False) -> dict[str, Any]:
+        return self.status(self._observe(local_only=local_only))
+
+    def _observe(self, *, local_only: bool) -> dict[str, Any]:
         """Observe settled Local events independently of the periodic fingerprints."""
         state = self._state()
         local_events = self._local_events
@@ -280,17 +284,19 @@ class CatalogSourceWatcher:
         if local_events and (not state["enabled"] or state.get("_auto_mirror")):
             local_events.close()
         if not state["enabled"]:
-            return self.status(state)
+            return state
         now = datetime.now(timezone.utc)
         now_text = now.replace(microsecond=0).isoformat()
-        sources = state["sources"]
+        sources = state["sources"].copy()
         observed_local = False
+        observed_sources = []
         scheduled = () if local_only else tuple(self.signatures)
         if local_events:
             scheduled = ("local", *scheduled)
         for source in scheduled:
             if state.get('_auto_mirror') and source!='bookmarks':
                 continue
+            observed_sources.append(source)
             previous = dict(sources.get(source) or {})
             is_event_source = source == "local" and local_events is not None
             if source == 'eagle':
@@ -298,8 +304,7 @@ class CatalogSourceWatcher:
                 library = EagleLibraryService(self.database)
                 if library.primary() and not library.status()['allowed']:
                     sources[source] = {**previous, 'state': 'unavailable',
-                        'error': '目前不是主要庫或 Eagle 無法連線；已暫停 Eagle 同步。',
-                        'observed_at': now_text}
+                        'error': '目前不是主要庫或 Eagle 無法連線；已暫停 Eagle 同步。'}
                     continue
             try:
                 if is_event_source:
@@ -318,14 +323,12 @@ class CatalogSourceWatcher:
                     **previous,
                     "state": "error",
                     "error": str(exc)[:300],
-                    "observed_at": now_text,
                 }
                 continue
             if signature is None:
                 sources[source] = {
                     **previous,
                     "state": "unavailable",
-                    "observed_at": now_text,
                 }
                 continue
             observed_local |= is_event_source
@@ -337,7 +340,6 @@ class CatalogSourceWatcher:
                 sources[source] = {
                     "signature": signature,
                     "state": "watching",
-                    "observed_at": now_text,
                 }
                 if source=='bookmarks' and state.get('_auto_mirror'):
                     job = self._queue_source(source,signature)
@@ -356,12 +358,9 @@ class CatalogSourceWatcher:
                     "signature": signature,
                     "state": "changed",
                     "changed_at": now.isoformat() if is_event_source else now_text,
-                    "observed_at": now_text,
                 }
                 if local_delta:
                     previous["local_delta"] = local_delta
-            else:
-                previous["observed_at"] = now_text
             if previous.get("state") == "changed":
                 remaining = self.debounce_seconds - self._seconds_since(previous.get("changed_at"), now)
                 if remaining <= 0:
@@ -372,12 +371,21 @@ class CatalogSourceWatcher:
                 elif is_event_source:
                     self._local_due = time.monotonic() + remaining
             sources[source] = previous
+        checkpoint_due = not local_only and (
+            self._seconds_since(state.get("last_checked_at"), now) >= OBSERVATION_CHECKPOINT_SECONDS
+        )
+        if sources == state["sources"] and not checkpoint_due:
+            return state
+        # Persist cursor and status changes immediately. Identical polls only
+        # advance the cross-process observation timestamps at checkpoints.
+        for source in observed_sources:
+            sources[source]["observed_at"] = now_text
         if not local_only:
             state["last_checked_at"] = now_text
         state["sources"] = sources
         if self._store_state(state, now=now_text) and observed_local:
             local_events.acknowledge()
-        return self.status(state)
+        return state
 
     def status(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
         state = state or self._state()
@@ -416,7 +424,7 @@ class CatalogSourceWatcher:
                 local_due = local_events and (local_events.changed or now >= self._local_due)
                 if poll or local_due:
                     try:
-                        self.process_once(local_only=not poll)
+                        self._observe(local_only=not poll)
                     except Exception:  # pragma: no cover - transient database/queue failures
                         # Leave the event cursor uncommitted so the next poll can retry.
                         if local_events:

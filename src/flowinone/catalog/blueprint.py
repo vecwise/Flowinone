@@ -27,6 +27,7 @@ from . import reading_web as _reading_web
 from . import video_web as _video_web
 from . import preference_web as _preference_web
 from . import media_review_web as _media_review_web
+from . import series_preview_web as _series_preview_web
 from . import album_detail as _album_detail
 from .albums import album_content_query
 from .browse import CatalogService
@@ -183,21 +184,13 @@ def _navigator_topics(
     service: CatalogService, query: CatalogQuery, facets: dict, *, active_sources: tuple[str, ...],
 ) -> list[dict]:
     """Use a bounded facet pool and existing browse filters for topic discovery."""
-    item_count = sum(facets["types"].values())
-    candidates = [tag for tag in facets["tags"] if tag["count"] < item_count * 0.9]
-    # A small library may have only one tag shared by every item.
-    candidates = candidates or facets["tags"]
+    from .quick_explore import topic_queries
+
     show_previews = _gallery_home(query)
     topics = []
-    for tag in candidates[:6]:
+    for tag, topic_query in topic_queries(replace(query, sources=active_sources), facets):
         preview = show_previews and len(topics) < 3
-        values = query.public_dict()
-        values.update({
-            "sources": active_sources,
-            "tags": (tag["name"],), "tag_mode": "any", "cursor": "", "target": "",
-            "limit": 3 if preview else 1,
-        })
-        topic_query = CatalogQuery.create(**values)
+        topic_query = replace(topic_query, limit=3 if preview else 1)
         page = service.list(topic_query, include_facets=False, include_items=preview)
         if not page["total_estimate"]:
             continue
@@ -371,6 +364,9 @@ def collection_entry(collection_key):
         collection = get_collection(collection_key)
     except LookupError:
         abort(404, description='找不到這個 Collection。')
+    if collection.key.startswith('series-'):
+        from .series import series_query
+        return redirect(_navigator_url(series_query(collection.key, collection.default_media, _navigator_query())))
     query = apply_source_preference(CatalogQuery.create(
         target=f'collection:{collection.key}', media=collection.default_media,
         presentation='works' if collection.key.startswith('auto-') or request.args.get('presentation') == 'works' else '',
@@ -468,7 +464,8 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     except LookupError:
         abort(404, description="找不到這個瀏覽入口。")
     preferred = source_preference()
-    if query.target.startswith('collection:') and g.navigator_target['mode'] != query.mode:
+    if (query.target.startswith('collection:') and g.navigator_target['mode']
+            and g.navigator_target['mode'] != query.mode):
         return redirect(url_for('catalog.collection_home', mode=query.mode))
     if not classification_error and request.args.get('mode') and request.args['mode'] != query.mode:
         return redirect(_navigator_url(query, cursor=query.cursor, keep_view=True))
@@ -503,12 +500,10 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     values["sources"] = active_sources
     effective_query = CatalogQuery.create(**values)
 
-    if service.count() == 0 and current_app.config.get(
-        "FLOWINONE_CATALOG_SYNC_INLINE", False
-    ):
+    if current_app.config.get("FLOWINONE_CATALOG_SYNC_INLINE", False) and service.count() == 0:
         CatalogSyncService(_database()).sync_if_empty(effective_query.sources)
     try:
-        payload = service.list(effective_query) if active_sources else {
+        payload = service.list(effective_query, include_explore_choices=not query.album_reading) if active_sources else {
             "items": [], "next_cursor": None, "total_estimate": 0,
             "facets": service.facets(query),
         }

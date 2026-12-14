@@ -178,6 +178,7 @@ def build_route_guide(database):
         entry('catalog.mode_settings', '瀏覽模式與規則', 'manage.html'),
         entry('catalog.preference_settings', '偏好管理', 'manage.html'),
         entry('catalog.media_review', '媒體待確認', 'manage.html'),
+        entry('catalog.series_preview', '同系列候選', 'manage.html'),
         entry('catalog.collection_settings', '自訂智慧 Collections', 'manage.html'),
         entry('catalog.home_collection_settings', '首頁集合整理與恢復', 'manage.html'),
         entry('catalog.home_collection_options', '集合封面與順序', 'manage.html', values={'key': 'career'}),

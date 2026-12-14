@@ -97,7 +97,9 @@
   resize.observe(gallery);
 
   function loadMedia(media) {
-    if (!continuous() || media.getAttribute('src')) return;
+    const twoColumnAlbumImage = albumReader && gallery.dataset.galleryColumns === '2'
+      && media.matches('.album-image-inline > img');
+    if (!(continuous() || twoColumnAlbumImage) || media.getAttribute('src')) return;
     media.hidden = false;
     media.closest('[data-continuous-media]').querySelector('[role="status"]').hidden = true;
     media.src = media.dataset.mediaSrc;
@@ -287,7 +289,10 @@
   }
   root.addEventListener('flowinone:view-changed', () => { scheduleLayout(); observeMedia(); maybeLoad(); updateShareLink(); });
   root.addEventListener('flowinone:shape-changed', () => { scheduleLayout(); updateShareLink(); });
-  root.addEventListener('flowinone:columns-changed', scheduleLayout);
+  root.addEventListener('flowinone:columns-changed', () => {
+    scheduleLayout();
+    if (albumReader) observeMedia();
+  });
   global.addEventListener('scroll', maybeLoad, {passive: true});
   global.addEventListener('pagehide', savePosition);
   root.addEventListener('click', (event) => {

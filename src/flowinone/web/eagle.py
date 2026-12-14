@@ -260,11 +260,23 @@ def _render_eagle_detail(item_id: str, media_kind: str):
     detail_dict["parent_url"] = (
         request.args.get("return_to") or request.referrer or url_for("local.index")
     )
+    eagle_paths = []
+    if media_kind == "video" and metadata_dict.get("folders"):
+        from src.flowinone.catalog.browse import CatalogService
+        from src.flowinone.catalog.folders import eagle_folder_paths
+        from src.file_handler.eagle_integration import _extract_folder_ids
+        from .database import request_database
+        from .detail_recommendations import detail_query
+
+        eagle_paths = eagle_folder_paths(
+            CatalogService(request_database()), _extract_folder_ids(metadata_dict["folders"]), detail_query(),
+        )
     return render_media_detail(
         media_kind=media_kind,
         catalog_origin=("eagle", item_id),
         media=detail_dict,
         metadata=metadata_dict,
+        eagle_paths=eagle_paths,
         related_items=catalog_related_for_origin("eagle", item_id),
         recommended_actions=build_detail_actions(media_kind, metadata_dict),
     )

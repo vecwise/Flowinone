@@ -109,7 +109,10 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["resource_detail_uri"] = (available.get("resources") or {}).get("detail_uri")
         item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata)
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
-            item["media_uri"] = f"/catalog/items/{quote(item['id'], safe='')}/{item['item_type']}?{urlencode({'source': source})}"
+            media_params = {"source": source}
+            if query.album_reading and item["item_type"] == "image":
+                media_params["mode"] = query.mode
+            item["media_uri"] = f"/catalog/items/{quote(item['id'], safe='')}/{item['item_type']}?{urlencode(media_params)}"
             # Native new-tab and no-script navigation bypass the preview's
             # context decoration, so the HTML link must carry it as well.
             if has_request_context() and (request.path.rstrip('/') == '/navigator' or request.path.startswith('/albums/')):

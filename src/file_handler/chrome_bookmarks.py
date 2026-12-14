@@ -535,6 +535,8 @@ def get_chrome_youtube_bookmarks():
                 media_type="bookmark",
                 ext=sub_type,
                 description=folder_meta.get("folder_path"),
+                folder_labels=path_labels,
+                path_display=folder_meta["folder_path"],
                 id=thumbnail_lookup.media_id,
                 thumbnail_status=thumbnail_lookup.status,
                 thumbnail_provider=thumbnail_lookup.provider,

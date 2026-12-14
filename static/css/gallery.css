@@ -171,6 +171,36 @@
 .navigator-explore-heading a,
 .navigator-folder-crumbs a { color: var(--fo-primary); font-size: .78rem; font-weight: 700; }
 .navigator-folder-crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.eagle-folder-paths { display: grid; flex-basis: 100%; min-width: 0; gap: 4px; font-size: .875rem; }
+.media-reading-info > .eagle-folder-paths { margin-top: 10px; }
+.eagle-folder-paths ol {
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px;
+    margin: 0; padding: 0; list-style: none;
+}
+.eagle-folder-paths li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.eagle-folder-paths .folder-path-separator {
+    flex: 0 0 auto; width: 5px; height: 5px; margin-block-end: 2px;
+    border: solid var(--fo-muted-text); border-width: 1px 1px 0 0; transform: rotate(45deg);
+}
+.eagle-folder-paths a { color: var(--fo-primary); overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px; }
+.eagle-folder-paths a[aria-current="page"] { font-weight: 650; }
+.eagle-folder-paths a:focus-visible { outline: 2px solid var(--fo-ring); outline-offset: 3px; }
+.series-navigation { flex-basis: 100%; min-width: 0; padding-block: 12px; border-top: 1px solid var(--fo-border); }
+.media-reading-info > .series-navigation { margin-top: 16px; }
+.series-navigation-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.series-navigation-heading h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.series-navigation-heading h2 a { color: var(--fo-primary); text-underline-offset: 3px; }
+.series-navigation-steps { display: flex; flex-wrap: wrap; gap: 8px; }
+.series-navigation-steps .action-button { column-gap: 6px; }
+.series-navigation-steps span { color: var(--fo-muted-text); font-size: .875rem; }
+.series-navigation-episodes { margin: 8px 0 0; padding: 3px; max-block-size: 14rem; overflow-y: auto; list-style: none; }
+.series-navigation-episodes li > * {
+    display: grid; grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr); gap: 8px;
+    padding: 6px 8px; border-radius: 4px; overflow-wrap: anywhere; font-size: .875rem;
+}
+.series-navigation-episodes a { color: var(--fo-primary); text-underline-offset: 3px; }
+.series-navigation-current { background: var(--fo-primary-soft); font-weight: 650; }
+.series-navigation a:focus-visible { outline: 2px solid var(--fo-ring); outline-offset: 2px; }
 .navigator-folder-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .navigator-folder-card {
     display: grid;

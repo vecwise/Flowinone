@@ -1,6 +1,7 @@
 """Bounded Collection shelves, with exact counts from the shared query engine."""
 from collections import Counter, OrderedDict
 from datetime import datetime, timedelta, timezone
+from functools import cached_property
 from hashlib import sha256
 import json
 from threading import RLock
@@ -11,6 +12,7 @@ from sqlalchemy import text
 from .browse import CatalogService
 from .collection_candidates import CollectionCandidateService, MIN_IMAGES, MIN_WORKS
 from .collections import all_collections
+from . import home_cache
 from .home_scope import browse_scope
 from .query import CatalogQuery
 
@@ -25,27 +27,91 @@ def similar(left, right):
     return bool(union) and len(left & right) / len(union) >= .8
 
 
+def _current_statistics(stats, now):
+    result = stats.copy()
+    added_counts = result.pop('added_at_counts', None)
+    if added_counts is not None:
+        since = (now - timedelta(days=7)).isoformat()
+        result['new_count'] = sum(count for added, count in added_counts.items() if added >= since)
+    return result
+
+
 class HomeDiscoveryService:
     def __init__(self, database):
         self.database = database
         self.catalog = CatalogService(database)
         self.candidates = CollectionCandidateService(database)
+        self._member_dates = {}
+        self._member_dates_revision = None
+
+    @cached_property
+    def _statistics_build_days(self):
+        return home_cache.recent_build_days(self.database, 'statistics')
+
+    def _legacy_statistics(self, key, revision, day):
+        days = (day,)
+        if home_cache.is_publishing():
+            days = dict.fromkeys((day, *self._statistics_build_days))
+        for old_day in days:
+            saved = home_cache.load(self.database, 'statistics', (key, revision, old_day))
+            if saved is not None:
+                return {**saved, 'members': frozenset(saved['members'])}
+        return None
+
+    def _upgrade_statistics(self, saved, revision):
+        if revision != self._member_dates_revision:
+            self._member_dates.clear()
+            self._member_dates_revision = revision
+        members = saved['members']
+        missing = members - self._member_dates.keys()
+        if missing:
+            # A previous daily snapshot already has the exact membership.
+            # Read dates by primary key, sharing them across shelves.
+            with self.database.engine.connect() as conn:
+                dates = conn.execute(text('''
+                    SELECT i.id, COALESCE(i.captured_at,i.indexed_at)
+                    FROM json_each(:members) m CROSS JOIN catalog_items i ON i.id=m.value
+                '''), {'members': json.dumps(sorted(missing))})
+                self._member_dates.update((item_id, added_at) for item_id, added_at in dates)
+        counts = Counter(
+            self._member_dates[item] for item in members if self._member_dates.get(item)
+        )
+        result = saved.copy()
+        result.pop('new_count', None)
+        return {**result, 'added_at_counts': dict(counts)}
 
     def statistics(self, collection, sources):
         query = CatalogQuery.create(mode=collection.mode, sources=sources,
             target='collection:' + collection.key, media=collection.default_media, presentation='works',
             archive=(collection.rules or {}).get('filters', {}).get('archive'))
         key, revision = self.catalog._browse_cache_context(query)
-        key = (key, revision, datetime.now(timezone.utc).date().isoformat())
-        from .home_cache import load, store, is_publishing
+        now = datetime.now(timezone.utc)
+        day = now.date().isoformat()
+        relative_date = (collection.rules or {}).get('relative_days')
+        context = (key, revision, day if relative_date else 'stable-membership')
         with _LOCK:
             cache = _CACHE.setdefault(self.database, OrderedDict())
-            if key in cache:
-                cache.move_to_end(key)
-                return cache[key]
-        saved=load(self.database,'statistics',key)
+            if context in cache:
+                cache.move_to_end(context)
+                return _current_statistics(cache[context], now)
+        saved = home_cache.load(self.database, 'statistics', context)
         if saved is not None:
-            return {**saved,'members':frozenset(saved['members'])}
+            return _current_statistics({**saved, 'members': frozenset(saved['members'])}, now)
+        legacy = self._legacy_statistics(key, revision, day) if not relative_date else None
+        if legacy is not None and not home_cache.is_publishing():
+            return legacy
+        result = self._upgrade_statistics(legacy, revision) if legacy is not None else self._compute_statistics(
+            collection, sources, query,
+        )
+        with _LOCK:
+            cache[context] = result
+            while len(cache) > 192:
+                cache.popitem(last=False)
+        if home_cache.is_publishing():
+            home_cache.store(self.database, 'statistics', context, {**result, 'members': sorted(result['members'])})
+        return _current_statistics(result, now)
+
+    def _compute_statistics(self, collection, sources, query):
         scope, edges = self._scope(collection.mode,sources,query.archive)
         if collection.rules is not None:
             from .smart_collections import SmartCollectionService
@@ -60,25 +126,17 @@ class HomeDiscoveryService:
         folded = {member for album,member in edges if album in members and scope[album]['item_type']=='album'}
         rows = sorted((scope[item] for item in members-folded),key=lambda row:(row['added_at'] or '',row['id']),reverse=True)
         counts = Counter(row['category'] for row in rows)
-        since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
         # Stable per Collection, but varied across shelves even when topics
         # overlap. A dominant medium naturally supplies most representatives.
         samples=[row['id'] for row in sorted((r for r in rows if r['thumbnail_ref']),
             key=lambda row:sha256((collection.key+row['id']).encode()).digest())[:3]]
-        result = {'count':len(rows), 'counts':dict(counts),
+        return {'count':len(rows), 'counts':dict(counts),
                   'members':frozenset(row['id'] for row in rows), 'sample_ids':samples[:3],
                   'content_kind':next(iter(counts)) if len(counts)==1 else 'mixed',
                   'updated_at':max((row['added_at'] or '' for row in rows), default=''),
                   'last_viewed_at':max((row['last_viewed_at'] or '' for row in rows), default=''),
-                  'new_count':sum((row['added_at'] or '') >= since for row in rows),
+                  'added_at_counts':dict(Counter(row['added_at'] for row in rows if row['added_at'])),
                   'unviewed':sum(not row['open_count'] for row in rows)}
-        with _LOCK:
-            cache[key] = result
-            while len(cache) > 192:
-                cache.popitem(last=False)
-        if is_publishing():
-            store(self.database,'statistics',key,{**result,'members':sorted(result['members'])})
-        return result
 
     def _scope(self, mode, sources, archive):
         return browse_scope(self.database,mode,sources,archive)

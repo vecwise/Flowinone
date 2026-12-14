@@ -37,7 +37,7 @@ class ResourceWorker:
 
     def _heartbeat(self) -> None:
         now = time.monotonic()
-        if now - self._last_heartbeat < 10:
+        if now - self._last_heartbeat < 20:
             return
         with self.database.write_transaction() as conn:
             conn.execute(

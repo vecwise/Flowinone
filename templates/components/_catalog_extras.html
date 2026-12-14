@@ -1,4 +1,3 @@
-  <p id="navigator-action-status" class="sr-only" aria-live="polite"></p>
 
 
 <dialog class="navigator-command-dialog" data-command-palette aria-labelledby="navigator-command-title">
@@ -134,31 +133,6 @@
     if (item.dataset.cardSource === 'eagle' && item.dataset.cardType === 'image'
         && link.matches('.gallery-card-media, h3 a')) return;
     navigator.sendBeacon?.(`/api/catalog/items/${item.dataset.navigatorItem}/events`, new Blob([JSON.stringify({event_type: link.hasAttribute('data-gallery-detail-open') ? 'view' : 'open'})], {type: 'application/json'}));
-  });
-
-  document.addEventListener('click', async (event) => {
-    const button = event.target.closest('.navigator-favorite');
-    if (!button || button.disabled) return;
-    const item = button.closest('[data-navigator-item]');
-    const enabled = button.dataset.favorite === '1';
-    const status = document.getElementById('navigator-action-status');
-    button.disabled = true;
-    try {
-      const response = await fetch(`/api/catalog/items/${item.dataset.navigatorItem}/events`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({event_type: enabled ? 'unfavorite' : 'favorite'})});
-      if (!response.ok) throw new Error('無法更新收藏');
-      const next = !enabled;
-      button.dataset.favorite = next ? '1' : '0';
-      button.setAttribute('aria-pressed', String(next));
-      button.querySelector('[data-favorite-label]').textContent = next ? '移出最愛' : '加入最愛';
-      button.title = next ? '移出最愛' : '加入最愛';
-      const title = item.querySelector('h3').textContent;
-      button.setAttribute('aria-label', `${next ? '移出我的最愛' : '加入我的最愛'}：${title}`);
-      status.textContent = next ? `已加入我的最愛：${title}` : `已從我的最愛移除：${title}`;
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      button.disabled = false;
-    }
   });
 
   let scrollTimer;

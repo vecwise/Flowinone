@@ -19,16 +19,18 @@ from src.flowinone.resource_library.models import new_id, utc_now_text
 from .eagle_sync import EAGLE_SYNC_CURSOR_VERSION
 from .eagle_library import EagleLibraryService
 from .fts import CatalogSearchIndex
+from . import home_cache
 from .locking import database_is_locked
-from .media import media_category, media_category_sql, media_override_sql
+from .media import media_category_sql
 from .site_domains import EAGLE_ALBUM_SITE_DOMAINS_SQL, SITE_DOMAIN_SQL
 from .user_state import write_user_action, user_state_transaction
-from .query import CatalogQuery, _fts_query, _json, _search_terms
+from .query import CATALOG_SOURCES, CatalogQuery, _fts_query, _json, _search_terms
 from .targets import BrowseTargetService
 from .bookmark_archive import origin_archive_sql
 
 CATALOG_BROWSE_CACHE_MAX_ENTRIES = 128
 CATALOG_BROWSE_CACHE_COMPONENT = "catalog_browse_cache"
+NAVIGATOR_PAGE_MAX = 100
 _MATCH_MARKER_START = "\x01"
 _MATCH_MARKER_END = "\x02"
 _MATCH_REASON_FIELDS = (
@@ -68,18 +70,11 @@ class _CatalogBrowseCache:
 
     def __init__(self, *, max_entries: int = CATALOG_BROWSE_CACHE_MAX_ENTRIES):
         self.max_entries = max(1, max_entries)
-        self._entries: OrderedDict[str, _BrowseCacheEntry] = OrderedDict()
-        self._revision = ""
-        self._album_site_domains: dict[str, str] | None = None
+        self._entries: OrderedDict[tuple[str, str], _BrowseCacheEntry] = OrderedDict()
+        self._album_domains: tuple[str, dict[str, str]] | None = None
         self._lock = RLock()
 
-    def _prepare(self, revision: str) -> None:
-        if revision != self._revision:
-            self._entries.clear()
-            self._album_site_domains = None
-            self._revision = revision
-
-    def _entry(self, key: str) -> _BrowseCacheEntry:
+    def _entry(self, key: tuple[str, str]) -> _BrowseCacheEntry:
         entry = self._entries.pop(key, None)
         if entry is None:
             entry = _BrowseCacheEntry()
@@ -90,7 +85,7 @@ class _CatalogBrowseCache:
 
     def get_total(self, key: str, revision: str) -> int | None:
         with self._lock:
-            self._prepare(revision)
+            key = (key, revision)
             entry = self._entries.get(key)
             if entry is None:
                 return None
@@ -99,12 +94,11 @@ class _CatalogBrowseCache:
 
     def store_total(self, key: str, revision: str, total: int) -> None:
         with self._lock:
-            self._prepare(revision)
-            self._entry(key).total = total
+            self._entry((key, revision)).total = total
 
     def get_facets(self, key: str, revision: str) -> _CachedFacets | None:
         with self._lock:
-            self._prepare(revision)
+            key = (key, revision)
             entry = self._entries.get(key)
             if entry is None:
                 return None
@@ -113,12 +107,11 @@ class _CatalogBrowseCache:
 
     def store_facets(self, key: str, revision: str, facets: _CachedFacets) -> None:
         with self._lock:
-            self._prepare(revision)
-            self._entry(key).facets = facets
+            self._entry((key, revision)).facets = facets
 
     def get_explore_choices(self, key, revision):
         with self._lock:
-            self._prepare(revision)
+            key = (key, revision)
             entry = self._entries.get(key)
             if entry is not None:
                 self._entries.move_to_end(key)
@@ -127,23 +120,21 @@ class _CatalogBrowseCache:
 
     def store_explore_choices(self, key, revision, choices):
         with self._lock:
-            self._prepare(revision)
-            self._entry(key).explore_choices = choices
+            self._entry((key, revision)).explore_choices = choices
 
     def album_site_domains(self, revision):
         with self._lock:
-            self._prepare(revision)
-            return self._album_site_domains
+            if self._album_domains and self._album_domains[0] == revision:
+                return self._album_domains[1]
 
     def store_album_site_domains(self, revision, domains):
         with self._lock:
-            self._prepare(revision)
-            self._album_site_domains = domains
+            self._album_domains = revision, domains
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
-            self._album_site_domains = None
+            self._album_domains = None
 
 
 _BROWSE_CACHES: WeakKeyDictionary[ResourceDatabase, _CatalogBrowseCache] = (
@@ -164,11 +155,14 @@ def _browse_cache_for(database: ResourceDatabase) -> _CatalogBrowseCache:
 class CatalogService:
     """Query the Catalog without exposing source-owned absolute paths."""
 
-    def __init__(self, database: ResourceDatabase):
+    def __init__(self, database: ResourceDatabase, *, eagle_allowed: bool | None = None):
         self.database = database
+        self._fixed_eagle_visibility = eagle_allowed
         self._browse_cache = _browse_cache_for(database)
 
     def _eagle_allowed(self) -> bool:
+        if self._fixed_eagle_visibility is not None:
+            return self._fixed_eagle_visibility
         return EagleLibraryService(self.database).visibility()["allowed"]
 
     def _visibility_sql(self, alias="i") -> str:
@@ -179,7 +173,7 @@ class CatalogService:
                 f"WHERE other.catalog_item_id={alias}.id AND other.source_kind!='eagle' AND other.stale=0))")
 
     @staticmethod
-    def mark_browse_data_changed(database: ResourceDatabase, *, connection=None) -> None:
+    def mark_browse_data_changed(database: ResourceDatabase, *, connection=None, activity_only=False) -> None:
         """Invalidate Catalog metadata in this and other application processes.
 
         Navigator requests may be served by a web process while synchronization
@@ -190,9 +184,9 @@ class CatalogService:
         """
         if connection is None:
             with database.write_transaction() as conn:
-                CatalogService.mark_browse_data_changed(database, connection=conn)
+                CatalogService.mark_browse_data_changed(database, connection=conn, activity_only=activity_only)
             return
-        revision = json.dumps({"revision": new_id()}, separators=(",", ":"))
+        revision = new_id()
         connection.execute(
             text(
                 """
@@ -200,16 +194,22 @@ class CatalogService:
                 VALUES(:component,:now,:revision)
                 ON CONFLICT(component) DO UPDATE SET
                     heartbeat_at=excluded.heartbeat_at,
-                    metadata_json=excluded.metadata_json
+                    metadata_json=CASE WHEN :activity_only THEN json_set(
+                        excluded.metadata_json, '$.catalog_revision', COALESCE(
+                            json_extract(runtime_state.metadata_json,'$.catalog_revision'),
+                            json_extract(runtime_state.metadata_json,'$.revision'), ''))
+                        ELSE excluded.metadata_json END
                 """
             ),
             {
                 "component": CATALOG_BROWSE_CACHE_COMPONENT,
                 "now": utc_now_text(),
-                "revision": revision,
+                "revision": json.dumps({"revision": revision, "catalog_revision": revision}, separators=(",", ":")),
+                "activity_only": activity_only,
             },
         )
-        _browse_cache_for(database).clear()
+        if not activity_only:
+            _browse_cache_for(database).clear()
 
     def _browse_revision(self) -> str:
         with self.database.engine.connect() as conn:
@@ -228,10 +228,20 @@ class CatalogService:
         """Return a filter key and the durable Catalog mutation revision."""
         return query.filter_signature() + f":eagle={self._eagle_allowed()}", self._browse_revision()
 
+    def catalog_revision(self) -> str:
+        """Revision for metadata unaffected by opening items or changing favorites."""
+        revision = _json(self._browse_revision(), {})
+        return revision.get("catalog_revision", revision.get("revision", ""))
+
+    def _navigator_cache_context(self, query):
+        normalized = replace(query, sources=tuple(sorted(query.sources)))
+        revision = self._browse_revision() if query.favorite or query.unviewed else self.catalog_revision()
+        return (f"{normalized.filter_signature()}:eagle={self._eagle_allowed()}", revision)
+
     def eagle_album_site_domains(self, query: CatalogQuery, *, eagle_allowed: bool) -> dict[str, str]:
         if not eagle_allowed or query.media not in {'', 'album'}:
             return {}
-        revision = self._browse_revision()
+        revision = self.catalog_revision()
         domains = self._browse_cache.album_site_domains(revision)
         if domains is None:
             with self.database.engine.connect() as conn:
@@ -248,11 +258,17 @@ class CatalogService:
         """Show direct Chrome folder children while counting bookmarked items below them."""
         parent = parent.strip()[:500]
         context_clause, context_params = '1=1', {}
+        cache_context = None
         if context and context.channel:
             from .workbench import _mode_sql
-            context_clause, context_params = _mode_sql(self.database, context.mode, context.channel)
             if 'bookmarks' not in context.sources:
                 return []
+            if context.channel == 'video' and not parent and limit == 24:
+                cache_context = self.catalog_revision(), context.channel, context.mode, archive
+                cached = home_cache.load(self.database, 'navigator:bookmark_roots', cache_context)
+                if isinstance(cached, list):
+                    return cached
+            context_clause, context_params = _mode_sql(self.database, context.mode, context.channel)
         with self.database.engine.connect() as conn:
             rows = conn.execute(text(f"""
                 WITH folders AS (
@@ -283,10 +299,13 @@ class CatalogService:
                 FROM children WHERE name!=''
                 GROUP BY name ORDER BY item_count DESC,name COLLATE NOCASE LIMIT :limit
             """), {"parent": parent, "limit": max(1, min(limit, 100)), **context_params}).mappings()
-            return [
+            children = [
                 {"name": row["name"], "path": f"{parent} / {row['name']}" if parent else row["name"], "count": row["item_count"]}
                 for row in rows
             ]
+        if cache_context:
+            home_cache.store(self.database, 'navigator:bookmark_roots', cache_context, children)
+        return children
 
     @staticmethod
     def _decode_cursor(query: CatalogQuery) -> dict[str, Any] | None:
@@ -311,7 +330,6 @@ class CatalogService:
     @staticmethod
     def _row(row: Any) -> dict[str, Any]:
         result = dict(row)
-        result["media_category"] = media_category(result.get("item_type"), result.get("original_url"), result.pop('media_category_override', None))
         match_reason = None
         for field, label, key in _MATCH_REASON_FIELDS:
             value = str(result.pop(key, "") or "")
@@ -354,12 +372,18 @@ class CatalogService:
     def quick_explore_choices(self, query, field):
         from .quick_explore import count_choices
 
-        key, revision = self._browse_cache_context(query)
-        key += f':explore={field}'
-        choices = self._browse_cache.get_explore_choices(key, revision)
-        if choices is None:
-            choices = count_choices(self, query, field)
-            self._browse_cache.store_explore_choices(key, revision, choices)
+        key, revision = self._navigator_cache_context(query)
+        context = key + f':explore={field}', revision
+        choices = self._browse_cache.get_explore_choices(*context)
+        if choices is None or home_cache.is_publishing():
+            prepared = home_cache.load(self.database, 'navigator:explore', context)
+            if prepared is None:
+                if choices is None:
+                    choices = count_choices(self, query, field)
+                home_cache.store(self.database, 'navigator:explore', context, choices)
+            else:
+                choices = tuple(tuple(choice) for choice in prepared)
+            self._browse_cache.store_explore_choices(*context, choices)
         return choices
 
     @staticmethod
@@ -393,15 +417,9 @@ class CatalogService:
         conditions = ["i.is_deleted=0", "COALESCE(us.hidden,0)=0"]
         if query.mode:
             from .modes import ModeService
-            modes = ModeService(self.database)
-            if candidate_ids is not None:
-                mode_expression, mode_params = modes.expression()
-                conditions.append(f'({mode_expression})=:active_mode')
-                params.update(mode_params, active_mode=query.mode)
-            else:
-                mode_clause, mode_params = modes.predicate(query.mode)
-                conditions.append(mode_clause)
-                params.update(mode_params)
+            mode_clause, mode_params = ModeService(self.database).predicate(query.mode)
+            conditions.append(mode_clause)
+            params.update(mode_params)
         eagle_allowed = self._eagle_allowed()
         conditions.append(self._visibility_sql())
         if query.target:
@@ -650,6 +668,10 @@ class CatalogService:
 
         if query.sort == "page_order":
             sort_expression, direction = "flowinone_natural_key(i.title)", "ASC"
+        elif query.sort == 'series_order' and query.target.startswith('collection:series-'):
+            sort_expression, direction = (
+                '(SELECT season*10000+episode FROM catalog_series_members WHERE catalog_item_id=i.id)', 'ASC',
+            )
         elif query.sort == "title":
             sort_expression, direction = "lower(i.title)", "ASC"
         elif query.sort == "random":
@@ -693,8 +715,10 @@ class CatalogService:
         candidate_ids: tuple[str, ...] | None = None,
         include_facets: bool = True,
         include_items: bool = True,
+        prepare_first_page: bool = False,
+        include_explore_choices: bool = False,
     ) -> dict[str, Any]:
-        """Read a page, or only its cached exact total for topic chips."""
+        """Read a page or prepare its exact total and first-page IDs."""
         profile = None
         if query.sort == 'personalized':
             from dataclasses import replace
@@ -728,29 +752,77 @@ class CatalogService:
         eagle_clause = "" if eagle_allowed else "AND o.source_kind!='eagle'"
         secondary_select = f'{secondary_expression} AS preference_added,' if secondary_expression else ''
         secondary_order = f'preference_added {direction},' if secondary_expression else ''
-        sql = f"""{search_prefix}
+        cache_context = self._navigator_cache_context(query) if candidate_ids is None else None
+        facets = None
+        if cache_context and include_facets and include_explore_choices and query.channel == 'video':
+            # When the scopes are identical, the facet totals replace a second membership scan.
+            facets = self.facets(query, include_explore_choices=True)
+        page_context = None
+        prepared_ids = None
+        page_source = "catalog_items i"
+        if (include_items or prepare_first_page) and cache_context and query.channel == 'video' and (
+            not cursor and not query.reverse and query.sort == 'recently_added' and query.limit <= NAVIGATOR_PAGE_MAX
+        ):
+            page_context = cache_context
+            saved_page = home_cache.load(self.database, 'navigator:page', page_context)
+            if isinstance(saved_page, list) and all(isinstance(item_id, str) for item_id in saved_page):
+                prepared_ids = saved_page
+            if prepared_ids is not None and include_items:
+                # Drive the lookup by the prepared IDs. Keep current visibility
+                # checks and load the card's personal state during the request.
+                page_source = "json_each(:prepared_ids) prepared CROSS JOIN catalog_items i ON i.id=prepared.value"
+                params['prepared_ids'] = json.dumps(prepared_ids[:query.limit + 1])
+        page_filter = ' AND '.join(page_conditions)
+        page_joins = ' '.join(joins)
+        order_by = f"sort_value {direction}, {secondary_order} i.id {id_direction}"
+        card_prefix, card_joins, card_filter = search_prefix, page_joins, page_filter
+        if page_context and prepared_ids is None and include_items and not query.q:
+            # Keep the sort narrow. Load card metadata and correlated aggregates
+            # only for the IDs that make it onto this page.
+            card_prefix = f"""WITH live_page AS MATERIALIZED (
+                SELECT i.id, ({sort_expression}) AS sort_value FROM catalog_items i {page_joins}
+                WHERE {page_filter} ORDER BY {order_by} LIMIT :limit
+            )"""
+            page_source = "live_page p CROSS JOIN catalog_items i ON i.id=p.id"
+            card_joins, card_filter = "LEFT JOIN item_user_state us ON us.catalog_item_id=i.id", "1=1"
+        sql = f"""{card_prefix}
             SELECT i.*, COALESCE(us.favorite,0) AS favorite, COALESCE(us.hidden,0) AS hidden,
-                   {media_override_sql()} AS media_category_override,
                    COALESCE(us.open_count,0) AS open_count, us.last_viewed_at,
                    ({sort_expression}) AS sort_value,
                    {secondary_select}
                    {match_select}
                    (SELECT GROUP_CONCAT(name, char(31)) FROM (SELECT DISTINCT t.name AS name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=i.id ORDER BY t.name)) AS tag_names,
                    (SELECT GROUP_CONCAT(DISTINCT source_kind) FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0 {eagle_clause} AND {origin_archive_sql('o', query.archive)}) AS source_names
-            FROM catalog_items i {' '.join(joins)}
-            WHERE {' AND '.join(page_conditions)}
-            ORDER BY sort_value {direction}, {secondary_order} i.id {id_direction} LIMIT :limit
+            FROM {page_source} {card_joins}
+            WHERE {card_filter}
+            ORDER BY {order_by} LIMIT :limit
         """
-        cache_context = self._browse_cache_context(query) if candidate_ids is None else None
+        total = self._browse_cache.get_total(*cache_context) if cache_context else None
+        if cache_context and (total is None or home_cache.is_publishing()):
+            prepared = home_cache.load(self.database, 'navigator:total', cache_context)
+            if prepared is not None:
+                total = prepared
+                self._browse_cache.store_total(*cache_context, total)
+            elif total is not None:
+                home_cache.store(self.database, 'navigator:total', cache_context, total)
+        needs_total = total is None
+        new_page_ids = None
         with self.database.engine.connect() as conn:
             rows = list(conn.execute(text(sql), params).mappings()) if include_items else []
-            total = self._browse_cache.get_total(*cache_context) if cache_context else None
-            if total is None:
+            if prepare_first_page and page_context and prepared_ids is None:
+                ids_sql = f"""{search_prefix} SELECT i.id FROM catalog_items i {page_joins}
+                    WHERE {page_filter}
+                    ORDER BY ({sort_expression}) {direction}, i.id {id_direction} LIMIT :limit"""
+                new_page_ids = list(conn.execute(text(ids_sql), {**params, 'limit': NAVIGATOR_PAGE_MAX + 1}).scalars())
+            if needs_total:
                 count_sql = f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(filter_conditions)}"
                 count_params = {key: value for key, value in params.items() if key not in {"limit", "cursor_sort", "cursor_id"}}
                 total = int(conn.execute(text(count_sql), count_params).scalar() or 0)
-                if cache_context:
-                    self._browse_cache.store_total(*cache_context, total)
+        if needs_total and cache_context:
+            home_cache.store(self.database, 'navigator:total', cache_context, total)
+            self._browse_cache.store_total(*cache_context, total)
+        if new_page_ids is not None:
+            home_cache.store(self.database, 'navigator:page', page_context, new_page_ids)
         has_more = len(rows) > query.limit
         rows = rows[: query.limit]
         preference_cursor = {'preference_revision': profile.revision} if profile else {}
@@ -770,7 +842,11 @@ class CatalogService:
                 coverage = int(conn.execute(text(f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(filter_conditions)} AND ({sort_expression})>=0"), params).scalar() or 0)
             else:
                 coverage = None
-        return {"items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(), "website_metrics_known": coverage, "preference_profile": profile.public() if profile else None, "facets": self.facets(query, cache_context=cache_context) if include_facets else {}}
+        return {
+            "items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(),
+            "website_metrics_known": coverage, "preference_profile": profile.public() if profile else None,
+            "facets": (facets if facets is not None else self.facets(query)) if include_facets else {},
+        }
 
     def image_sequence(self, query: CatalogQuery) -> list[str]:
         """Snapshot image order with the exact browse membership and ordering plan."""
@@ -786,7 +862,7 @@ class CatalogService:
                 profile = load_profile(conn, query.mode or 'non-h')
         order, direction, secondary, id_direction = self._ordering(query, rank, params, profile)
         secondary_order = f', ({secondary}) {direction}' if secondary else ''
-        sql = f"""{prefix} SELECT i.id, i.item_type, {match_select} i.title FROM catalog_items i {' '.join(joins)}
+        sql = f"""{prefix} SELECT i.id, i.item_type, i.media_category, {match_select} i.title FROM catalog_items i {' '.join(joins)}
             WHERE {' AND '.join(conditions)}
             ORDER BY ({order}) {direction}{secondary_order}, i.id {id_direction}"""
         with self.database.engine.connect() as conn:
@@ -823,14 +899,42 @@ class CatalogService:
             matches.update(item["id"] for item in page["items"])
         return matches
 
-    def facets(
-        self,
-        query: CatalogQuery,
-        *,
-        cache_context: tuple[str, str] | None = None,
-    ) -> dict[str, Any]:
+    def facets(self, query: CatalogQuery, *, include_explore_choices: bool = False) -> dict[str, Any]:
         """Return catalog facets with live sync state kept outside the cache."""
-        cache_key, cache_revision = cache_context or self._browse_cache_context(query)
+        # Ordinary facets are already mode-wide; channel facets depend on the
+        # selected sources and album reading target, but not page-level filters.
+        scope = CatalogQuery.create(channel=query.channel, mode=query.mode, archive=query.archive,
+                                    sources=query.sources if query.channel else CATALOG_SOURCES,
+                                    album_reading=query.album_reading,
+                                    target=query.target if query.album_reading else '')
+        context = self._navigator_cache_context(scope)
+        share_explore = include_explore_choices and scope.channel == 'video' and not scope.album_reading
+        cached = self._browse_cache.get_facets(*context)
+        if cached is None or home_cache.is_publishing():
+            prepared = home_cache.load(self.database, 'navigator:facets', context)
+            if prepared is None:
+                if cached is None:
+                    explore_fields = ()
+                    if share_explore:
+                        from .quick_explore import ROWS, choice_query
+
+                        signature = scope.filter_signature()
+                        explore_fields = tuple(field for field, _ in ROWS if
+                                               (base := choice_query(query, field)) is not None
+                                               and base.filter_signature() == signature)
+                    cached = self._compute_facets(scope, explore_fields=explore_fields, context=context)
+                home_cache.store(self.database, 'navigator:facets', context, vars(cached))
+            else:
+                cached = _CachedFacets(**{key: tuple(tuple(pair) for pair in values)
+                                          for key, values in prepared.items()})
+            self._browse_cache.store_facets(*context, cached)
+        if share_explore and query.filter_signature() == scope.filter_signature():
+            self._browse_cache.store_total(*context, sum(count for _, count in cached.types))
+        return {**cached.as_dict(), "sync": self.sync_status()}
+
+    def _compute_facets(self, query: CatalogQuery, *, explore_fields=(), context=None) -> _CachedFacets:
+        if query.channel:
+            return self._channel_facets(query, explore_fields=explore_fields, context=context)
         origin_visibility = "1=1" if self._eagle_allowed() else "source_kind!='eagle'"
         archive_clause = origin_archive_sql('catalog_origins', query.archive)
         visibility = (self._visibility_sql() + " AND EXISTS (SELECT 1 FROM catalog_origins "
@@ -840,55 +944,89 @@ class CatalogService:
             from .modes import ModeService
             mode_clause, mode_params = ModeService(self.database).predicate(query.mode)
             visibility += f' AND {mode_clause}'
-        if query.channel:
-            # A channel's discovery metadata belongs to that content world.
-            # Ordinary Navigator facets retain their existing semantics.
-            facet_query = CatalogQuery.create(channel=query.channel, mode=query.mode,
-                                              sources=query.sources, archive=query.archive,
-                                              album_reading=query.album_reading,
-                                              target=query.target if query.album_reading else '')
-            joins, conditions, bindings, *_ = self._selection_plan(facet_query)
-            selected = 'SELECT i.id FROM catalog_items i ' + ' '.join(joins) + ' WHERE ' + ' AND '.join(conditions)
-            mode_clause = f'i.id IN ({selected})'
-            mode_params = bindings
-            visibility += f' AND {mode_clause}'
-        cached = self._browse_cache.get_facets(cache_key, cache_revision)
-        if cached is None:
-            with self.database.engine.connect() as conn:
-                sources = tuple(
-                    (str(source), int(count))
-                    for source, count in conn.execute(
-                        text(
-                            "SELECT source_kind,COUNT(DISTINCT catalog_item_id) "
-                            f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} AND {archive_clause} "
-                            f"AND catalog_item_id IN (SELECT i.id FROM catalog_items i WHERE {mode_clause}) GROUP BY source_kind"
-                        ), mode_params
-                    ).all()
-                )
-                types = tuple(
-                    (str(item_type), int(count))
-                    for item_type, count in conn.execute(
-                        text(
-                            "SELECT item_type,COUNT(*) FROM catalog_items i "
-                            f"WHERE is_deleted=0 AND {visibility} GROUP BY item_type"
-                        ), mode_params
-                    ).all()
-                )
-                from .aliases import tag_display_sql
-                tags = tuple(
-                    (str(row["name"]), int(row["count"]))
-                    for row in conn.execute(
-                        text(
-                            f"SELECT {tag_display_sql('t.name')} AS name,COUNT(DISTINCT it.catalog_item_id) AS count "
-                            "FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id "
-                            f"JOIN catalog_items i ON i.id=it.catalog_item_id WHERE {visibility} "
-                            "GROUP BY 1 ORDER BY count DESC,1 LIMIT 100"
-                        ), mode_params
-                    ).mappings()
-                )
-            cached = _CachedFacets(sources=sources, types=types, tags=tags)
-            self._browse_cache.store_facets(cache_key, cache_revision, cached)
-        return {**cached.as_dict(), "sync": self.sync_status()}
+        from .aliases import tag_display_sql
+        with self.database.engine.connect() as conn:
+            sources = tuple(tuple(row) for row in conn.execute(text(
+                "SELECT source_kind,COUNT(DISTINCT catalog_item_id) "
+                f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} AND {archive_clause} "
+                f"AND catalog_item_id IN (SELECT i.id FROM catalog_items i WHERE {mode_clause}) GROUP BY source_kind"
+            ), mode_params))
+            types = tuple(tuple(row) for row in conn.execute(text(
+                "SELECT item_type,COUNT(*) FROM catalog_items i "
+                f"WHERE is_deleted=0 AND {visibility} GROUP BY item_type"
+            ), mode_params))
+            tags = tuple(tuple(row) for row in conn.execute(text(
+                f"SELECT {tag_display_sql('t.name')} AS name,COUNT(DISTINCT it.catalog_item_id) AS count "
+                "FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id "
+                f"JOIN catalog_items i ON i.id=it.catalog_item_id WHERE {visibility} "
+                "GROUP BY 1 ORDER BY count DESC,1 LIMIT 100"
+            ), mode_params))
+        return _CachedFacets(sources=sources, types=types, tags=tags)
+
+    def _channel_facets(self, query: CatalogQuery, *, explore_fields=(), context=None) -> _CachedFacets:
+        """Compute all channel facets from one materialized membership set."""
+        from .aliases import AliasMap, tag_display_sql
+        from .quick_explore import is_explore_tag, video_choice_aggregates
+
+        selected, params = self.membership_query(query)
+        origin_visibility = "1=1" if self._eagle_allowed() else "o.source_kind!='eagle'"
+        archive_clause = origin_archive_sql('o', query.archive)
+        ctes, explore_queries, explore_params = video_choice_aggregates(explore_fields)
+        params.update(explore_params)
+        if 'tags' in explore_fields:
+            ctes.extend(['''choices AS MATERIALIZED (
+                SELECT id,label,flowinone_label(label) AS choice FROM labels
+            )''', '''tagged AS MATERIALIZED (
+                SELECT it.item_id,l.label,l.choice FROM item_tags it
+                CROSS JOIN choices l ON l.id=it.tag_id
+            )'''])
+            explore_queries.append("SELECT 'explore_tags',MIN(label),COUNT(DISTINCT item_id) FROM tagged GROUP BY choice")
+            tag_rows = 'tagged'
+        else:
+            tag_rows = 'item_tags it JOIN labels l ON l.id=it.tag_id'
+        extra_ctes = ''.join(f', {cte}' for cte in ctes)
+        explore_sql = ''.join(f' UNION ALL {select}' for select in explore_queries)
+        sql = f'''WITH selected AS MATERIALIZED ({selected}),
+            item_tags AS MATERIALIZED (
+                SELECT s.id AS item_id,it.tag_id FROM selected s
+                CROSS JOIN catalog_item_tags it ON it.catalog_item_id=s.id
+            ), labels AS MATERIALIZED (
+                SELECT t.id,{tag_display_sql('t.name')} AS label FROM catalog_tags t
+                WHERE t.id IN (SELECT DISTINCT tag_id FROM item_tags)
+            ){extra_ctes}, top_tags AS (
+                SELECT label,COUNT(DISTINCT item_id) AS count FROM {tag_rows}
+                GROUP BY label ORDER BY count DESC,label LIMIT 100
+            )
+            SELECT 'sources' AS facet,o.source_kind AS name,COUNT(DISTINCT s.id) AS count
+            FROM selected s CROSS JOIN catalog_origins o ON o.catalog_item_id=s.id
+            WHERE o.stale=0 AND {origin_visibility} AND {archive_clause} GROUP BY o.source_kind
+            UNION ALL
+            SELECT 'types',i.item_type,COUNT(*) FROM selected s
+            CROSS JOIN catalog_items i ON i.id=s.id GROUP BY i.item_type
+            UNION ALL
+            SELECT 'tags',label,count FROM top_tags
+            {explore_sql}
+            ORDER BY facet,count DESC,name'''
+        facets = {'sources': [], 'types': [], 'tags': []}
+        explore = {field: [] for field in explore_fields}
+        with self.database.engine.connect() as conn:
+            aliases = AliasMap(conn) if 'people' in explore else None
+            for facet, name, count in conn.execute(text(sql), params):
+                if facet in facets:
+                    facets[facet].append((name, count))
+                    continue
+                field = facet.removeprefix('explore_')
+                if field == 'people':
+                    name = aliases.canonical('people', name)
+                if field != 'tags' or is_explore_tag(name):
+                    explore[field].append((name, count))
+        for field, values in explore.items():
+            explore_context = f'{context[0]}:explore={field}', context[1]
+            choices = tuple(values)
+            self._browse_cache.store_explore_choices(*explore_context, choices)
+            home_cache.store(self.database, 'navigator:explore', explore_context, choices)
+        return _CachedFacets(sources=tuple(sorted(facets['sources'])),
+                             types=tuple(sorted(facets['types'])), tags=tuple(facets['tags']))
 
     def sync_status(self) -> dict[str, dict[str, Any]]:
         """Merge durable results with lock-safe, process-local live progress."""
@@ -947,7 +1085,7 @@ class CatalogService:
         eagle_clause = "" if self._eagle_allowed() else "AND source_kind!='eagle'"
         with self.database.engine.connect() as conn:
             row = conn.execute(
-                text(f"SELECT i.*,{media_override_sql()} media_category_override,COALESCE(us.favorite,0) favorite,COALESCE(us.hidden,0) hidden,COALESCE(us.open_count,0) open_count,us.last_viewed_at,'' tag_names,'' source_names FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id WHERE i.id=:id AND i.is_deleted=0 AND {visibility}"),
+                text(f"SELECT i.*,COALESCE(us.favorite,0) favorite,COALESCE(us.hidden,0) hidden,COALESCE(us.open_count,0) open_count,us.last_viewed_at,'' tag_names,'' source_names FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id WHERE i.id=:id AND i.is_deleted=0 AND {visibility}"),
                 {"id": item_id},
             ).mappings().first()
             if row is None:
@@ -1038,7 +1176,7 @@ class CatalogService:
         if not self._eagle_allowed():
             self.get(item_id)
         now = utc_now_text()
-        with user_state_transaction(self.database) as conn:
+        with user_state_transaction(self.database, activity_only=event_type not in {"hide", "unhide"}) as conn:
             if conn.execute(text("SELECT 1 FROM catalog_items WHERE id=:id"), {"id": item_id}).first() is None:
                 raise LookupError(item_id)
             write_user_action(conn, item_id, event_type, now=now, value=value,

@@ -97,7 +97,7 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
         previous = existing.get(source_key)
         if not full_rescan and previous and _json(previous["metadata_json"], {}).get("source_fingerprint") == fingerprint:
             conn.execute(text("UPDATE catalog_origins SET stale=0,last_seen_at=:scan WHERE source_kind='eagle' AND source_key=:key"), {"scan": scan_id, "key": source_key})
-            conn.execute(text("UPDATE catalog_items SET is_deleted=0,availability='available' WHERE id=:id"), {"id": previous["catalog_item_id"]})
+            conn.execute(text("UPDATE catalog_items SET is_deleted=0,availability='available' WHERE id=:id AND (is_deleted IS NOT 0 OR availability IS NOT 'available')"), {"id": previous["catalog_item_id"]})
             _members(conn, previous['catalog_item_id'], group['members'])
             continue
         if previous:
@@ -119,9 +119,17 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
 
 
 def _members(conn, album_id, members):
-    conn.execute(text('DELETE FROM catalog_album_members WHERE album_id=:id'), {'id': album_id})
-    if members:
+    previous = set(conn.execute(text(
+        'SELECT member_id FROM catalog_album_members WHERE album_id=:id'
+    ), {'id': album_id}).scalars())
+    current = set(members)
+    removed = previous - current
+    added = current - previous
+    if removed:
+        conn.execute(text('DELETE FROM catalog_album_members WHERE album_id=:album AND member_id=:member'),
+                     [{'album': album_id, 'member': item_id} for item_id in sorted(removed)])
+    if added:
         conn.execute(text('INSERT INTO catalog_album_members VALUES(:album,:member)'),
-                     [{'album': album_id, 'member': item_id} for item_id in members])
+                     [{'album': album_id, 'member': item_id} for item_id in sorted(added)])
     from .web_metrics import bind_album
     bind_album(conn, album_id)

@@ -1,0 +1,11 @@
+{% macro favorite_button(item, compact=false) %}
+{% set label = '移出最愛' if item.favorite else '加入最愛' %}
+<button class="{{ 'navigator-favorite gallery-icon-button' if compact else 'action-button favorite-button' }}" type="button"
+        data-favorite-url="{{ url_for('catalog.api_event', item_id=item.id) }}" data-favorite-title="{{ item.title }}"
+        aria-pressed="{{ 'true' if item.favorite else 'false' }}"
+        aria-label="{{ '移出我的最愛：' if item.favorite else '加入我的最愛：' }}{{ item.title }}" title="{{ label }}">
+  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 20.5 3.7 12.3a5.2 5.2 0 0 1 7.4-7.4L12 6l.9-1.1a5.2 5.2 0 0 1 7.4 7.4Z"/></svg>
+  <span{% if compact %} class="sr-only"{% endif %} data-favorite-label>{{ label }}</span>
+</button>
+{% if not compact %}<span class="favorite-error" data-favorite-error aria-hidden="true" hidden>無法更新最愛，請再試一次。</span>{% endif %}
+{% endmacro %}

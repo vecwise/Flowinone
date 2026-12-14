@@ -87,10 +87,13 @@ class CatalogSyncService(EagleSyncMixin):
     ) -> str:
         now = utc_now_text()
         seen_at = seen_at or now
-        item_id = conn.execute(
-            text("SELECT id FROM catalog_items WHERE identity_key=:key"), {"key": identity_key}
-        ).scalar_one_or_none()
-        if item_id is None:
+        observation = conn.info.get("catalog_sync_seen")
+        if observation is not None and observation[0] == source_kind:
+            observation[1].add(source_key)
+        item = conn.execute(
+            text("SELECT * FROM catalog_items WHERE identity_key=:key"), {"key": identity_key}
+        ).mappings().first()
+        if item is None:
             item_id = new_id()
             conn.execute(
                 text(
@@ -126,46 +129,39 @@ class CatalogSyncService(EagleSyncMixin):
                 },
             )
         else:
-            conn.execute(
-                text(
-                    """
-                    UPDATE catalog_items SET
-                        title=CASE WHEN :refresh=1 THEN title
-                            WHEN :prefer=1 OR title='' THEN :title ELSE title END,
-                        item_type=CASE WHEN :prefer=1 THEN :item_type ELSE item_type END,
-                        description=CASE WHEN :refresh=1 THEN description
-                            WHEN :prefer=1 THEN NULLIF(:description,'') ELSE COALESCE(NULLIF(:description,''),description) END,
-                        thumbnail_ref=COALESCE(NULLIF(:thumbnail,''), thumbnail_ref),
-                        primary_detail_uri=CASE WHEN :prefer=1 THEN COALESCE(NULLIF(:detail_uri,''),primary_detail_uri) ELSE COALESCE(primary_detail_uri,NULLIF(:detail_uri,'')) END,
-                        original_url=CASE WHEN :prefer=1 AND :refresh=0 THEN COALESCE(NULLIF(:original_url,''),original_url)
-                            ELSE COALESCE(original_url,NULLIF(:original_url,'')) END,
-                        duration_seconds=COALESCE(:duration,duration_seconds),
-                        captured_at=COALESCE(NULLIF(:captured_at,''),captured_at),
-                        source_updated_at=COALESCE(NULLIF(:source_updated_at,''),source_updated_at),
-                        indexed_at=:indexed_at, availability='available', is_deleted=0,
-                        metadata_json=CASE WHEN :prefer=1 THEN :metadata ELSE metadata_json END,
-                        content_fingerprint=COALESCE(NULLIF(:fingerprint,''),content_fingerprint)
-                    WHERE id=:id
-                    """
-                ),
-                {
-                    "id": item_id,
-                    "prefer": 1 if prefer else 0,
-                    "title": title or "Untitled",
-                    "item_type": item_type or "unknown",
-                    "description": description,
-                    "refresh": int(eagle_refresh is not None),
-                    "thumbnail": thumbnail_ref,
-                    "detail_uri": detail_uri,
-                    "original_url": original_url,
-                    "duration": duration_seconds,
-                    "captured_at": captured_at,
-                    "source_updated_at": source_updated_at,
-                    "indexed_at": now,
-                    "metadata": json.dumps(metadata or {}, ensure_ascii=False),
-                    "fingerprint": content_fingerprint,
-                },
-            )
+            item_id = item["id"]
+            refreshing = eagle_refresh is not None
+            next_title = item["title"]
+            next_description = item["description"]
+            next_detail = item["primary_detail_uri"]
+            next_url = item["original_url"]
+            if not refreshing:
+                if prefer or item["title"] == "":
+                    next_title = title or "Untitled"
+                next_description = (description or None) if prefer else description or item["description"]
+            if prefer or next_detail is None:
+                next_detail = detail_uri or next_detail
+            if prefer and not refreshing or next_url is None:
+                next_url = original_url or next_url
+            values = {
+                "title": next_title,
+                "item_type": (item_type or "unknown") if prefer else item["item_type"],
+                "description": next_description,
+                "thumbnail_ref": thumbnail_ref or item["thumbnail_ref"],
+                "primary_detail_uri": next_detail,
+                "original_url": next_url,
+                "duration_seconds": duration_seconds if duration_seconds is not None else item["duration_seconds"],
+                "captured_at": captured_at or item["captured_at"],
+                "source_updated_at": source_updated_at or item["source_updated_at"],
+                "availability": "available",
+                "is_deleted": 0,
+                "metadata_json": json.dumps(metadata or {}, ensure_ascii=False) if prefer else item["metadata_json"],
+                "content_fingerprint": content_fingerprint or item["content_fingerprint"],
+            }
+            if any(item[field] != value for field, value in values.items()):
+                assignments = ", ".join(f"{field}=:{field}" for field in values)
+                conn.execute(text(f"UPDATE catalog_items SET {assignments}, indexed_at=:now WHERE id=:id"),
+                             {**values, "id": item_id, "now": now})
         conn.execute(
             text(
                 """
@@ -178,6 +174,14 @@ class CatalogSyncService(EagleSyncMixin):
                     original_url=CASE WHEN :refresh=1 THEN COALESCE(catalog_origins.original_url,excluded.original_url)
                         ELSE excluded.original_url END, source_path=excluded.source_path,
                     metadata_json=excluded.metadata_json,last_seen_at=excluded.last_seen_at,stale=0
+                WHERE catalog_origins.catalog_item_id IS NOT excluded.catalog_item_id
+                   OR catalog_origins.detail_uri IS NOT excluded.detail_uri
+                   OR catalog_origins.original_url IS NOT CASE WHEN :refresh=1
+                        THEN COALESCE(catalog_origins.original_url,excluded.original_url) ELSE excluded.original_url END
+                   OR catalog_origins.source_path IS NOT excluded.source_path
+                   OR catalog_origins.metadata_json IS NOT excluded.metadata_json
+                   OR catalog_origins.stale IS NOT 0
+                   OR (:source='eagle' AND catalog_origins.last_seen_at IS NOT excluded.last_seen_at)
                 """
             ),
             {
@@ -292,8 +296,12 @@ class CatalogSyncService(EagleSyncMixin):
 
     def sync_resource(self, resource_id: str) -> int:
         with self.database.write_transaction() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            native = conn.connection.driver_connection
+            before = native.total_changes
             count = self._sync_resources(conn, resource_id)
-        CatalogService.mark_browse_data_changed(self.database)
+            if native.total_changes != before:
+                CatalogService.mark_browse_data_changed(self.database, connection=conn)
         return count
 
     def _sync_bookmarks(self, conn) -> int:
@@ -493,6 +501,7 @@ class CatalogSyncService(EagleSyncMixin):
                             or 0
                         )
                     eagle_details: dict[str, Any] = {}
+                    projection_details = {}
                     if source == "eagle":
                         eagle_details = self._sync_eagle(
                             full_rescan=force_eagle_full,
@@ -504,13 +513,30 @@ class CatalogSyncService(EagleSyncMixin):
                     else:
                         now = utc_now_text()
                         with self.database.write_transaction() as conn:
+                            conn.exec_driver_sql("BEGIN IMMEDIATE")
+                            native = conn.connection.driver_connection
+                            before = native.total_changes
                             if source == "local" and local_delta is not None:
                                 # Serialize Catalog projections before reading the latest item index.
-                                conn.exec_driver_sql("BEGIN IMMEDIATE")
                                 count = self._project_local_delta(conn, **local_delta)
+                            elif source in {"local", "resources"}:
+                                seen = set()
+                                # Track observation separately from stale so unchanged rows stay untouched.
+                                conn.info["catalog_sync_seen"] = (source, seen)
+                                try:
+                                    count = loaders[source](conn)
+                                finally:
+                                    conn.info.pop("catalog_sync_seen", None)
+                                conn.execute(text("""
+                                    UPDATE catalog_origins SET stale=1
+                                    WHERE source_kind=:source AND stale=0
+                                      AND source_key NOT IN (SELECT value FROM json_each(:seen))
+                                """), {"source": source, "seen": json.dumps(sorted(seen))})
                             else:
                                 conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind=:source"), {"source": source})
                                 count = loaders[source](conn)
+                            if source in {"local", "resources"}:
+                                projection_details["data_changed"] = native.total_changes != before
                             conn.execute(
                                 text("INSERT INTO catalog_sync_state(source_kind,status,item_count,synced_at) VALUES(:source,'complete',:count,:now) ON CONFLICT(source_kind) DO UPDATE SET status='complete',item_count=:count,error_message=NULL,synced_at=:now"),
                                 {"source": source, "count": count, "now": now},
@@ -524,6 +550,7 @@ class CatalogSyncService(EagleSyncMixin):
                         "retry_count": attempt - 1,
                         "error": None,
                         "synced_at": now,
+                        **projection_details,
                         **{
                             key: value
                             for key, value in eagle_details.items()
@@ -689,6 +716,8 @@ class CatalogSyncService(EagleSyncMixin):
     @staticmethod
     def _browse_data_may_have_changed(result: dict[str, dict[str, Any]]) -> bool:
         return any(
-            state.get("status") == "complete" or not state.get("locked", False)
+            state.get("data_changed", True) and (
+                state.get("status") == "complete" or not state.get("locked", False)
+            )
             for state in result.values()
         )

@@ -397,7 +397,7 @@ class EagleSyncMixin:
                     conn.execute(
                         text(
                             "UPDATE catalog_items SET is_deleted=0,availability='available' "
-                            "WHERE id=:item_id"
+                            "WHERE id=:item_id AND (is_deleted IS NOT 0 OR availability IS NOT 'available')"
                         ),
                         unchanged,
                     )

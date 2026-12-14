@@ -8,7 +8,7 @@ from werkzeug.datastructures import MultiDict
 
 from run import create_app
 from src.flowinone.catalog.browse import CatalogService
-from src.flowinone.catalog.media import media_category_sql
+from src.flowinone.catalog.media import media_classification_sql
 from src.flowinone.catalog.media_review import MediaReviewChanged, MediaReviewService
 from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.sync import CatalogSyncService
@@ -95,7 +95,8 @@ def test_save_is_durable_shared_by_cards_filters_counts_and_pagination(library,d
     finally:
         other.engine.dispose()
     with db.engine.connect() as conn:
-        assert conn.execute(text(f'SELECT {media_category_sql(reviewed=True)} FROM catalog_items i WHERE id=:id'),{'id':item_id}).scalar_one()==decision
+        assert conn.execute(text(f'SELECT i.media_category, {media_classification_sql()} FROM catalog_items i WHERE id=:id'),
+                            {'id':item_id}).one()==(decision,decision)
     assert service.page()['counts']==dict(total=28,pending=27,saved=1)
     original=items[0]
     with db.engine.connect() as conn:
@@ -113,9 +114,52 @@ def test_keep_page_overrides_future_url_rules_and_resync_keeps_manual_decision(l
         CatalogSyncService(db)._upsert(conn,identity_key='review-0',source_kind='bookmarks',source_key='0',
             item_type='web_page',title=item['title'],original_url=item['original_url'],detail_uri=item['original_url'],metadata={})
     assert CatalogService(db).get(item['id'])['media_category']=='page'
+    assert CatalogService(db).get(items[1]['id'])['media_category']=='video'
     assert not CatalogService(db).matching_ids(CatalogQuery.create(channel='video'),[item['id']])
     assert service.import_items(items)==dict(added=0,refreshed=0,unchanged=28)
     assert row(db,item['id'])['decision']=='page'
+
+
+def test_indexed_channel_reads_do_not_evaluate_the_url_policy(library, monkeypatch):
+    _,db,review,items=library
+    item_id=items[0]['id']
+    save(review,db,item_id,'album')
+
+    def unexpected_rules():
+        pytest.fail('Indexed reads must use the persisted media category')
+
+    monkeypatch.setattr('src.flowinone.catalog.media.local_media_url_rules',unexpected_rules)
+    catalog=CatalogService(db)
+    query=CatalogQuery.create(channel='album',sources=['bookmarks'])
+    result=catalog.list(query)
+    assert result['total_estimate']==1
+    assert result['items'][0]['id']==item_id and result['items'][0]['media_category']=='album'
+    assert catalog.get(item_id)['media_category']=='album'
+    assert library_counts(db,query.sources,media='album')['all']==1
+
+
+def test_upgrade_backfills_existing_manual_decisions(tmp_path):
+    import sqlite3
+    from alembic import command
+    from src.flowinone.resource_library.database import _alembic_config
+
+    path = tmp_path / 'before-media-category.sqlite3'
+    command.upgrade(_alembic_config(path), '0031_confirmed_series')
+    url = 'https://example.test/book/123'
+    with sqlite3.connect(path) as conn:
+        conn.execute("""INSERT INTO catalog_items(id,identity_key,item_type,title,original_url,indexed_at)
+            VALUES('existing','existing','bookmark','Existing bookmark',?,'2026-11-21')""", (url,))
+        conn.execute("""INSERT INTO catalog_media_reviews VALUES
+            ('existing','R001',?,'Manual review','album','review-revision','2026-11-21','2026-11-21')""", (url,))
+
+    db = get_resource_database(path)
+    try:
+        with db.engine.connect() as conn:
+            assert conn.exec_driver_sql("""SELECT item_type,original_url,media_category
+                FROM catalog_items WHERE id='existing'""").one() == ('bookmark',url,'album')
+        assert row(db,'existing')['revision'] == 'review-revision'
+    finally:
+        db.dispose()
 
 
 def test_concurrent_save_url_drift_and_native_type_change_fail_closed(library):

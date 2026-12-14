@@ -9,12 +9,67 @@ from sqlalchemy import text
 
 from .aliases import AliasMap, normalized, person_sql, tag_display_sql
 from .classification import filter_sql
+from .query import CatalogQuery
 from .site_domains import SITE_DOMAIN_SQL
 
 ROWS = (('tags', '標籤'), ('people', '人物'), ('country', '作品地區'), ('site_domain', '原始網站'))
 VISIBLE_CHOICES = 6
 CHOICE_PLACEHOLDER = 'quick-explore-choice-placeholder'
 TECHNICAL_TAG = re.compile(r'^(?:(?:site|source|sync|status|parser|import|file|media)[:-]|https?://)', re.I)
+
+
+def is_explore_tag(label):
+    return bool(label and len(label) <= 160 and ',' not in label and not TECHNICAL_TAG.match(label))
+
+
+def topic_queries(query, facets):
+    item_count = sum(facets["types"].values())
+    candidates = [tag for tag in facets["tags"] if tag["count"] < item_count * 0.9]
+    for tag in (candidates or facets["tags"])[:6]:
+        yield tag, CatalogQuery.create(**{
+            **query.public_dict(), "tags": (tag["name"],), "tag_mode": "any", "cursor": "", "target": "",
+        })
+
+
+def _channel_value_sources(subjects):
+    # Probe only the selected items and their adjacent albums/members.
+    return f'''SELECT s.id AS item_id,s.id AS owner_id FROM {subjects} s
+        UNION SELECT s.id,m.member_id FROM {subjects} s
+            CROSS JOIN catalog_album_members m ON m.album_id=s.id
+        UNION SELECT s.id,m.album_id FROM {subjects} s
+            CROSS JOIN catalog_album_members m ON m.member_id=s.id'''
+
+
+def _field_candidates(field, field_binding):
+    value = person_sql('j.value') if field == 'people' else 'j.value'
+    return f'''SELECT DISTINCT s.item_id,{value} AS choice FROM value_sources s
+        CROSS JOIN catalog_field_values f ON f.field_key={field_binding} AND f.catalog_item_id=s.owner_id
+        CROSS JOIN json_each(f.values_json) j WHERE j.type='text' '''
+
+
+def video_choice_aggregates(fields):
+    """Build Quick Explore counts over the exact video facet set named selected."""
+    ctes, selections, bindings = [], [], {}
+    attributes = [field for field in ('people', 'country') if field in fields]
+    if attributes:
+        ctes.append(f"value_sources AS MATERIALIZED ({_channel_value_sources('selected')})")
+    for field in attributes:
+        field_binding = ':' + field + '_field'
+        ctes.append(f'{field}_candidates AS ({_field_candidates(field, field_binding)})')
+        predicate, _ = filter_sql((), choice=(field, 'candidate.choice'), item='candidate.item_id')
+        # There is one bound field key per choice predicate.
+        predicate = predicate.replace(':classification_choice_key', field_binding)
+        bindings[field_binding[1:]] = field
+        selections.append(f"""SELECT 'explore_{field}',candidate.choice,COUNT(*) FROM {field}_candidates candidate
+            WHERE candidate.choice<>'' AND {predicate} GROUP BY candidate.choice""")
+    if 'site_domain' in fields:
+        # A video scope cannot contain an album that inherits its members' site.
+        ctes.append(f"""video_domains AS MATERIALIZED (
+            SELECT {SITE_DOMAIN_SQL} AS choice FROM selected s
+            CROSS JOIN catalog_items i ON i.id=s.id WHERE i.original_url<>''
+        )""")
+        selections.append("SELECT 'explore_site_domain',choice,COUNT(*) FROM video_domains WHERE choice<>'' GROUP BY choice")
+    return ctes, selections, bindings
 
 
 def count_choices(service, query, field):
@@ -59,19 +114,23 @@ def count_choices(service, query, field):
             '''matches AS (
             SELECT item_id, choice, choice AS label FROM site_domains WHERE choice<>'')'''])
     else:
-        # Use direct values and adjacent albums/members as a superset. The same
-        # predicate as Navigator resolves overrides, inheritance and member scope.
-        value = person_sql('j.value') if field == 'people' else 'j.value'
-        ctes.append(f'''raw_values AS MATERIALIZED (
-            SELECT DISTINCT f.catalog_item_id, {value} AS choice
-            FROM catalog_field_values f, json_each(f.values_json) j
-            WHERE f.field_key=:explore_field AND j.type='text')''')
-        ctes.append('''candidates AS (
-            SELECT s.id AS item_id, r.choice FROM raw_values r JOIN subjects s ON s.id=r.catalog_item_id
-            UNION SELECT s.id, r.choice FROM raw_values r
-                JOIN catalog_album_members m ON m.member_id=r.catalog_item_id JOIN subjects s ON s.id=m.album_id
-            UNION SELECT s.id, r.choice FROM raw_values r
-                JOIN catalog_album_members m ON m.album_id=r.catalog_item_id JOIN subjects s ON s.id=m.member_id)''')
+        if query.channel:
+            ctes.append(f"value_sources AS ({_channel_value_sources('subjects')})")
+            ctes.append(f"candidates AS ({_field_candidates(field, ':explore_field')})")
+        else:
+            # For the full catalog, expand each field owner once before joining
+            # to the subject set. An album's values may apply to many members.
+            value = person_sql('j.value') if field == 'people' else 'j.value'
+            ctes.append(f'''raw_values AS MATERIALIZED (
+                SELECT DISTINCT f.catalog_item_id, {value} AS choice
+                FROM catalog_field_values f, json_each(f.values_json) j
+                WHERE f.field_key=:explore_field AND j.type='text')''')
+            ctes.append('''candidates AS (
+                SELECT s.id AS item_id, r.choice FROM raw_values r JOIN subjects s ON s.id=r.catalog_item_id
+                UNION SELECT s.id, r.choice FROM raw_values r
+                    JOIN catalog_album_members m ON m.member_id=r.catalog_item_id JOIN subjects s ON s.id=m.album_id
+                UNION SELECT s.id, r.choice FROM raw_values r
+                    JOIN catalog_album_members m ON m.album_id=r.catalog_item_id JOIN subjects s ON s.id=m.member_id)''')
         # In member scope all applicable attributes must be tested against the
         # same member, even if the album passed the other attributes by itself.
         other_attributes = query.attribute if query.attribute_scope == 'members' else ()
@@ -98,9 +157,7 @@ def count_choices(service, query, field):
         return tuple(
             (aliases.canonical('people', label) if aliases else label, count)
             for label, count in conn.execute(text(sql), bindings)
-            if label and (field != 'tags' or (
-                len(label) <= 160 and ',' not in label and not TECHNICAL_TAG.match(label)
-            ))
+            if (is_explore_tag(label) if field == 'tags' else label)
         )
 
 
@@ -114,6 +171,13 @@ def _changes(query, field, value=None):
     if field == 'country':
         changes['country_mode'] = 'any'
     return changes
+
+
+def choice_query(query, field):
+    changes = _changes(query, field)
+    if len(changes.get('attribute', ())) < 40:
+        return replace(query, **changes, cursor='')
+    return None
 
 
 def build_rows(service, query, effective_query, total, url):
@@ -130,10 +194,9 @@ def build_rows(service, query, effective_query, total, url):
         else:
             values = tuple(attr.partition('=')[2] for attr in query.attribute if attr.startswith(field + '='))
         selected = values[0] if len(values) == 1 else None
-        changes = _changes(effective_query, field)
-        if len(changes.get('attribute', ())) >= 40:
+        base = choice_query(effective_query, field)
+        if base is None:
             continue
-        base = replace(effective_query, **changes, cursor='')
         counts = service.quick_explore_choices(base, field)
         if field == 'country' and not selected and len(counts) < 2:
             continue

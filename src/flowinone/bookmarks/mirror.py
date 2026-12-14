@@ -286,13 +286,15 @@ def maintain_mirror_cache(database, store=None, *, deleted_content=False):
             if not lookup:
                 continue
             route = routes[lookup.media_id]
-            conn.execute(text("UPDATE catalog_items SET thumbnail_ref=:route WHERE id=:id"), {'route':route,'id':n['catalog_item_id']})
-            conn.execute(text("UPDATE resources SET thumbnail_media_id=:media WHERE id=:id"), {'media':lookup.media_id,'id':n['resource_id']})
+            conn.execute(text("UPDATE catalog_items SET thumbnail_ref=:route WHERE id=:id AND thumbnail_ref IS NOT :route"), {'route':route,'id':n['catalog_item_id']})
+            conn.execute(text("UPDATE resources SET thumbnail_media_id=:media WHERE id=:id AND thumbnail_media_id IS NOT :media"), {'media':lookup.media_id,'id':n['resource_id']})
             key = origin_key(stable_id(n['source_id']+':guid:'+n['guid']))
             raw = conn.execute(text("SELECT metadata_json FROM catalog_origins WHERE source_kind='bookmarks' AND source_key=:key"), {'key':key}).scalar()
             if raw is not None:
-                metadata = json.loads(raw or '{}');metadata['thumbnail_ref'] = route
-                conn.execute(text("UPDATE catalog_origins SET metadata_json=:meta WHERE source_kind='bookmarks' AND source_key=:key"), {'meta':json.dumps(metadata,ensure_ascii=False),'key':key})
+                metadata = json.loads(raw or '{}')
+                if metadata.get('thumbnail_ref') != route:
+                    metadata['thumbnail_ref'] = route
+                    conn.execute(text("UPDATE catalog_origins SET metadata_json=:meta WHERE source_kind='bookmarks' AND source_key=:key"), {'meta':json.dumps(metadata,ensure_ascii=False),'key':key})
         # Re-read references after remapping, so obsolete URL keys aren't kept.
         keep = set(conn.execute(text("SELECT thumbnail_media_id FROM resources WHERE thumbnail_media_id IS NOT NULL")).scalars())
         refs = list(conn.execute(text("SELECT thumbnail_ref FROM catalog_items WHERE thumbnail_ref IS NOT NULL")).scalars())

@@ -46,7 +46,7 @@ def video_metadata_context(catalog, item, query, targets):
             """), {'id': item_id, 'prefix': EAGLE_REFRESH_NOTE_PREFIX}).scalar())
     return {
         'groups': [
-            {'label': label, 'entries': groups[kind].items()}
+            {'kind': kind, 'label': label, 'entries': groups[kind].items()}
             for kind, label in (('person', '人物'), ('topic', '題材'), ('tag', '標籤'), ('eagle_folder', '資料夾'))
             if groups.get(kind)
         ],

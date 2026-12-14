@@ -145,7 +145,7 @@ class ReadingService:
         return album_page_path(item_id)+'?'+urlencode(pairs)+'#item-'+member_id
 
     def next_album(self,item_id,context,*,return_to=None):
-        if not context.target.startswith('collection:'):
+        if not context.target.startswith('collection:') or context.target.startswith('collection:series-'):
             return None
         books=ordered_rows(self.catalog,replace(context,media='album',item_type='',presentation='works',cursor=''))
         ids=[b['id'] for b in books]

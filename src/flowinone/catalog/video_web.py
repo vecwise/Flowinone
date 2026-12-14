@@ -7,11 +7,13 @@ from flask import abort, render_template, url_for
 from src.flowinone.web.detail_recommendations import browse_return, detail_query
 
 from .browse import CatalogService
+from .folders import eagle_folder_paths
 from .http import bp, _database
 from .presentation import visible_items
 from .query import CatalogQuery
 from .reading import ReadingService
-from .targets import BrowseTargetService
+from .series import series_navigation
+from .targets import BrowseTarget, BrowseTargetService
 from .video_durations import video_duration_label
 from .video_metadata import video_metadata_context
 from .video_playback import video_option, video_watch_url
@@ -45,6 +47,7 @@ def video_watch(item_id):
     targets = BrowseTargetService(database).for_item(
         item_id, sources=query.sources, eagle_allowed=catalog._eagle_allowed(), context=query,
     )
+    folder_ids = [BrowseTarget.parse(entry['target']).reference for entry in targets if entry['kind'] == 'eagle_folder']
     progress = None
     if option['source']:
         progress = {
@@ -58,5 +61,7 @@ def video_watch(item_id):
         'video_watch.html', title=f"{item['title']} · Flowinone",
         item=item, option=option, back_url=parent, related=related,
         video_metadata=video_metadata_context(catalog, item, visibility, targets),
+        eagle_paths=eagle_folder_paths(catalog, folder_ids, visibility),
+        series=series_navigation(catalog, item_id, visibility),
         media_reader=progress, duration_label=video_duration_label(item.get('duration_seconds')),
     )

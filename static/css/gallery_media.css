@@ -89,6 +89,7 @@ html[data-ui] .navigator-page .gallery-card[data-card-source="eagle"] h3 { order
 html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card-actions { opacity: 1; }
 .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card-actions > :is(.gallery-icon-button, .gallery-card-more) { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
 .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card:is(:hover, :focus-within, :has(.gallery-card-more[open])) .gallery-card-actions > :is(.gallery-icon-button, .gallery-card-more),
+.navigator-page:is(.video-browse, .album-index) .gallery-grid[data-gallery-view="grid"] .gallery-card-actions > .navigator-favorite,
 .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card-actions > .navigator-favorite[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
 .navigator-page .gallery-grid[data-gallery-view="grid"] :is(.gallery-icon-button, .gallery-card-more > summary.gallery-icon-button) { background: var(--fo-surface); border-color: var(--fo-border); color: var(--fo-muted-text); }
 .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-icon-button:is(:hover, :focus-visible) { color: var(--fo-primary); border-color: var(--fo-primary); }

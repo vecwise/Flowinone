@@ -24,7 +24,7 @@ CATALOG_FILTER_KEYS = frozenset({
 })
 CATALOG_SORTS = (
     "newest", "recently_added", "relevance", "title", "random",
-    "most_viewed", "recently_viewed", "favorites", "page_order", "website_views", "personalized",
+    "most_viewed", "recently_viewed", "favorites", "page_order", "series_order", "website_views", "personalized",
 )
 
 def _validate_filter_values(values):

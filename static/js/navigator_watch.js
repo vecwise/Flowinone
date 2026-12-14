@@ -41,7 +41,7 @@
         row.dataset.watchState = state;
         row.querySelector('[data-catalog-watch-state]').textContent = label;
         row.querySelector('[data-catalog-watch-detail]').textContent = sourceState.error
-          || (sourceState.observed_at ? `最後檢查：${sourceState.observed_at}` : detail);
+          || (sourceState.observed_at ? `最後記錄的檢查：${sourceState.observed_at}` : detail);
       });
     };
     const refresh = async () => {

@@ -25,6 +25,11 @@ DEFAULT_JOB_PRIORITIES = {
     "catalog_web_metrics": 70,
 }
 
+_CLAIMABLE = """(
+    (status IN ('pending','retry') AND run_after <= ?)
+    OR (status='running' AND lease_expires_at <= ?)
+)"""
+
 
 class JobQueue:
     """SQLite queue with idempotent keys, retry backoff, and expiring leases."""
@@ -120,19 +125,21 @@ class JobQueue:
             return []
         now = datetime.now(timezone.utc).replace(microsecond=0)
         now_text = now.isoformat()
+        with self.database.engine.connect() as conn:
+            if conn.exec_driver_sql(
+                f"SELECT 1 FROM processing_jobs WHERE {_CLAIMABLE} LIMIT 1",
+                (now_text, now_text),
+            ).scalar() is None:
+                return []
         lease_until = (now + timedelta(seconds=max(30, lease_seconds))).isoformat()
         with self.database.raw_write_connection() as raw:
             try:
                 cursor = raw.cursor()
                 cursor.execute("BEGIN IMMEDIATE")
                 rows = cursor.execute(
-                    """
+                    f"""
                     SELECT * FROM processing_jobs
-                    WHERE (
-                        status IN ('pending','retry') AND run_after <= ?
-                    ) OR (
-                        status='running' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
-                    )
+                    WHERE {_CLAIMABLE}
                     ORDER BY priority ASC, run_after ASC, created_at ASC
                     LIMIT ?
                     """,
@@ -143,14 +150,11 @@ class JobQueue:
                 for row in rows:
                     data = dict(zip(columns, row))
                     updated = cursor.execute(
-                        """
+                        f"""
                         UPDATE processing_jobs
                         SET status='running', lease_owner=?, lease_expires_at=?,
                             started_at=COALESCE(started_at, ?), updated_at=?
-                        WHERE id=? AND (
-                            (status IN ('pending','retry') AND run_after <= ?)
-                            OR (status='running' AND lease_expires_at <= ?)
-                        )
+                        WHERE id=? AND {_CLAIMABLE}
                         """,
                         (owner, lease_until, now_text, now_text, data["id"], now_text, now_text),
                     )

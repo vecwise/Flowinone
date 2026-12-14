@@ -1,8 +1,10 @@
 {% for group in video_metadata.groups %}
+{% if not eagle_paths or group.kind != 'eagle_folder' %}
 <div class="media-reading-group navigator-browse-group" aria-label="{{ group.label }}">
   <h2>{{ group.label }}</h2>
   <div class="gallery-tags">{% for label, href in group.entries %}<a href="{{ href|ui_href }}">{{ label }}</a>{% endfor %}</div>
 </div>
+{% endif %}
 {% endfor %}
 {% if video_metadata.facts %}
 <details class="media-reading-metadata">

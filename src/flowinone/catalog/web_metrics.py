@@ -113,7 +113,8 @@ def bind_origin(conn, origin_id, description='', url=''):
             (catalog_web_metrics.provenance='eagle_snapshot' AND excluded.observed_at IS NOT NULL
              AND (catalog_web_metrics.observed_at IS NULL OR excluded.observed_at>catalog_web_metrics.observed_at)))'''), params)
     conn.execute(text('''INSERT INTO catalog_metric_links VALUES(:id,:key)
-        ON CONFLICT(origin_id) DO UPDATE SET metric_key=excluded.metric_key'''), params)
+        ON CONFLICT(origin_id) DO UPDATE SET metric_key=excluded.metric_key
+        WHERE catalog_metric_links.metric_key IS NOT excluded.metric_key'''), params)
     return views is not None
 
 
@@ -122,14 +123,17 @@ def bind_album(conn, album_id):
     origin = conn.execute(text("SELECT id FROM catalog_origins WHERE catalog_item_id=:id AND source_kind='eagle' AND source_key LIKE 'folder:%'"), {'id': album_id}).scalar()
     if not origin:
         return
-    conn.execute(text('DELETE FROM catalog_metric_links WHERE origin_id=:id'), {'id': origin})
     key = conn.execute(text('''SELECT MIN(l.metric_key) FROM catalog_album_members am
         LEFT JOIN catalog_origins o ON o.catalog_item_id=am.member_id AND o.source_kind='eagle' AND o.stale=0
         LEFT JOIN catalog_metric_links l ON l.origin_id=o.id
         WHERE am.album_id=:id HAVING COUNT(*)>0 AND COUNT(*)=COUNT(l.metric_key)
             AND COUNT(DISTINCT l.metric_key)=1'''), {'id': album_id}).scalar()
     if key:
-        conn.execute(text('INSERT INTO catalog_metric_links VALUES(:id,:key)'), {'id': origin, 'key': key})
+        conn.execute(text('''INSERT INTO catalog_metric_links VALUES(:id,:key)
+            ON CONFLICT(origin_id) DO UPDATE SET metric_key=excluded.metric_key
+            WHERE catalog_metric_links.metric_key IS NOT excluded.metric_key'''), {'id': origin, 'key': key})
+    else:
+        conn.execute(text('DELETE FROM catalog_metric_links WHERE origin_id=:id'), {'id': origin})
 
 
 def metric_selection(query, eagle_allowed=True):

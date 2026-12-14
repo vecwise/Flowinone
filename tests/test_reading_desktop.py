@@ -14,6 +14,69 @@ from test_reading_progress import book_data
 
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
+def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui):
+    app, _, _, _, _, book, pages = book_data(albums)
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    first, second, third = [row['id'] for row in pages[:3]]
+    requests = []
+
+    def original(route):
+        item_id = urlsplit(route.request.url).path.split('/')[-2]
+        requests.append(item_id)
+        w, h, color = (800, 1200, '#31586a') if item_id == first else (1200, 800, '#8a6955')
+        route.fulfill(content_type='image/svg+xml', body=(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">'
+            f'<rect width="100%" height="100%" fill="{color}"/></svg>'
+        ))
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.route('**/catalog/items/*/image?*', original)
+            page.goto(f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit=2&shape=square')
+            first_card, second_card = [page.locator(f'#item-{item}') for item in (first, second)]
+            first_cover = first_card.locator('.gallery-card-media')
+            expect(first_cover).to_be_visible()
+            assert not requests
+            columns = page.locator('[data-gallery-columns-option="2"]')
+            columns.press('Enter')
+            for card, w, h in ((first_card, 800, 1200), (second_card, 1200, 800)):
+                image = card.locator('.album-image-inline img')
+                expect(card.locator('.gallery-card-media')).to_be_hidden()
+                expect(image).to_have_js_property('naturalWidth', w)
+                expect(image).to_be_visible()
+                bounds = image.bounding_box()
+                assert bounds['width'] == pytest.approx(card.bounding_box()['width'], abs=1)
+                assert bounds['width'] / bounds['height'] == pytest.approx(w / h, abs=.01)
+            assert first_card.bounding_box()['y'] == pytest.approx(second_card.bounding_box()['y'], abs=1)
+            assert first_card.bounding_box()['x'] < second_card.bounding_box()['x']
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                page.screenshot(path=str(Path(review) / f'album-two-columns-{width}.png'))
+
+            opener = first_card.locator('.album-image-inline')
+            opener.press('Enter')
+            viewer = page.get_by_role('dialog', name='圖集圖片')
+            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 1／100 張')
+            page.keyboard.press('Escape')
+            expect(opener).to_be_focused()
+
+            page.locator('[data-browse-next]').click()
+            expect(page.locator(f'#item-{third} .album-image-inline img')).to_have_attribute('src', re.compile(third))
+            page.locator('[data-gallery-columns-option="4"]').click()
+            expect(first_cover).to_be_visible()
+            expect(opener).to_be_hidden()
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
 def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui):
     app, _, _, _, _, book, pages = book_data(albums)
     server = make_server('127.0.0.1', 0, app, threaded=True)
@@ -51,6 +114,10 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
             expect(resume).to_have_count(0)
             assert first_cover.bounding_box()['y'] < 300
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            favorite = page.locator('.album-heading .favorite-button')
+            expect(favorite).to_have_attribute('aria-pressed', 'false')
+            favorite.click()
+            expect(favorite).to_have_attribute('aria-pressed', 'true')
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(review) / f'album-start-{width}.png'))
 
@@ -76,6 +143,9 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
             expect(page.locator('[data-reading-status]')).to_have_text('已保存第 2／100 頁')
 
             page.reload()
+            expect(favorite).to_have_attribute('aria-pressed', 'true')
+            favorite.press('Space')
+            expect(favorite).to_have_attribute('aria-pressed', 'false')
             resume.press('Enter')
             expect(position).to_have_text('第 2／100 張')
             page.keyboard.press('Escape')

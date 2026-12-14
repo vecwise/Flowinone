@@ -1,0 +1,22 @@
+{% if series %}
+<section class="series-navigation" aria-labelledby="series-navigation-title">
+  <div class="series-navigation-heading">
+    <h2 id="series-navigation-title"><a href="{{ series.collection_url|ui_href }}">{{ series.label }}</a></h2>
+    {% if series.previous or series.next %}
+    <nav aria-label="前後集" class="series-navigation-steps">
+      {% if series.previous %}<a class="action-button" href="{{ series.previous.url|ui_href }}" data-series-step="previous">上一集 <span>{{ series.previous.episode }}</span></a>{% endif %}
+      {% if series.next %}<a class="action-button" href="{{ series.next.url|ui_href }}" data-series-step="next">下一集 <span>{{ series.next.episode }}</span></a>{% endif %}
+    </nav>
+    {% endif %}
+  </div>
+  <ol class="series-navigation-episodes" aria-label="同系列作品" role="list">
+    {% for entry in series.entries %}
+    <li>{% if entry.id == series.current %}
+      <span class="series-navigation-current" aria-current="page"><span>{{ entry.episode }}</span><span>{{ entry.title }}</span></span>
+    {% else %}
+      <a href="{{ entry.url|ui_href }}"><span>{{ entry.episode }}</span><span>{{ entry.title }}</span></a>
+    {% endif %}</li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}

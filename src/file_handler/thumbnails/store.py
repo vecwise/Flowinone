@@ -244,6 +244,11 @@ class ThumbnailStore:
                     sub_type=excluded.sub_type,
                     metadata=excluded.metadata,
                     updated_at=excluded.updated_at
+                WHERE media_items.original_url IS NOT excluded.original_url
+                   OR media_items.canonical_url IS NOT excluded.canonical_url
+                   OR media_items.title IS NOT excluded.title
+                   OR media_items.sub_type IS NOT excluded.sub_type
+                   OR media_items.metadata IS NOT excluded.metadata
                 """,
                 (media_id, url, canonical_url, title, provider, metadata_json, status, now),
             )
@@ -304,16 +309,16 @@ class ThumbnailStore:
                 if expiry is None or expiry > _utcnow():
                     return False
             if existing and force and existing["status"] == "queued":
-                conn.execute("UPDATE thumbnail_jobs SET priority=MIN(priority,?),updated_at=? WHERE media_id=?",
-                             (priority, now, media_id))
+                conn.execute("UPDATE thumbnail_jobs SET priority=?,updated_at=? WHERE media_id=? AND priority>?",
+                             (priority, now, media_id, priority))
                 return False
             if existing and not force:
                 status = str(existing["status"])
                 if status == "paused":
                     return False
                 conn.execute(
-                    "UPDATE thumbnail_jobs SET priority=MIN(priority, ?), updated_at=? WHERE media_id=?",
-                    (priority, now, media_id),
+                    "UPDATE thumbnail_jobs SET priority=?, updated_at=? WHERE media_id=? AND priority>?",
+                    (priority, now, media_id, priority),
                 )
                 if status in {"queued", "retry", "processing"}:
                     conn.commit()
@@ -358,6 +363,8 @@ class ThumbnailStore:
         lease_seconds: int = 90,
         domain_filter: Optional[str] = None,
         media_ids: Optional[Iterable[str]] = None,
+        *,
+        connection: sqlite3.Connection | None = None,
     ) -> list[dict]:
         if limit <= 0:
             return []
@@ -381,17 +388,22 @@ class ThumbnailStore:
             parameters.append(json.dumps(sorted(excluded)))
         extra = " AND " + " AND ".join(filters) if filters else ""
 
-        conn = self.connect()
+        claimable = """(
+            (status IN ('queued', 'retry', 'paused') AND next_attempt_at <= ?)
+            OR (status='processing' AND lease_expires_at <= ?)
+        )"""
+        conn = connection if connection is not None else self.connect()
         try:
+            if conn.execute(
+                f"SELECT 1 FROM thumbnail_jobs WHERE {claimable}{extra} LIMIT 1",
+                parameters,
+            ).fetchone() is None:
+                return []
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                """
+                f"""
                 SELECT * FROM thumbnail_jobs
-                WHERE (
-                    (status IN ('queued', 'retry', 'paused') AND next_attempt_at <= ?)
-                    OR (status='processing' AND lease_expires_at <= ?)
-                )
-                """ + extra + """
+                WHERE {claimable}{extra}
                 ORDER BY priority ASC, next_attempt_at ASC, created_at ASC
                 LIMIT 100
                 """,
@@ -405,13 +417,10 @@ class ThumbnailStore:
                 if domain in chosen_domains:
                     continue
                 cursor = conn.execute(
-                    """
+                    f"""
                     UPDATE thumbnail_jobs
                     SET status='processing', lease_owner=?, lease_expires_at=?, updated_at=?
-                    WHERE media_id=? AND (
-                        (status IN ('queued', 'retry', 'paused') AND next_attempt_at <= ?)
-                        OR (status='processing' AND lease_expires_at <= ?)
-                    )
+                    WHERE media_id=? AND {claimable}
                     """,
                     (owner, lease_until, now_text, row["media_id"], now_text, now_text),
                 )
@@ -427,8 +436,12 @@ class ThumbnailStore:
                 if len(claimed) >= limit:
                     break
             conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         finally:
-            conn.close()
+            if connection is None:
+                conn.close()
         return claimed
 
     def record_thumbnail(

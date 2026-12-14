@@ -9,10 +9,13 @@ from sqlalchemy import text
 
 from .albums import album_detail_link
 from .discovery import DiscoveryService
+from .folders import eagle_folder_paths
 from .presentation import visible_items
 from .query import CatalogQuery
 from .query_params import query_pairs
+from .series import series_navigation
 from .site_domains import site_domain_from_url
+from .targets import BrowseTarget
 
 EDITABLE_FIELDS = ('people', 'topics')
 RECOMMENDATION_LIMIT = 14
@@ -152,8 +155,13 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
         next_card = {**next_book, 'album_detail_uri': next_book['launch_uri'],
                      'recommendation_reason': '同主題下一本', 'continue_collection': True}
         related = [card for card in related if card['id'] != next_book['id']]
+    eagle_paths = []
+    if item.get('is_eagle_album'):
+        folder = BrowseTarget.parse(query.target)
+        eagle_paths = eagle_folder_paths(service, [folder.reference], scope)
     return {'item': item, 'metadata': _metadata(item, search, domain), 'search_url': _browse_url(search),
-            'back': back, 'external': external,
+            'back': back, 'external': external, 'eagle_paths': eagle_paths,
+            'series': series_navigation(service, item['id'], scope),
             'related': related, 'related_sections': sections, 'next_card': next_card}
 
 

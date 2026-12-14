@@ -32,9 +32,9 @@ def write_user_action(conn, item_id, action, *, now, value=None, session_id=None
 
 
 @contextmanager
-def user_state_transaction(database):
+def user_state_transaction(database, *, activity_only=False):
     """Commit personal changes and their browse revision together."""
     from .browse import CatalogService
     with database.write_transaction() as conn:
         yield conn
-        CatalogService.mark_browse_data_changed(database, connection=conn)
+        CatalogService.mark_browse_data_changed(database, connection=conn, activity_only=activity_only)

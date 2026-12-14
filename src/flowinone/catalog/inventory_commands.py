@@ -18,7 +18,7 @@ def apply_inventory_action(database, item_ids, action):
     params = {f"id_{index}": value for index, value in enumerate(ids)}
     placeholders = ",".join(f":{key}" for key in params)
     now = utc_now_text()
-    with user_state_transaction(database) as conn:
+    with user_state_transaction(database, activity_only=action in {"favorite", "unfavorite"}) as conn:
         # Acquire the SQLite writer reservation before validating; source sync
         # in another process must not change eligibility between read and write.
         conn.exec_driver_sql("BEGIN IMMEDIATE")

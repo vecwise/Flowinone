@@ -1,11 +1,10 @@
-"""Conservative browse categories; source types and stored records stay intact.
-
-Only content URL patterns qualify, never a site's home, search or topic page.
-The same patterns drive SQL filtering (before pagination) and card labels.
-"""
+"""Resolve browse media categories for indexed and unindexed records."""
 
 import re
 from functools import lru_cache
+from hashlib import sha256
+
+from sqlalchemy import text
 
 from src.file_handler.thumbnails.extensions import local_media_url_rules
 
@@ -69,18 +68,59 @@ def media_override_sql():
     return "(SELECT r.decision FROM catalog_media_reviews r WHERE r.catalog_item_id=i.id AND r.original_url=i.original_url)"
 
 
-def media_category_sql(*, reviewed=False):
-    """Share card rules; Catalog queries include decisions with reviewed=True.
-
-    The default also supports standalone URL-rule checks without Catalog tables.
-    """
+def _classification_sql(patterns, *, reviewed):
     cases = ["WHEN i.item_type='image' THEN 'image'", "WHEN i.item_type='video' THEN 'video'",
              "WHEN i.item_type IN ('album','comic','manga','image_gallery') THEN 'album'"]
     if reviewed:
         override = media_override_sql()
         cases.append(f"WHEN {override} IS NOT NULL THEN {override}")
-    for category, patterns in _category_patterns():
-        matches = " OR ".join("lower(i.original_url) LIKE '" + pattern.replace("'", "''") + "' ESCAPE '\\'" for pattern in patterns)
+    for category, category_patterns in patterns:
+        matches = " OR ".join("lower(i.original_url) LIKE '" + pattern.replace("'", "''") + "' ESCAPE '\\'" for pattern in category_patterns)
         if matches:
             cases.append(f"WHEN ({matches}) THEN '{category}'")
     return "CASE " + " ".join(cases) + " ELSE 'page' END"
+
+
+def media_category_sql(*, reviewed=False):
+    """Use the saved category in Catalog queries and evaluate standalone URLs directly."""
+    if reviewed:
+        return 'i.media_category'
+    return _classification_sql(_category_patterns(), reviewed=False)
+
+
+@lru_cache(maxsize=8)
+def _write_policy(patterns):
+    expression = _classification_sql(patterns, reviewed=True)
+    return expression, sha256(expression.encode()).hexdigest()
+
+
+def media_classification_sql():
+    """Write-time classifier, including any applicable manual decision."""
+    return _write_policy(tuple(_category_patterns()))[0]
+
+
+def refresh_media_categories(conn):
+    """Publish effective categories in the same transaction as their inputs."""
+    expression, signature = _write_policy(tuple(_category_patterns()))
+    previous = conn.exec_driver_sql(
+        "SELECT json_extract(metadata_json,'$.signature') FROM runtime_state WHERE component='catalog_media_policy'"
+    ).scalar()
+    policy_changed = previous != signature
+    if not policy_changed and not conn.exec_driver_sql('SELECT 1 FROM catalog_media_dirty LIMIT 1').scalar():
+        return False
+
+    scope = '' if policy_changed else 'WHERE i.id IN (SELECT item_id FROM catalog_media_dirty)'
+    conn.exec_driver_sql(f'''WITH classified AS MATERIALIZED (
+        SELECT i.id, ({expression}) AS category FROM catalog_items i {scope}
+    )
+    UPDATE catalog_items AS item SET media_category=classified.category
+    FROM classified WHERE item.id=classified.id AND item.media_category<>classified.category''')
+    changed = bool(conn.exec_driver_sql('SELECT changes()').scalar())
+    conn.exec_driver_sql('DELETE FROM catalog_media_dirty')
+    if policy_changed:
+        conn.execute(text("""INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
+            VALUES('catalog_media_policy',strftime('%Y-%m-%dT%H:%M:%fZ','now'),json_object('signature',:signature))
+            ON CONFLICT(component) DO UPDATE SET
+            heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json"""),
+            {'signature': signature})
+    return changed or policy_changed

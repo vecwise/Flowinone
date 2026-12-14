@@ -232,8 +232,8 @@ class BrowseTargetService:
                                       names.get(folder_id, folder_id), sources, context=context) for folder_id in folder_ids)
         unique={}
         for entry in entries:
-            kind='tag' if entry['kind']=='tag' else 'people'
-            key=(entry['kind'],entry['label']) if aliases.known(kind,entry['label']) else (entry['kind'],entry['target'])
+            kind = {'tag': 'tag', 'person': 'people'}.get(entry['kind'])
+            key = (entry['kind'], entry['label'] if kind and aliases.known(kind, entry['label']) else entry['target'])
             unique.setdefault(key,entry)
         return list(unique.values())
 

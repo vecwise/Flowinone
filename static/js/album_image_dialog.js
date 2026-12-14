@@ -33,12 +33,14 @@
     return document.getElementById(`item-${id}`);
   }
 
-  function thumbnail(id) {
-    const selector = gallery.dataset.galleryView === 'list' ? '.album-image-inline' : '.gallery-card-media[data-album-image]';
-    return card(id)?.querySelector(selector);
+  function imageButton(id) {
+    const item = card(id);
+    const inline = item?.querySelector('.album-image-inline');
+    if (inline?.getClientRects().length) return inline;
+    return item?.querySelector('.gallery-card-media[data-album-image]');
   }
 
-  function focusThumbnail(button) {
+  function focusImageButton(button) {
     button.focus({preventScroll: true});
     button.scrollIntoView({block: 'nearest'});
   }
@@ -185,9 +187,9 @@
     displayedImage = displayedId = currentId = null;
     images.clear();
     message('');
-    const button = lastId && thumbnail(lastId);
+    const button = lastId && imageButton(lastId);
     if (button) {
-      focusThumbnail(button);
+      focusImageButton(button);
     } else if (lastId && dialog.dataset.focusUrl) {
       const target = new URL(dialog.dataset.focusUrl, window.location.href);
       target.searchParams.set('focus_thumbnail', lastId);
@@ -207,7 +209,7 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     const url = new URL(window.location.href);
-    const resumed = config?.resume_page && thumbnail(config.resume_page);
+    const resumed = config?.resume_page && imageButton(config.resume_page);
     if (!resumed) return;
     if (url.searchParams.get('open_viewer') === '1') {
       url.searchParams.delete('open_viewer');
@@ -216,7 +218,7 @@
     } else if (url.searchParams.get('focus_thumbnail') === '1') {
       url.searchParams.delete('focus_thumbnail');
       window.history.replaceState(window.history.state, '', url);
-      window.addEventListener('load', () => requestAnimationFrame(() => focusThumbnail(resumed)), {once: true});
+      window.addEventListener('load', () => requestAnimationFrame(() => focusImageButton(resumed)), {once: true});
     }
   }, {once: true});
 })();

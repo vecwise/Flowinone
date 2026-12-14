@@ -175,16 +175,27 @@ def render_media_detail(**context):
         context['related_items'] = modes.filter_records(context.get('related_items') or [], origin[0], current_mode())
     targets = detail_browse_targets(*origin) if origin else []
     if origin:
+        from src.flowinone.catalog.reading import ReadingService
         from src.flowinone.catalog.reading_web import media_reader
-        context['media_reader']=media_reader(origin)
-        if context['media_kind'] == 'video' and context['media_reader']:
-            from src.flowinone.catalog.browse import CatalogService
+        reading = ReadingService(request_database())
+        reader = context['media_reader'] = media_reader(origin)
+        item_id = (reader.get('member_id') or reader['item_id']) if reader else reading.for_origin(*origin)
+        item = None
+        if item_id:
+            try:
+                item = reading.catalog.get(item_id)
+            except LookupError:
+                pass
+        context['favorite_item'] = item
+        if context['media_kind'] == 'video' and item:
+            from src.flowinone.catalog.series import series_navigation
             from src.flowinone.catalog.video_metadata import video_metadata_context
             from .detail_recommendations import detail_query
 
-            catalog = CatalogService(request_database())
-            item = catalog.get(context['media_reader']['item_id'])
-            context['video_metadata'] = video_metadata_context(catalog, item, detail_query(), targets)
+            query = detail_query()
+            context['series'] = series_navigation(reading.catalog, item_id, query)
+            if reader:
+                context['video_metadata'] = video_metadata_context(reading.catalog, item, query, targets)
     from .image_viewer import image_viewer_context
     context['image_viewer'] = image_viewer_context(origin, context['media_kind'])
     context.setdefault("title", f"{metadata.get('name') or media.get('name') or '項目詳情'} · Flowinone")

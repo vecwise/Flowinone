@@ -57,6 +57,12 @@ def get_collection(key: str, database=None) -> Collection:
             from src.flowinone.web.database import request_database
             database = request_database()
         return SmartCollectionService(database).get(key)
+    if key.startswith('series-'):
+        from .series import SeriesService
+        if database is None:
+            from src.flowinone.web.database import request_database
+            database = request_database()
+        return SeriesService(database).get_collection(key)
     raise LookupError("找不到這個 Collection。")
 
 
@@ -72,6 +78,9 @@ def collection_predicate(key: str, *, sources, eagle_allowed: bool, archive="act
     'resume' does not admit 'resumed'. Folder matches use selected, active
     origins only. Bare 'CV' is intentionally ambiguous and is not a rule.
     """
+    if key.startswith('series-'):
+        return ("i.id IN (SELECT catalog_item_id FROM catalog_series_members WHERE series_id=:series_id)",
+                {'series_id': key})
     try:
         collection = get_collection(key, database)
     except LookupError:

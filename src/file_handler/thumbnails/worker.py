@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -97,9 +98,14 @@ class ThumbnailWorker:
         completed = 0
         futures: dict[Future, dict] = {}
         active_domains: set[str] = set()
-        last_lease_refresh = 0.0
+        last_lease_refresh = time.monotonic()
 
-        with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="flowinone-thumb") as executor:
+        # Reuse the polling connection so SQLite does not recreate WAL sidecars
+        # every time an idle poll closes the last connection to cache.db.
+        with (
+            closing(self.store.connect()) as claim_connection,
+            ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="flowinone-thumb") as executor,
+        ):
             while not self.stop_event.is_set():
                 for future, job in list(futures.items()):
                     if not future.done():
@@ -133,6 +139,7 @@ class ThumbnailWorker:
                     active_domains,
                     domain_filter=self.domain_filter,
                     media_ids=self.media_ids,
+                    connection=claim_connection,
                 ) if slots > 0 else []
                 for job in claimed:
                     active_domains.add(str(job["domain"]))

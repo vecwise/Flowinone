@@ -60,25 +60,27 @@ class CollectionCandidateService:
         return (key, revision, BrowseTargetService(self.database).eagle_library())
 
     def list(self, mode):
+        from dataclasses import asdict
+        from .home_cache import load, store, is_publishing
+
         mode = normalize_mode(mode)
         context = self.context(mode)
         with _LOCK:
             cached = _CACHE.setdefault(self.database, {})
             if context not in cached:
-                from .home_cache import load
                 saved = load(self.database, 'candidates', context)
                 values = (tuple(Candidate(Collection(**{**row['collection'],'terms':tuple(row['collection']['terms'])}),
                     row['kind'],row['reason'],frozenset(row['seed_ids'])) for row in saved)
                     if saved is not None else self._build(mode))
                 if len(cached) >= 6:
                     cached.clear()
-                cached[context] = values
-            from dataclasses import asdict
-            from .home_cache import store, is_publishing
-            if is_publishing():
+                cached[context] = values, saved is None
+            values, needs_publish = cached[context]
+            if needs_publish and is_publishing():
                 store(self.database,'candidates',context,[{'collection':asdict(c.collection),'kind':c.kind,
-                    'reason':c.reason,'seed_ids':sorted(c.seed_ids)} for c in cached[context]])
-            return cached[context]
+                    'reason':c.reason,'seed_ids':sorted(c.seed_ids)} for c in values])
+                cached[context] = values, False
+            return values
 
     def get(self, key):
         match = re.fullmatch(r'auto-(non-h|h|music)-[0-9a-f]{24}', key)

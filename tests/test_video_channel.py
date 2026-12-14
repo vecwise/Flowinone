@@ -72,8 +72,13 @@ def channel_library(tmp_path, monkeypatch, request):
                         item_type=kind, title=f'Reference {key}', original_url=url if source in ('bookmarks', 'resources') else '',
                         detail_uri=detail, tags=((mode, source), ('shared', source),
                                                 ('channel-topic' if category == channel else 'other-topic', source)),
-                        metadata={'folder_path': f'Bookmarks Bar / {folder}', 'folders': [folder.lower()]},
+                        metadata={'folder_path': f'Bookmarks Bar / {folder}' +
+                                  (' / hin' if (source, mode) == ('bookmarks', 'h') else ''),
+                                  'folders': [folder.lower()]},
                         thumbnail_ref='/static/collection_non_h.svg', duration_seconds=60)
+    from src.flowinone.catalog.classification import ClassificationService
+    for category in ('video', 'image', 'album', 'page'):
+        ClassificationService(db).update(ids[f'bookmarks-music-{category}'], {'browse_mode': ['music']})
     catalog = CatalogService(db)
     for key, item_id in ids.items():
         if key.startswith('local-'):
@@ -202,6 +207,7 @@ def test_eagle_refresh_metadata_links_and_404_notes_on_video_details(channel_lib
     back = urlencode({'return_to': '/navigator/?channel=video&mode=non-h&source=eagle&q=Reference&tags=shared'})
     for path in (f'/watch/{item_id}/', f'/EAGLE_video/{source_key}/'):
         detail = soup(client, path + '?' + back)
+        assert detail.select_one('.media-reading-actions .favorite-button')['data-favorite-url'] == f'/api/catalog/items/{item_id}/events'
         assert 'Field work' in detail.select_one('.media-reading-metadata dl').get_text()
         for group, label, key, value in (
             ('人物', 'Alex Lee', 'attribute', 'people=Alex Lee'),

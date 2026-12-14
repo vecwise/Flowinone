@@ -88,6 +88,7 @@ def test_sequence_endpoint_source_cookie_and_reader_context(image_library):
     client = app.test_client()
     root = '/navigator/?q=Design&tags=landscape&source=eagle&sort=title&reverse=1&seed=19'
     page = BeautifulSoup(client.get('/EAGLE_image/page-02/', query_string={'return_to': root}).data, 'html.parser')
+    assert page.select_one('.media-reading-actions .favorite-button')['data-favorite-url'] == f'/api/catalog/items/{ids["page-02"]}/events'
     context = json.loads(page.select_one('[data-image-viewer]')['data-image-viewer'])
     assert context['return_to'] == root
     response = client.get(context['sequence_url'])

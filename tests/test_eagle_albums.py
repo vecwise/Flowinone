@@ -3,19 +3,24 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
+from threading import Thread
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import pytest
 from sqlalchemy import text
+from werkzeug.serving import make_server
 
 from run import create_app
 from src.eagle_api.models import EaglePage
 from src.flowinone.catalog import eagle_sync, eagle_library
+from src.flowinone.catalog.albums import album_source_key
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.eagle_library import EagleLibraryService
 from src.flowinone.catalog.query import CatalogQuery
+from src.flowinone.catalog.reading import ReadingService
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
 from src.flowinone.web.browse_sources import COOKIE_NAME
@@ -498,6 +503,86 @@ def test_folder_snapshot_keeps_names_descriptions_and_parent_identity(monkeypatc
     assert signature == hashlib.sha256(b"tree").hexdigest()
     assert folders["work"] == {"name": TITLE, "parent_id": "parent", "description": "說明"}
     assert eagle_integration.get_eagle_catalog_folders()[1]["work"] == TITLE
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
+def test_eagle_folder_paths_open_readers_and_source_folders(albums, monkeypatch, width, ui):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, client, db, sync, catalog, _source, folders, items, signature, _calls = albums
+    folders['videos']['name'] = folders['child']['name']
+    next(item for item in items if item['id'] == 'video')['folders'] = ['child', 'videos']
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+    reader = ReadingService(db)
+    video_id = reader.for_origin('eagle', 'video')
+    child_id = reader.for_origin('eagle', album_source_key(signature, 'child'))
+    parent_album_path = f"/albums/{album(catalog)['id']}/"
+    child_album_path = f'/albums/{child_id}/'
+
+    def source_folder(folder_id, **_):
+        return {'name': folders[folder_id]['name'], 'category': 'folder', 'path': f'/EAGLE_folder/{folder_id}/'}, []
+
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_images_by_folderid', source_folder)
+    monkeypatch.setattr('src.flowinone.web.eagle.get_subfolders_info', lambda _: [])
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_video_details', lambda _: (
+        {'name': 'video', 'category': 'eagle-video',
+         'folders': [{'id': 'child'}, {'id': 'videos'}]},
+        {'name': 'video', 'source_url': '/serve_video/clip.mp4'},
+    ))
+    legacy = client.get(f'/EAGLE_video/video/?mode=non-h&ui={ui}')
+    assert legacy.status_code == 200
+    legacy_paths = BeautifulSoup(legacy.data, 'html.parser').select('.eagle-folder-paths ol')
+    assert [[a.get_text() for a in path.select('a')] for path in legacy_paths] == [
+        ['Eagle', '分類', TITLE, '另一章'], ['Eagle', '另一章'],
+    ]
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            base = f'http://127.0.0.1:{server.server_port}'
+            watch = f'{base}/watch/{video_id}/?source=eagle&mode=non-h&ui={ui}'
+            assert page.goto(watch).ok
+            paths = page.get_by_role('navigation', name='Eagle 資料夾路徑').locator('ol')
+            assert paths.count() == 2
+            first, second = (paths.nth(i).get_by_role('link') for i in range(2))
+            assert first.all_text_contents() == ['Eagle', '分類', TITLE, '另一章']
+            assert second.all_text_contents() == ['Eagle', '另一章']
+            root = urlsplit(first.first.get_attribute('href'))
+            assert root.path == '/EAGLE_folders/'
+            assert parse_qs(root.query) == {'mode': ['non-h'], 'ui': [ui]}
+            if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                paths.nth(1).scroll_into_view_if_needed()
+                page.screenshot(path=str(Path(review) / f'eagle-video-paths-{width}.png'))
+
+            first.nth(2).focus()
+            page.keyboard.press('Tab')
+            playwright.expect(first.last).to_be_focused()
+            page.keyboard.press('Enter')
+            page.wait_for_url(f'**{child_album_path}**')
+            album_paths = page.get_by_role('navigation', name='Eagle 資料夾路徑')
+            links = album_paths.get_by_role('link')
+            assert links.all_text_contents() == ['Eagle', '分類', TITLE, '另一章']
+            playwright.expect(links.last).to_have_attribute('aria-current', 'page')
+            if review:
+                page.screenshot(path=str(Path(review) / f'eagle-album-paths-{width}.png'))
+            album_paths.get_by_role('link', name=TITLE, exact=True).click()
+            page.wait_for_url(f'**{parent_album_path}**')
+            playwright.expect(page.locator('#album-title')).to_have_text(TITLE)
+            album_paths.get_by_role('link', name='分類', exact=True).click()
+            page.wait_for_url('**/EAGLE_folder/parent/**')
+            playwright.expect(page.get_by_role('heading', name='分類', exact=True)).to_be_visible()
+
+            assert page.goto(watch).ok
+            second.last.click()
+            page.wait_for_url('**/EAGLE_folder/videos/**')
+            playwright.expect(page.get_by_role('heading', name='另一章', exact=True)).to_be_visible()
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
 
 
 def test_album_member_new_tab_link_preserves_the_album_and_outer_search(albums):

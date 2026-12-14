@@ -2,6 +2,7 @@
 
 import json
 import logging
+import sqlite3
 import threading
 from types import SimpleNamespace
 
@@ -102,6 +103,27 @@ def test_permission_denied_keeps_worker_alive_and_processes_existing_jobs(chrome
     assert not thread.is_alive()
     assert errors == []
     assert worker.store.acquire_runtime_lease("thumbnail-worker", "test:next-worker")
+
+
+def test_idle_polls_reuse_and_close_the_claim_connection(chrome_worker, monkeypatch):
+    worker, _ = chrome_worker
+    connections = []
+    claim = worker.store.claim_jobs
+
+    def track_claim(*args, **kwargs):
+        connections.append(kwargs.get("connection"))
+        if len(connections) == 2:
+            worker.stop()
+        return claim(*args, **kwargs)
+
+    monkeypatch.setattr(worker, "_scan_chrome_bookmarks_if_changed", lambda: None)
+    monkeypatch.setattr(worker.store, "claim_jobs", track_claim)
+    worker.run_forever()
+
+    first, second = connections
+    assert first is not None and first is second
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        first.execute("SELECT 1")
 
 
 def test_scan_does_not_create_cache_for_non_web_bookmarks(chrome_worker):

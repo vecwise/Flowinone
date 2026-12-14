@@ -47,6 +47,18 @@
 .album-reading .gallery-results-heading h2 { font-size: 1rem; }
 .album-reading .catalog-result-options .catalog-sort { flex-wrap: wrap; }
 .album-reading .catalog-toolbar { margin-bottom: 10px; }
+.album-reading [data-gallery-view="grid"][data-gallery-columns="2"] .gallery-card:has(.album-image-inline) > .gallery-card-media {
+  display: none;
+}
+.album-reading [data-gallery-view="grid"][data-gallery-columns="2"] .gallery-continuous-media:has(.album-image-inline) {
+  display: block;
+}
+.album-reading [data-gallery-view="grid"][data-gallery-columns="2"] .album-image-inline img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
 .album-external { display: grid; justify-items: start; gap: 12px; }
 .album-external img { max-width: min(100%, 420px); max-height: 480px; object-fit: contain; }
 

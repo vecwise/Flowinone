@@ -237,10 +237,10 @@ def build_detail_actions(media_kind: str, metadata: dict | None) -> list[dict]:
     return actions
 
 
-def compute_feature_flags() -> dict[str, bool]:
+def compute_feature_flags(*, probe_eagle=True) -> dict[str, bool]:
     chrome_available = has_chrome_bookmarks()
     return {
-        "eagle": is_eagle_available(),
+        "eagle": probe_eagle and is_eagle_available(),
         "chrome": chrome_available,
         "youtube": chrome_available,
         "db": has_db_main(),

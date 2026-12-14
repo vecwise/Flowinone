@@ -1,15 +1,23 @@
 (() => {
   'use strict';
 
-  const timeline = document.querySelector('[data-video-timeline]');
-  if (!timeline) return;
+  const controls = document.querySelector('[data-video-controls]');
+  if (!controls) return;
 
-  const video = document.querySelector('.video-watch-stage > video');
+  const stage = controls.parentElement;
+  const video = stage.querySelector('video');
+  const seekFeedback = stage.querySelector('[data-video-seek-feedback]');
+  const timeline = controls.querySelector('[data-video-timeline]');
   const slider = timeline.querySelector('input');
   const tooltip = timeline.querySelector('[data-timeline-tooltip]');
   const timeLabel = tooltip.querySelector('time');
   const canvas = tooltip.querySelector('canvas');
   const context = canvas.getContext('2d');
+  const play = controls.querySelector('[data-video-play-toggle]');
+  const mute = controls.querySelector('[data-video-mute-toggle]');
+  const volume = controls.querySelector('.video-player-volume');
+  const fullscreen = controls.querySelector('[data-video-fullscreen-toggle]');
+  const playbackTime = controls.querySelector('[data-video-time]');
   const clock = (seconds) => {
     const whole = Math.floor(seconds);
     const minutes = Math.floor(whole / 60);
@@ -19,24 +27,86 @@
   };
 
   let sampler, requested, rendered, timer, pointerTime;
+  let seekFeedbackTimer;
+  let controlsIdleTimer;
+  let seekTotal = 0;
   let keyboard = false;
   let unavailable = !context;
+  let lastAudibleVolume = video.volume || 1;
 
   function sync() {
-    const duration = video.duration;
+    const { currentTime, duration } = video;
     const enabled = Number.isFinite(duration) && duration > 0;
+    const elapsed = clock(currentTime);
+    playbackTime.textContent = `${elapsed} / ${enabled ? clock(duration) : '–:––'}`;
+    slider.disabled = !enabled;
     if (enabled) {
       slider.max = duration;
-      slider.value = video.currentTime;
-      slider.setAttribute('aria-valuetext', `${clock(video.currentTime)} ／ ${clock(duration)}`);
-    }
-    slider.disabled = !enabled;
-    timeline.hidden = !enabled;
-    if (!enabled) {
+      slider.value = currentTime;
+      slider.style.setProperty('--played', `${100 * currentTime / duration}%`);
+      slider.setAttribute('aria-valuetext', `${elapsed} ／ ${clock(duration)}`);
+    } else {
+      slider.style.removeProperty('--played');
+      slider.removeAttribute('aria-valuetext');
       pointerTime = undefined;
       keyboard = false;
       hide();
+      clearSeekFeedback();
     }
+  }
+
+  function showControls() {
+    clearTimeout(controlsIdleTimer);
+    stage.removeAttribute('data-controls-idle');
+    if (!video.paused && !video.ended && !video.error) {
+      controlsIdleTimer = setTimeout(() => stage.setAttribute('data-controls-idle', ''), 3000);
+    }
+  }
+
+  function syncPlay() {
+    const paused = video.paused || video.ended;
+    const label = paused ? '播放' : '暫停';
+    play.setAttribute('aria-label', label);
+    play.title = `${label} (K／空白鍵)`;
+    play.querySelector('[data-play-icon]').toggleAttribute('hidden', !paused);
+    play.querySelector('[data-pause-icon]').toggleAttribute('hidden', paused);
+    showControls();
+  }
+
+  function togglePlay() {
+    if (video.paused || video.ended) void video.play().catch(syncPlay);
+    else video.pause();
+  }
+
+  function syncVolume() {
+    if (video.volume > 0) lastAudibleVolume = video.volume;
+    const silent = video.muted || video.volume === 0;
+    const label = silent ? '取消靜音' : '靜音';
+    volume.value = silent ? 0 : video.volume;
+    mute.setAttribute('aria-label', label);
+    mute.title = label;
+    mute.querySelector('[data-sound-icon]').toggleAttribute('hidden', silent);
+    mute.querySelector('[data-muted-icon]').toggleAttribute('hidden', !silent);
+  }
+
+  function setVolume(value) {
+    video.volume = value;
+    video.muted = false;
+    syncVolume();
+  }
+
+  function syncFullscreen() {
+    const expanded = document.fullscreenElement === stage;
+    const label = expanded ? '離開全螢幕' : '全螢幕';
+    fullscreen.setAttribute('aria-label', label);
+    fullscreen.title = `${label} (F)`;
+    fullscreen.querySelector('[data-expand-icon]').toggleAttribute('hidden', expanded);
+    fullscreen.querySelector('[data-collapse-icon]').toggleAttribute('hidden', !expanded);
+  }
+
+  function toggleFullscreen() {
+    const change = document.fullscreenElement === stage ? document.exitFullscreen() : stage.requestFullscreen();
+    void change.catch(syncFullscreen);
   }
 
   function sample() {
@@ -99,7 +169,25 @@
     tooltip.hidden = true;
   }
 
+  function clearSeekFeedback() {
+    clearTimeout(seekFeedbackTimer);
+    seekTotal = 0;
+    seekFeedback.textContent = '';
+  }
+
+  function showSeekFeedback(delta) {
+    if (!delta) return;
+    seekTotal = Math.sign(seekTotal) === Math.sign(delta) ? seekTotal + delta : delta;
+    const forward = seekTotal > 0;
+    const seconds = Number(Math.abs(seekTotal).toFixed(1)) || '<0.1';
+    seekFeedback.dataset.direction = forward ? 'forward' : 'backward';
+    seekFeedback.textContent = `${forward ? '+' : '−'}${seconds} 秒`;
+    clearTimeout(seekFeedbackTimer);
+    seekFeedbackTimer = setTimeout(clearSeekFeedback, 800);
+  }
+
   slider.addEventListener('pointermove', (event) => {
+    if (slider.disabled) return;
     const track = slider.getBoundingClientRect();
     const fraction = Math.max(0, Math.min(1, (event.clientX - track.left) / track.width));
     pointerTime = fraction * video.duration;
@@ -119,31 +207,109 @@
     if (pointerTime === undefined) hide();
   });
   slider.addEventListener('input', () => {
+    clearSeekFeedback();
     video.currentTime = slider.valueAsNumber;
     sync();
     show(video.currentTime);
   });
-  slider.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
+  const seekSteps = { arrowleft: -5, arrowright: 5, j: -10, l: 10 };
+  const timelineSteps = { pagedown: -30, pageup: 30, home: -Infinity, end: Infinity };
+  document.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const { target } = event;
+    if (!(target instanceof Element) || target.isContentEditable) return;
+    if (!stage.contains(target) && target.closest('input, textarea, select, [role="textbox"]')) return;
+    const onTimeline = target === slider;
+    if (onTimeline && event.key === 'Escape') {
       keyboard = false;
       hide();
       return;
     }
-    const steps = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5,
-      PageDown: -30, PageUp: 30, Home: -Infinity, End: Infinity };
-    if (!Object.hasOwn(steps, event.key)) return;
+    const key = event.key.toLowerCase();
+    if (key === 'k' || (key === ' ' && !event.shiftKey)) {
+      showControls();
+      if (key === ' ' && target.closest('button, summary, [role="button"]')) return;
+      event.preventDefault();
+      if (!event.repeat) togglePlay();
+      return;
+    }
+    if (key === 'f' && !fullscreen.hidden) {
+      showControls();
+      event.preventDefault();
+      if (!event.repeat) toggleFullscreen();
+      return;
+    }
+    if (key === 'arrowup' || key === 'arrowdown') {
+      showControls();
+      if (target === volume) return;
+      event.preventDefault();
+      const current = volume.valueAsNumber;
+      volume.stepUp(key === 'arrowup' ? 1 : -1);
+      const next = volume.valueAsNumber;
+      if (next !== current) setVolume(next);
+      return;
+    }
+    if (target === volume && (key === 'arrowleft' || key === 'arrowright')) {
+      showControls();
+      return;
+    }
+    if (slider.disabled) return;
+    const shortcut = seekSteps[key];
+    const step = shortcut ?? (onTimeline ? timelineSteps[key] : undefined);
+    if (typeof step !== 'number') return;
     event.preventDefault();
-    keyboard = true;
-    video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + steps[event.key]));
+    showControls();
+    const start = video.currentTime;
+    const destination = Math.max(0, Math.min(video.duration, start + step));
+    video.currentTime = destination;
+    if (shortcut !== undefined) showSeekFeedback(destination - start);
+    else clearSeekFeedback();
     sync();
-    show(video.currentTime);
+    if (onTimeline) {
+      keyboard = true;
+      show(video.currentTime);
+    }
   });
 
-  ['loadedmetadata', 'durationchange', 'timeupdate', 'emptied', 'error'].forEach((name) => {
+  play.addEventListener('click', togglePlay);
+  video.addEventListener('click', () => {
+    stage.focus({preventScroll: true});
+    togglePlay();
+  });
+  mute.addEventListener('click', () => {
+    if (video.volume === 0) {
+      video.volume = lastAudibleVolume;
+      video.muted = false;
+    } else {
+      video.muted = !video.muted;
+    }
+    syncVolume();
+  });
+  volume.addEventListener('input', () => setVolume(volume.valueAsNumber));
+  ['pointermove', 'pointerdown', 'pointerup', 'focusin', 'focusout'].forEach((name) => {
+    stage.addEventListener(name, showControls);
+  });
+  fullscreen.hidden = !document.fullscreenEnabled;
+  fullscreen.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement === stage && !stage.contains(document.activeElement)) {
+      stage.focus({preventScroll: true});
+    }
+    hide();
+    showControls();
+    syncFullscreen();
+  });
+
+  ['loadedmetadata', 'durationchange', 'timeupdate', 'seeked', 'emptied', 'error'].forEach((name) => {
     video.addEventListener(name, sync);
   });
+  ['play', 'pause', 'ended', 'emptied', 'error'].forEach((name) => video.addEventListener(name, syncPlay));
+  video.addEventListener('volumechange', syncVolume);
+  window.addEventListener('pageshow', showControls);
   window.addEventListener('pagehide', () => {
+    clearTimeout(controlsIdleTimer);
     hide();
+    clearSeekFeedback();
     if (sampler) {
       sampler.removeAttribute('src');
       sampler.load();
@@ -152,4 +318,13 @@
     }
   });
   sync();
+  syncPlay();
+  syncVolume();
+  syncFullscreen();
+  stage.tabIndex = 0;
+  stage.setAttribute('role', 'group');
+  stage.setAttribute('aria-label', '影片播放器');
+  stage.dataset.playerReady = '';
+  video.controls = false;
+  controls.hidden = false;
 })();

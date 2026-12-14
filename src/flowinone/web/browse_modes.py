@@ -59,7 +59,8 @@ def select_mode():
         target_key = dict(pairs).get('target', '')
         if target_key.startswith('collection:'):
             try:
-                incompatible = get_collection(target_key.partition(':')[2]).mode != mode
+                collection_mode = get_collection(target_key.partition(':')[2]).mode
+                incompatible = bool(collection_mode and collection_mode != mode)
             except LookupError:
                 incompatible = True
             if incompatible:
