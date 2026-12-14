@@ -155,6 +155,7 @@ def build_route_guide(database):
         entry('catalog.classification_settings', '分類欄位與網站對應', 'manage.html'),
         entry('catalog.mode_settings', '瀏覽模式與規則', 'manage.html'),
         entry('catalog.preference_settings', '偏好管理', 'manage.html'),
+        entry('catalog.media_review', '媒體待確認', 'manage.html'),
         entry('catalog.collection_settings', '自訂智慧 Collections', 'manage.html'),
         entry('catalog.collection_editor', '建立智慧 Collection', 'manage.html'),
         entry("resource_library.resource_index", "新增與匯入", "manage.html"),

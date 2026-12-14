@@ -568,6 +568,26 @@ class CatalogSyncService(EagleSyncMixin):
                     break
         return result
 
+    def refresh_sources(self, sources=CATALOG_SOURCES, *, refresh_local_index=False,
+                        local_base=None, full_rescan=False):
+        """Optionally scan Local first, then project through the usual sync path.
+
+        An incomplete scan must not publish a partial index as a successful
+        refresh. Web, CLI and watcher jobs share this ordering and failure rule.
+        """
+        selected = tuple(sources)
+        index = None
+        if refresh_local_index and "local" in selected:
+            from src.file_handler.item_db import update_item_database
+            index = update_item_database(local_base) if local_base else update_item_database()
+            if index.get("errors"):
+                return {"local": {"status": "failed", "index": index,
+                                  "error": "; ".join(error for _path, error in index["errors"])}}
+        result = self.sync(selected, full_rescan=full_rescan)
+        if index is not None and "local" in result:
+            result["local"]["index"] = index
+        return result
+
     def sync(
         self,
         sources: Iterable[str] = CATALOG_SOURCES,

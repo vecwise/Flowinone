@@ -1,6 +1,7 @@
 <details class="compact-menu catalog-result-options">
-  <summary aria-label="結果顯示與更多操作">⋯</summary>
+  <summary aria-label="結果顯示與更多操作">{{ '檢視選項' if collection else '⋯' }}</summary>
   <div class="compact-menu-panel">
+    {% if collection %}{% include 'components/_gallery_columns.html' %}{% endif %}
     {% include 'components/_gallery_names.html' %}
     {% include 'components/_thumbnail_tools.html' %}
     <label class="browse-shape-control" for="browse-shape">縮圖比例

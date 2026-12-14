@@ -289,7 +289,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             assert page.locator('#navigator-q').input_value() == 'Practice'
             if capture:
                 page.screenshot(path=str(capture/f'browse-{ui}-{width}.png'), full_page=True)
-            page.get_by_text('這個 Collection 收錄什麼？', exact=True).click()
+            page.get_by_text('收錄規則', exact=True).click()
             page.get_by_role('link', name='查看與編輯集合條件', exact=True).click()
             page.locator('#collection-mode').select_option('music')
             page.get_by_role('button', name='儲存 Collection', exact=True).click()
@@ -407,3 +407,65 @@ def test_native_form_with_all_sources_still_requires_a_real_condition(library, a
     data['sources'] = ['local']
     preview = client.post('/library/collections/new/', data={**data, 'action':'preview'})
     assert preview.status_code == 200
+
+
+def test_saved_search_capture_shares_filters_without_losing_browse_options(library):
+    _app, _client, db, ids = library
+    catalog, smart = CatalogService(db), SmartCollectionService(db)
+    ClassificationService(db).update(ids['tag'], {
+        'browse_mode': ['non-H'], 'country': ['日本'], 'censorship': ['無碼'],
+    })
+    catalog.record_event(ids['tag'], 'favorite')
+    query = CatalogQuery.create(q='Practice', sources=['resources'], tags=['watercolors'],
+        attribute=['country=日本', 'censorship=無碼'], attribute_scope='effective',
+        favorite=True, unviewed=True, mode='non-h', media='page',
+        sort='random', seed=123, reverse=True, limit=1, cursor='discard')
+    saved = catalog.save_search('常用條件', query.public_dict(), pinned=False)
+    restored = CatalogQuery.create(**saved['query'])
+    captured = smart.from_query(restored)
+    assert captured['filters'] == restored.filter_dict(exclude={'q', 'tags', 'tag_mode'})
+    collection = smart.save('同一組篩選', restored.mode, '', captured)
+    direct = catalog.list(restored)
+    grouped = catalog.list(CatalogQuery.create(target='collection:' + collection.key, mode=restored.mode))
+    assert {item['id'] for item in direct['items']} == {item['id'] for item in grouped['items']} == {ids['tag']}
+    assert restored.cursor == '' and saved['pinned'] is False
+    assert (restored.sort, restored.seed, restored.reverse, restored.limit) == ('random', 123, True, 1)
+    assert not {'mode', 'channel', 'album_reading', 'sort', 'seed', 'reverse', 'limit', 'cursor'} & captured['filters'].keys()
+    # Membership changes are visible through both entrances without resaving.
+    catalog.record_event(ids['tag'], 'view')
+    assert catalog.list(restored)['items'] == []
+    assert catalog.list(CatalogQuery.create(target='collection:' + collection.key))['items'] == []
+
+
+def test_existing_saved_queries_and_collection_rows_survive_reads_and_updates(library):
+    _app, _client, db, _ids = library
+    catalog, smart = CatalogService(db), SmartCollectionService(db)
+    collection = smart.save('既有集合', 'non-h', '保留說明', watercolor_rules())
+    # Legacy saved searches accept Collection targets and tolerant old values;
+    # Collection editing retains its stricter no-recursion/finite-range rules.
+    legacy = {'q': 'Practice', 'target': 'collection:' + collection.key, 'sources': ['resources'],
+              'sort': 'newest', 'duration_min': -1, 'added_from': 'old date'}
+    with db.write_transaction() as conn:
+        conn.execute(text('''INSERT INTO saved_catalog_searches
+            (id,label,query_json,query_signature,is_pinned,created_at,updated_at,last_used_at)
+            VALUES('legacy','舊常用條件',:query,'old-signature',0,'created','updated','last-used')'''),
+            {'query': json.dumps(legacy, ensure_ascii=False)})
+    tables = ('saved_catalog_searches', 'smart_collections')
+    with db.engine.connect() as conn:
+        before = {table: conn.execute(text(f'SELECT * FROM {table} ORDER BY id')).all() for table in tables}
+    saved = CatalogService(db).get_saved_search('legacy')
+    assert saved['query']['target'] == 'collection:' + collection.key
+    assert saved['query']['duration_min'] == -1 and saved['query']['added_from'] == 'old date'
+    assert saved['query']['sort'] == 'recently_added'
+    CatalogService(db).list_saved_searches()
+    assert SmartCollectionService(db).get(collection.key).rules == collection.rules
+    SmartCollectionService(db).list()
+    with db.engine.connect() as conn:
+        for table in tables:
+            assert conn.execute(text(f'SELECT * FROM {table} ORDER BY id')).all() == before[table]
+    updated = catalog.save_search('改名並置頂', saved['query'], saved_search_id='legacy', pinned=True)
+    assert updated['created_at'] == 'created' and updated['last_used_at'] == 'last-used'
+    assert updated['pinned'] and updated['label'] == '改名並置頂'
+    with pytest.raises(ValueError, match='不支援巢狀'):
+        smart.from_query(CatalogQuery.create(**updated['query']))
+    assert smart.get(collection.key).rules == collection.rules

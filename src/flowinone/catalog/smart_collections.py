@@ -1,8 +1,6 @@
 """Durable smart rules compiled through the existing Catalog query engine."""
-from datetime import date
 from collections import OrderedDict
 import json
-import math
 import re
 from threading import RLock
 from weakref import WeakKeyDictionary
@@ -13,10 +11,10 @@ from sqlalchemy.exc import IntegrityError
 from src.flowinone.resource_library.models import new_id, utc_now_text
 from .collections import Collection
 from .modes import normalize_mode
-from .query import CatalogQuery, CATALOG_SOURCES, _fts_query, _normalize_tag
+from .query import CatalogQuery, CATALOG_SOURCES, CATALOG_FILTER_KEYS, _fts_query, _normalize_tag
 
-FILTER_KEYS = {'sources', 'scope', 'media', 'type', 'attribute', 'attribute_scope', 'country_mode', 'favorite',
-               'unviewed', 'archive', 'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder'}
+SEARCH_KEYS = {'q', 'tags', 'tag_mode'}
+FILTER_KEYS = CATALOG_FILTER_KEYS - SEARCH_KEYS
 _MEMBERSHIPS = WeakKeyDictionary()
 _MEMBERSHIP_LOCK = RLock()
 
@@ -40,7 +38,6 @@ class SmartCollectionService:
     @staticmethod
     def validate_rules(rules):
         from .targets import BrowseTarget
-        from .media import MEDIA_LABELS
         if not isinstance(rules, dict) or set(rules) != set(empty_rules()):
             raise ValueError('集合條件格式不正確。')
         keywords = _strings(rules['keywords'], 12, 300)
@@ -60,40 +57,11 @@ class SmartCollectionService:
         filters = rules['filters']
         if not isinstance(filters, dict) or set(filters) - FILTER_KEYS:
             raise ValueError('不支援這組搜尋篩選；Collection 不能巢狀引用其他集合。')
-        if 'sources' in filters and (not isinstance(filters['sources'], list) or not filters['sources']
-                or set(filters['sources']) - set(CATALOG_SOURCES)):
-            raise ValueError('至少選擇一個有效來源。')
         if filters.get('target') and BrowseTarget.parse(filters['target']).kind == 'collection':
             raise ValueError('不支援巢狀 Collection。請從收藏搜尋設定條件。')
-        for key, allowed in [('media', set(MEDIA_LABELS)), ('scope', {'', 'all', 'gallery', 'resources'}),
-                             ('archive', {'', 'active', 'archived'}), ('attribute_scope', {'', 'effective', 'members'}),
-                             ('country_mode', {'', 'any', 'all'})]:
-            if filters.get(key) and filters[key] not in allowed:
-                raise ValueError('搜尋篩選包含不支援的選項。')
-        for key in ('duration_min', 'duration_max'):
-            if filters.get(key) not in (None, ''):
-                try:
-                    number = float(filters[key])
-                except (ValueError, TypeError):
-                    raise ValueError('時長請填大於或等於零的秒數。') from None
-                if not math.isfinite(number) or number < 0:
-                    raise ValueError('時長請填大於或等於零的秒數。')
-        for key in ('added_from', 'added_to'):
-            if filters.get(key):
-                try:
-                    date.fromisoformat(filters[key])
-                except (ValueError, TypeError):
-                    raise ValueError('加入日期請使用年-月-日。') from None
-        query = CatalogQuery.create(**filters)
-        if query.duration_min is not None and query.duration_max is not None and query.duration_min > query.duration_max:
-            raise ValueError('最短秒數不能大於最長秒數。')
-        if query.added_from and query.added_to and query.added_from > query.added_to:
-            raise ValueError('開始日期不能晚於結束日期。')
-        normalized = {key: value for key, value in query.public_dict().items() if key in FILTER_KEYS}
-        if not (keywords or tags or folders or query.folder or query.target or query.media or query.item_type or query.attribute
-                or query.favorite or query.unviewed or query.archive == 'archived'
-                or query.duration_min is not None or query.duration_max is not None or query.added_from or query.added_to
-                or set(query.sources) != set(CATALOG_SOURCES) or query.scope != 'all'):
+        query = CatalogQuery.create(strict_filters=True, **filters)
+        normalized = query.filter_dict(exclude=SEARCH_KEYS)
+        if not (keywords or tags or folders or query.has_filters()):
             raise ValueError('至少填一個搜尋條件、標籤、資料夾或其他篩選。')
         return {**rules, 'keywords': keywords, 'tags': tags, 'folders': folders, 'filters': normalized}
 
@@ -222,7 +190,7 @@ class SmartCollectionService:
         rules['tags'], rules['tag_mode'], rules['match'] = list(query.tags), query.tag_mode, 'all'
         if query.target and BrowseTarget.parse(query.target).kind == 'collection':
             raise ValueError('請從「我的收藏」設定條件後建立；不支援巢狀 Collection。')
-        rules['filters'] = {key: value for key, value in query.public_dict().items() if key in FILTER_KEYS}
+        rules['filters'] = query.filter_dict(exclude=SEARCH_KEYS)
         return rules
 
     def folder_options(self):

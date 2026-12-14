@@ -1,8 +1,8 @@
 """Atomic personal-state operations on a bounded inventory selection."""
 from sqlalchemy import text
 
-from src.flowinone.resource_library.models import new_id, utc_now_text
-from .browse import CatalogService
+from src.flowinone.resource_library.models import utc_now_text
+from .user_state import write_user_action, user_state_transaction
 
 ACTIONS = {"favorite": "加入最愛", "unfavorite": "移除最愛", "hide": "隱藏收藏",
            "unhide": "取消隱藏", "archive": "封存 Chrome 書籤", "restore": "還原 Chrome 書籤"}
@@ -18,7 +18,7 @@ def apply_inventory_action(database, item_ids, action):
     params = {f"id_{index}": value for index, value in enumerate(ids)}
     placeholders = ",".join(f":{key}" for key in params)
     now = utc_now_text()
-    with database.write_transaction() as conn:
+    with user_state_transaction(database) as conn:
         # Acquire the SQLite writer reservation before validating; source sync
         # in another process must not change eligibility between read and write.
         conn.exec_driver_sql("BEGIN IMMEDIATE")
@@ -31,19 +31,5 @@ def apply_inventory_action(database, item_ids, action):
         if action in {"archive", "restore"} and any(not row["can_archive"] or row["is_deleted"] for row in rows):
             raise ValueError("封存與還原只適用於仍有 Chrome 書籤來源的收藏；本次操作未套用。")
         for item_id in ids:
-            values = {"item": item_id, "now": now}
-            if action in {"archive", "restore"}:
-                if action == "archive":
-                    conn.execute(text("INSERT INTO catalog_bookmark_archives(catalog_item_id,archived_at) VALUES(:item,:now) ON CONFLICT(catalog_item_id) DO NOTHING"), values)
-                else:
-                    conn.execute(text("DELETE FROM catalog_bookmark_archives WHERE catalog_item_id=:item"), values)
-            else:
-                field = "favorite" if action in {"favorite", "unfavorite"} else "hidden"
-                values["value"] = int(action in {"favorite", "hide"})
-                conn.execute(text("INSERT OR IGNORE INTO item_user_state(catalog_item_id,updated_at) VALUES(:item,:now)"), values)
-                conn.execute(text(f"UPDATE item_user_state SET {field}=:value,updated_at=:now WHERE catalog_item_id=:item"), values)
-            event = {"archive": "archive_bookmark", "restore": "restore_bookmark"}.get(action, action)
-            conn.execute(text("INSERT INTO catalog_events(id,catalog_item_id,event_type,metadata_json,created_at) VALUES(:event,:item,:kind,'{\"surface\":\"inventory\"}',:now)"),
-                         {**values, "event": new_id(), "kind": event})
-    CatalogService.mark_browse_data_changed(database)
+            write_user_action(conn, item_id, action, now=now, metadata={"surface": "inventory"})
     return len(ids)

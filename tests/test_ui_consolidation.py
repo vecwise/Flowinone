@@ -41,7 +41,10 @@ def test_legacy_collection_views_preserve_path_and_query(ui_client, route, view)
 def test_maintenance_results_keep_metrics_errors_and_json(ui_client, monkeypatch, route, function, metric):
     result = {"base_dir": "/library", "db_path": "/library/item.db", metric: 123,
               "errors": [("problem.jpg", "cannot read file")]}
-    monkeypatch.setattr(local, function, lambda *args, **kwargs: result)
+    if route == "update_db":
+        monkeypatch.setattr("src.file_handler.item_db.update_item_database", lambda *args, **kwargs: result)
+    else:
+        monkeypatch.setattr(local, function, lambda *args, **kwargs: result)
     page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
     token = page.select_one('input[name="csrf_token"]')["value"]
     response = ui_client.post(f"/{route}", data={"csrf_token": token})

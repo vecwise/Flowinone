@@ -77,26 +77,18 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
     from src.flowinone.catalog.workbench import sidebar_context
     source = request.blueprint or "local"
     from .browse_modes import current_mode
-    from src.flowinone.catalog.modes import ModeService
+    from src.flowinone.catalog.source_records import filter_source_records
     original_count = len(data)
-    data = ModeService(request_database()).filter_records(data, 'bookmarks' if source == 'chrome' else source, current_mode())
-    mode_filtered = len(data) != original_count
-    if source == 'chrome':
-        from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
-        from src.flowinone.resource_library.canonical import normalize_resource_url
-        archived = BookmarkArchiveService(request_database()).archived_urls()
-        if archived:
-            data = [item for item in data if item.get('media_type') != 'bookmark'
-                    or normalize_resource_url(item.get('url') or '') not in archived]
-    cards = source_cards(data, source)
+    source_kind = 'bookmarks' if source == 'chrome' else source
     preferred = source_preference()
-    excluded = bool(preferred and ("bookmarks" if source == "chrome" else source) not in preferred)
-    if excluded:
-        cards = []
+    excluded = bool(preferred and source_kind not in preferred)
+    data = [] if excluded else filter_source_records(request_database(), data, source_kind, current_mode())
+    filtered = len(data) != original_count
+    cards = source_cards(data, source)
     categories = {item["media_category"] for item in cards}
     media_scope = next(iter(categories)) if len(categories) == 1 and not any(item["item_type"] in {"folder", "tag"} for item in cards) else ""
     pagination = metadata.get("pagination") or {}
-    current_batch = mode_filtered or bool(pagination)
+    current_batch = filtered or bool(pagination)
     links = [{"label": "返回收藏", "url": url_for("catalog.navigator_page", scope="all")}]
     if source == "eagle" and get_feature_flags().get("eagle"):
         links.extend({"label": label, "url": url_for(endpoint)} for label, endpoint in (

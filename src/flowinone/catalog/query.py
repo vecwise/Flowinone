@@ -4,18 +4,53 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from .media import MEDIA_LABELS
 from .channels import CHANNEL_LABELS
 
 CATALOG_SOURCES = ("local", "eagle", "bookmarks", "resources")
+# Membership inputs shared by saved searches and smart Collection filters.
+# Mode/channel/album reading are browse context; ordering and paging are separate.
+CATALOG_FILTER_KEYS = frozenset({
+    'q', 'tags', 'tag_mode', 'sources', 'scope', 'media', 'type', 'attribute',
+    'attribute_scope', 'country_mode', 'favorite', 'unviewed', 'archive',
+    'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder',
+})
 CATALOG_SORTS = (
     "newest", "recently_added", "relevance", "title", "random",
     "most_viewed", "recently_viewed", "favorites", "page_order", "website_views", "personalized",
 )
+
+def _validate_filter_values(values):
+    """Strict form validation; legacy saved queries retain tolerant loading."""
+    if 'sources' in values and (not isinstance(values['sources'], list) or not values['sources']
+        or set(values['sources']) - set(CATALOG_SOURCES)):
+        raise ValueError('至少選擇一個有效來源。')
+    for key, allowed in [('media', set(MEDIA_LABELS)), ('scope', {'', 'all', 'gallery', 'resources'}),
+                 ('archive', {'', 'active', 'archived'}), ('attribute_scope', {'', 'effective', 'members'}),
+                 ('country_mode', {'', 'any', 'all'})]:
+        if values.get(key) and values[key] not in allowed:
+            raise ValueError('搜尋篩選包含不支援的選項。')
+    for key in ('duration_min', 'duration_max'):
+        if values.get(key) not in (None, ''):
+            try:
+                number = float(values[key])
+            except (ValueError, TypeError):
+                raise ValueError('時長請填大於或等於零的秒數。') from None
+            if not math.isfinite(number) or number < 0:
+                raise ValueError('時長請填大於或等於零的秒數。')
+    for key in ('added_from', 'added_to'):
+        if values.get(key):
+            try:
+                date.fromisoformat(values[key])
+            except (ValueError, TypeError):
+                raise ValueError('加入日期請使用年-月-日。') from None
+
 
 def _json(value: Any, fallback: Any) -> Any:
     if value in (None, ""):
@@ -75,7 +110,9 @@ class CatalogQuery:
     cursor: str = ""
 
     @classmethod
-    def create(cls, **values: Any) -> "CatalogQuery":
+    def create(cls, *, strict_filters: bool = False, **values: Any) -> "CatalogQuery":
+        if strict_filters:
+            _validate_filter_values(values)
         mode = str(values.get('mode') or '')
         if mode:
             from .modes import normalize_mode
@@ -135,7 +172,7 @@ class CatalogQuery:
         if album_reading and (channel != 'album' or not target.startswith('eagle_folder:')):
             raise ValueError('圖集閱讀需要漫畫／圖集專區及明確的 Eagle 圖集。')
         media = '' if album_reading else channel or str(values.get("media") or "").strip().lower()
-        return cls(
+        query = cls(
             q=str(values.get("q") or "").strip()[:300],
             channel=channel,
             album_reading=album_reading,
@@ -164,6 +201,20 @@ class CatalogQuery:
             limit=limit,
             cursor=str(values.get("cursor") or "")[:1000],
         )
+        if strict_filters:
+            if query.duration_min is not None and query.duration_max is not None and query.duration_min > query.duration_max:
+                raise ValueError('最短秒數不能大於最長秒數。')
+            if query.added_from and query.added_to and query.added_from > query.added_to:
+                raise ValueError('開始日期不能晚於結束日期。')
+        return query
+
+    def has_filters(self) -> bool:
+        """Whether membership has a real restriction, ignoring source order."""
+        return bool(self.q or self.tags or self.folder or self.target or self.media or self.item_type
+                    or self.attribute or self.favorite or self.unviewed or self.archive == 'archived'
+                    or self.duration_min is not None or self.duration_max is not None
+                    or self.added_from or self.added_to or set(self.sources) != set(CATALOG_SOURCES)
+                    or self.scope != 'all')
 
     def signature(self) -> str:
         payload = {**self.public_dict(), "cursor": None, "limit": None}
@@ -186,12 +237,10 @@ class CatalogQuery:
             json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()[:20]
 
-    def public_dict(self) -> dict[str, Any]:
-        return {
+    def filter_dict(self, *, exclude=()) -> dict[str, Any]:
+        """Canonical membership rules without browse context, ordering or paging."""
+        filters = {
             "q": self.q,
-            **({"channel": self.channel} if self.channel else {}),
-            **({'album_reading': True} if self.album_reading else {}),
-            **({'mode': self.mode} if self.mode else {}),
             "scope": self.scope,
             "sources": list(self.sources),
             "type": self.item_type or None,
@@ -211,6 +260,15 @@ class CatalogQuery:
             "duration_max": self.duration_max,
             "added_from": self.added_from or None,
             "added_to": self.added_to or None,
+        }
+        return {key: value for key, value in filters.items() if key not in exclude}
+
+    def public_dict(self) -> dict[str, Any]:
+        return {
+            **self.filter_dict(),
+            **({'channel': self.channel} if self.channel else {}),
+            **({'album_reading': True} if self.album_reading else {}),
+            **({'mode': self.mode} if self.mode else {}),
             "sort": self.sort,
             **({"reverse": True} if self.reverse else {}),
             "seed": self.seed or None,

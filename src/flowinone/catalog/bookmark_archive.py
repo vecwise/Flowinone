@@ -4,8 +4,9 @@ All Chrome bookmarks of the same canonical item share this source-level state.
 The key survives sync, folder moves and accepted GUID-bound URL changes.
 """
 from sqlalchemy import text
+from .user_state import write_user_action, user_state_transaction
 
-from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.resource_library.models import utc_now_text
 
 
 def origin_archive_sql(alias: str, archive: str = "active") -> str:
@@ -31,30 +32,12 @@ class BookmarkArchiveService:
                 + ",".join(f":{key}" for key in params) + ") AND EXISTS (SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=ba.catalog_item_id AND o.source_kind='bookmarks' AND o.stale=0)"
             ), params).scalars())
 
-    def archived_urls(self):
-        from src.flowinone.resource_library.canonical import normalize_resource_url
-        with self.database.engine.connect() as conn:
-            urls = conn.execute(text("""SELECT DISTINCT o.original_url FROM catalog_origins o
-                JOIN catalog_bookmark_archives ba ON ba.catalog_item_id=o.catalog_item_id
-                WHERE o.source_kind='bookmarks' AND o.stale=0 AND o.original_url IS NOT NULL""")).scalars()
-            return {normalize_resource_url(url) for url in urls}
-
     def set_archived(self, item_id: str, archived: bool):
-        with self.database.write_transaction() as conn:
+        with user_state_transaction(self.database) as conn:
             if not conn.execute(text("""SELECT 1 FROM catalog_origins o
                 JOIN catalog_items i ON i.id=o.catalog_item_id
                 WHERE i.id=:id AND i.is_deleted=0 AND o.source_kind='bookmarks' AND o.stale=0 LIMIT 1
             """), {"id": item_id}).scalar():
                 raise LookupError("找不到目前的 Chrome 書籤來源。")
-            if archived:
-                conn.execute(text("""INSERT INTO catalog_bookmark_archives(catalog_item_id,archived_at)
-                    VALUES(:id,:now) ON CONFLICT(catalog_item_id) DO NOTHING"""),
-                    {"id": item_id, "now": utc_now_text()})
-            else:
-                conn.execute(text("DELETE FROM catalog_bookmark_archives WHERE catalog_item_id=:id"), {"id": item_id})
-            conn.execute(text("""INSERT INTO catalog_events(id,catalog_item_id,event_type,metadata_json,created_at)
-                VALUES(:event,:id,:kind,'{}',:now)"""),
-                {"event": new_id(), "id": item_id, "kind": "archive_bookmark" if archived else "restore_bookmark", "now": utc_now_text()})
-        from .browse import CatalogService
-        CatalogService.mark_browse_data_changed(self.database)
+            write_user_action(conn, item_id, "archive" if archived else "restore", now=utc_now_text())
         return {"id": item_id, "bookmark_archived": archived}

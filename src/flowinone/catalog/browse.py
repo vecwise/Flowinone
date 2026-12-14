@@ -19,7 +19,8 @@ from src.flowinone.resource_library.models import new_id, utc_now_text
 from .eagle_sync import EAGLE_SYNC_CURSOR_VERSION
 from .eagle_library import EagleLibraryService
 from .locking import database_is_locked
-from .media import media_category, media_category_sql
+from .media import media_category, media_category_sql, media_override_sql
+from .user_state import write_user_action, user_state_transaction
 from .query import CatalogQuery, _fts_query, _json, _search_terms
 from .targets import BrowseTargetService
 from .bookmark_archive import origin_archive_sql
@@ -148,7 +149,7 @@ class CatalogService:
                 f"WHERE other.catalog_item_id={alias}.id AND other.source_kind!='eagle' AND other.stale=0))")
 
     @staticmethod
-    def mark_browse_data_changed(database: ResourceDatabase) -> None:
+    def mark_browse_data_changed(database: ResourceDatabase, *, connection=None) -> None:
         """Invalidate Catalog metadata in this and other application processes.
 
         Navigator requests may be served by a web process while synchronization
@@ -157,24 +158,27 @@ class CatalogService:
         avoids even that one-request delay in the process that performed the
         mutation.
         """
+        if connection is None:
+            with database.write_transaction() as conn:
+                CatalogService.mark_browse_data_changed(database, connection=conn)
+            return
         revision = json.dumps({"revision": new_id()}, separators=(",", ":"))
-        with database.write_transaction() as conn:
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
-                    VALUES(:component,:now,:revision)
-                    ON CONFLICT(component) DO UPDATE SET
-                        heartbeat_at=excluded.heartbeat_at,
-                        metadata_json=excluded.metadata_json
-                    """
-                ),
-                {
-                    "component": CATALOG_BROWSE_CACHE_COMPONENT,
-                    "now": utc_now_text(),
-                    "revision": revision,
-                },
-            )
+        connection.execute(
+            text(
+                """
+                INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
+                VALUES(:component,:now,:revision)
+                ON CONFLICT(component) DO UPDATE SET
+                    heartbeat_at=excluded.heartbeat_at,
+                    metadata_json=excluded.metadata_json
+                """
+            ),
+            {
+                "component": CATALOG_BROWSE_CACHE_COMPONENT,
+                "now": utc_now_text(),
+                "revision": revision,
+            },
+        )
         _browse_cache_for(database).clear()
 
     def _browse_cache_context(self, query: CatalogQuery) -> tuple[str, str]:
@@ -264,7 +268,7 @@ class CatalogService:
     @staticmethod
     def _row(row: Any) -> dict[str, Any]:
         result = dict(row)
-        result["media_category"] = media_category(result.get("item_type"), result.get("original_url"))
+        result["media_category"] = media_category(result.get("item_type"), result.get("original_url"), result.pop('media_category_override', None))
         match_reason = None
         for field, label, key in _MATCH_REASON_FIELDS:
             value = str(result.pop(key, "") or "")
@@ -364,7 +368,7 @@ class CatalogService:
             conditions.append(f"EXISTS (SELECT 1 FROM catalog_origins so WHERE so.catalog_item_id=i.id AND so.stale=0 AND so.source_kind IN ({','.join(placeholders)}) AND {origin_archive_sql('so', query.archive)})" if placeholders else "0=1")
         if query.media:
             params["media"] = query.media
-            conditions.append(f"({media_category_sql()})=:media")
+            conditions.append(f"({media_category_sql(reviewed=True)})=:media")
         if query.item_type:
             params["item_type"] = query.item_type
             if query.item_type == "bookmark":
@@ -567,6 +571,7 @@ class CatalogService:
         secondary_order = f'preference_added {direction},' if secondary_expression else ''
         sql = f"""{search_prefix}
             SELECT i.*, COALESCE(us.favorite,0) AS favorite, COALESCE(us.hidden,0) AS hidden,
+                   {media_override_sql()} AS media_category_override,
                    COALESCE(us.open_count,0) AS open_count, us.last_viewed_at,
                    ({sort_expression}) AS sort_value,
                    {secondary_select}
@@ -743,7 +748,7 @@ class CatalogService:
         eagle_clause = "" if self._eagle_allowed() else "AND source_kind!='eagle'"
         with self.database.engine.connect() as conn:
             row = conn.execute(
-                text(f"SELECT i.*,COALESCE(us.favorite,0) favorite,COALESCE(us.hidden,0) hidden,COALESCE(us.open_count,0) open_count,us.last_viewed_at,'' tag_names,'' source_names FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id WHERE i.id=:id AND i.is_deleted=0 AND {visibility}"),
+                text(f"SELECT i.*,{media_override_sql()} media_category_override,COALESCE(us.favorite,0) favorite,COALESCE(us.hidden,0) hidden,COALESCE(us.open_count,0) open_count,us.last_viewed_at,'' tag_names,'' source_names FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id WHERE i.id=:id AND i.is_deleted=0 AND {visibility}"),
                 {"id": item_id},
             ).mappings().first()
             if row is None:
@@ -847,20 +852,11 @@ class CatalogService:
         if not self._eagle_allowed():
             self.get(item_id)
         now = utc_now_text()
-        with self.database.write_transaction() as conn:
+        with user_state_transaction(self.database) as conn:
             if conn.execute(text("SELECT 1 FROM catalog_items WHERE id=:id"), {"id": item_id}).first() is None:
                 raise LookupError(item_id)
-            conn.execute(text("INSERT INTO catalog_events(id,catalog_item_id,event_type,event_value,session_id,metadata_json,created_at) VALUES(:id,:item,:type,:value,:session,:metadata,:created)"), {"id": new_id(), "item": item_id, "type": event_type, "value": value, "session": session_id, "metadata": json.dumps(metadata or {}, ensure_ascii=False), "created": now})
-            conn.execute(text("INSERT OR IGNORE INTO item_user_state(catalog_item_id,updated_at) VALUES(:id,:now)"), {"id": item_id, "now": now})
-            if event_type in {"open", "view"}:
-                conn.execute(text("UPDATE item_user_state SET open_count=open_count+1,last_viewed_at=:now,updated_at=:now WHERE catalog_item_id=:id"), {"id": item_id, "now": now})
-            elif event_type in {"favorite", "unfavorite"}:
-                conn.execute(text("UPDATE item_user_state SET favorite=:value,updated_at=:now WHERE catalog_item_id=:id"), {"id": item_id, "value": 1 if event_type == "favorite" else 0, "now": now})
-            elif event_type in {"hide", "unhide"}:
-                conn.execute(text("UPDATE item_user_state SET hidden=:value,updated_at=:now WHERE catalog_item_id=:id"), {"id": item_id, "value": 1 if event_type == "hide" else 0, "now": now})
-        # Favorites, hidden state, and view state can all affect exact totals
-        # for active Navigator filters, so invalidate the filter-keyed cache.
-        self.mark_browse_data_changed(self.database)
+            write_user_action(conn, item_id, event_type, now=now, value=value,
+                              session_id=session_id, metadata=metadata)
         return self.get(item_id)
 
     def save_session(self, payload: dict[str, Any], session_id: str | None = None) -> dict[str, Any]:
@@ -927,57 +923,23 @@ class CatalogService:
         normalized_label = " ".join(str(label or "").split())[:80]
         if not normalized_label:
             raise ValueError("儲存搜尋需要名稱")
-        normalized_query = CatalogQuery.create(**(query or {})).public_dict()
+        normalized = CatalogQuery.create(**(query or {}))
+        normalized_query = normalized.public_dict()
         normalized_query["cursor"] = None
         now = utc_now_text()
         search_id = saved_search_id or new_id()
         stored_query = json.dumps(normalized_query, ensure_ascii=False)
-        signature = CatalogQuery.create(**normalized_query).signature()
+        signature = normalized.signature()
         with self.database.write_transaction() as conn:
-            existing = conn.execute(
-                text("SELECT 1 FROM saved_catalog_searches WHERE id=:id"),
-                {"id": search_id},
-            ).first()
-            if existing:
-                conn.execute(
-                    text(
-                        """
-                        UPDATE saved_catalog_searches
-                        SET label=:label, query_json=:query, query_signature=:signature,
-                            is_pinned=:pinned, updated_at=:now
-                        WHERE id=:id
-                        """
-                    ),
-                    {
-                        "id": search_id,
-                        "label": normalized_label,
-                        "query": stored_query,
-                        "signature": signature,
-                        "pinned": int(bool(pinned)),
-                        "now": now,
-                    },
-                )
-            else:
-                conn.execute(
-                    text(
-                        """
-                        INSERT INTO saved_catalog_searches(
-                            id,label,query_json,query_signature,is_pinned,
-                            created_at,updated_at,last_used_at
-                        ) VALUES(
-                            :id,:label,:query,:signature,:pinned,:now,:now,NULL
-                        )
-                        """
-                    ),
-                    {
-                        "id": search_id,
-                        "label": normalized_label,
-                        "query": stored_query,
-                        "signature": signature,
-                        "pinned": int(bool(pinned)),
-                        "now": now,
-                    },
-                )
+            conn.execute(text("""
+                INSERT INTO saved_catalog_searches(
+                    id,label,query_json,query_signature,is_pinned,created_at,updated_at,last_used_at
+                ) VALUES(:id,:label,:query,:signature,:pinned,:now,:now,NULL)
+                ON CONFLICT(id) DO UPDATE SET label=excluded.label, query_json=excluded.query_json,
+                    query_signature=excluded.query_signature, is_pinned=excluded.is_pinned,
+                    updated_at=excluded.updated_at
+            """), {"id": search_id, "label": normalized_label, "query": stored_query,
+                   "signature": signature, "pinned": int(bool(pinned)), "now": now})
         return self.get_saved_search(search_id)
 
     def get_saved_search(self, saved_search_id: str) -> dict[str, Any]:

@@ -3,7 +3,6 @@
 import hashlib
 import mimetypes
 import os
-import random
 import time
 from collections import OrderedDict
 from datetime import datetime
@@ -18,8 +17,6 @@ from .paths import (
     VIDEO_EXTENSIONS,
     _human_readable_size,
     _build_file_route,
-    _is_image_file,
-    _is_video_file,
     _normalize_slashes,
 )
 
@@ -586,312 +583,124 @@ def _get_eagle_folder_context(folder_id):
     return entry["folder"], entry["parent"]
 
 
-def _build_eagle_similar_items(current_item_id, tags, folder_ids, limit=6):
-    """
-    根據標籤或資料夾推薦相似項目。
-    """
-    candidate_map = OrderedDict()
-    candidate_scores = {}
-    used_ai = False
-
-    # Prefer v2 AI visual similarity when the optional Eagle plugin is ready.
-    try:
-        if get_eagle_capabilities().ai_ready:
-            ai_response = EG.EAGLE_ai_search_similar(current_item_id, limit=limit + 1)
-            if ai_response.get("status") == "success":
-                payload = ai_response.get("data") or {}
-                results = payload.get("results") if isinstance(payload, dict) else []
-                for result in results or []:
-                    try:
-                        match = EG.EagleAIResult.from_response_data(result)
-                    except (AttributeError, TypeError, ValueError):
-                        continue
-                    raw = match.item
-                    if raw.get("id") != current_item_id:
-                        candidate_map.setdefault(raw["id"], raw)
-                        candidate_scores[raw["id"]] = match.score
-                        used_ai = True
-    except Exception:
-        pass
-
-    def _accumulate_from_response(response):
-        if response.get("status") != "success":
-            return
-        for raw in response.get("data", []) or []:
-            other_id = raw.get("id")
-            if not other_id or other_id == current_item_id:
-                continue
-            if other_id in candidate_map:
-                continue
-            candidate_map[other_id] = raw
-
-    primary_tags = tags[:2] if tags else []
-    for tag in primary_tags:
-        try:
-            resp = EG.EAGLE_list_items(tags=[tag], limit=120)
-        except Exception:
-            continue
-        _accumulate_from_response(resp)
-        if len(candidate_map) >= limit * 2:
-            break
-
-    if not candidate_map and folder_ids:
-        primary_folders = folder_ids[:2]
-        for folder_id in primary_folders:
-            try:
-                resp = EG.EAGLE_list_items(folders=[folder_id], limit=120)
-            except Exception:
-                continue
-            _accumulate_from_response(resp)
-            if len(candidate_map) >= limit * 2:
-                break
-
-    if not candidate_map:
-        return []
-
-    candidate_list = list(candidate_map.values())
-    sample_size = min(limit, len(candidate_list))
-    if sample_size == 0:
-        return []
-
-    # AI responses are score-sorted. Keep that order; legacy tag/folder fallback
-    # remains sampled so the detail page does not become repetitive.
-    sampled_raw = candidate_list[:sample_size] if used_ai else random.sample(candidate_list, sample_size)
-    formatted_candidates = _format_eagle_items(sampled_raw, sort_by=None)
-    formatted_map = {item.id: item for item in formatted_candidates if getattr(item, "id", None)}
-
-    similar_items = []
-    for raw in sampled_raw:
-        item_id = raw.get("id")
-        formatted = formatted_map.get(item_id)
-        if not formatted:
-            continue
-        media_type = formatted.media_type
-        detail_path = f"/EAGLE_video/{item_id}/" if media_type == "video" else f"/EAGLE_image/{item_id}/"
-        score = candidate_scores.get(item_id)
-        description = f"AI similarity {float(score):.0%}" if score is not None else None
-        similar_items.append(MediaEntry(
-            id=item_id,
-            name=formatted.name or "Untitled",
-            url=detail_path,
-            thumbnail_route=formatted.thumbnail_route or DEFAULT_THUMBNAIL_ROUTE,
-            item_path=formatted.item_path,
-            media_type=media_type,
-            ext=formatted.ext,
-            description=description,
-        ))
-
-    return similar_items
-
-
 def get_eagle_video_details(item_id):
-    """
-    從 Eagle API 取得單一影片項目的詳細資訊並組合成播放器頁面需要的結構。
-    """
-    response = EG.EAGLE_get_item_info(item_id)
-    if response.get("status") != "success":
-        raise ExternalServiceError(f"Failed to fetch Eagle item info: {response.get('data')}")
-
-    item = response.get("data")
-    if not item or isinstance(item, list):
-        raise MediaNotFound("Video item not found.")
-
-    raw_ext = item.get("ext") or ""
-    ext = raw_ext.lower().lstrip(".")
-    file_name = item.get("name") or item_id
-    file_name_with_ext = item.get("fileName")
-
-    if not ext and file_name_with_ext:
-        _, inferred_ext = os.path.splitext(file_name_with_ext)
-        ext = inferred_ext.lower().lstrip(".")
-
-    if ext not in VIDEO_EXTENSIONS:
-        raise MediaNotFound("Requested Eagle item is not a video.")
-
-    base_library_path = _get_eagle_library_path()
-    item_dir = os.path.join(base_library_path, "images", f"{item_id}.info")
-
-    candidate_files = []
-    if file_name:
-        candidate_files.append(f"{file_name}.{ext}")
-    if file_name_with_ext:
-        candidate_files.append(file_name_with_ext)
-    candidate_files.append(f"{item_id}.{ext}")
-
-    video_path = None
-    for candidate in candidate_files:
-        candidate_path = os.path.join(item_dir, candidate)
-        if os.path.isfile(candidate_path):
-            video_path = candidate_path
-            break
-
-    if video_path is None and os.path.isdir(item_dir):
-        for entry in os.listdir(item_dir):
-            if _is_video_file(entry):
-                video_path = os.path.join(item_dir, entry)
-                file_name, ext = os.path.splitext(entry)
-                ext = ext.lstrip(".").lower()
-                break
-
-    if video_path is None:
-        raise MediaNotFound("Video file not found on disk.")
-
-    normalized_abs_path = _normalize_slashes(os.path.abspath(video_path))
-    relative_path = _normalize_slashes(os.path.relpath(video_path, base_library_path))
-    file_size = os.path.getsize(video_path)
-    modified_time = datetime.fromtimestamp(os.path.getmtime(video_path))
-
-    stream_route = _build_file_route(video_path, "external")
-
-    thumbnail_route = DEFAULT_VIDEO_THUMBNAIL_ROUTE
-    if os.path.isdir(item_dir):
-        stem = os.path.splitext(os.path.basename(video_path))[0]
-        for image_ext in IMAGE_EXTENSIONS:
-            candidate_thumb = os.path.join(item_dir, f"{stem}_thumbnail.{image_ext}")
-            if os.path.isfile(candidate_thumb):
-                thumbnail_route = f"/serve_image/{_normalize_slashes(os.path.abspath(candidate_thumb))}"
-                break
-
-    tags = item.get("tags") or []
-    tags = _normalize_item_tags(tags)
-
-    original_url = item.get("website") or item.get("url")
-    folder_ids = _extract_folder_ids(item.get("folders"))
-    fallback_folder = item.get("folderId") or item.get("folder_id")
-    if not folder_ids and fallback_folder:
-        folder_ids = _extract_folder_ids([fallback_folder])
-    folder_links = _build_eagle_folder_links(folder_ids)
-    similar_items = _build_eagle_similar_items(item_id, tags, folder_ids)
-    resolved_ext = ext or os.path.splitext(video_path)[1].lstrip(".").lower() or None
-
-    metadata = PageMetadata(
-        name=item.get("name") or os.path.basename(video_path),
-        category="eagle-video",
-        tags=tags,
-        path=f"/EAGLE_video/{item_id}/",
-        thumbnail_route=thumbnail_route,
-        filesystem_path=normalized_abs_path,
-        description=item.get("annotation") or item.get("note"),
-        folders=folder_links,
-        similar=[entry.to_dict() for entry in similar_items],
-        ext=resolved_ext
-    )
-
-    video_data = MediaDetail(
-        name=metadata.name,
-        relative_path=relative_path,
-        source_url=stream_route,
-        original_url=original_url,
-        thumbnail_route=thumbnail_route,
-        mime_type=mimetypes.guess_type(video_path)[0] or "video/mp4",
-        size_bytes=file_size,
-        size_display=_human_readable_size(file_size),
-        modified_time=modified_time.strftime("%Y-%m-%d %H:%M"),
-        parent_url=None,
-        download_url=stream_route,
-        folders=folder_links,
-        ext=resolved_ext
-    )
-
-    return metadata, video_data
+    """從 Eagle API 取得影片詳細資訊與播放所需路徑。"""
+    return _get_eagle_media_details(item_id, "video")
 
 
 def get_eagle_image_details(item_id):
-    """
-    從 Eagle API 取得單一圖片項目的詳細資訊並組合成展示頁面需要的結構。
-    """
+    """從 Eagle API 取得圖片詳細資訊與展示所需路徑。"""
+    return _get_eagle_media_details(item_id, "image")
+
+
+def _get_eagle_media_details(item_id, kind):
     response = EG.EAGLE_get_item_info(item_id)
     if response.get("status") != "success":
         raise ExternalServiceError(f"Failed to fetch Eagle item info: {response.get('data')}")
 
     item = response.get("data")
     if not item or isinstance(item, list):
-        raise MediaNotFound("Image item not found.")
+        raise MediaNotFound(f"{kind.capitalize()} item not found.")
 
-    raw_ext = item.get("ext") or ""
-    ext = raw_ext.lower().lstrip(".")
-    file_name = item.get("name") or item_id
-    file_name_with_ext = item.get("fileName")
+    ext = (item.get("ext") or "").lower().lstrip(".")
+    file_name = item.get("fileName")
+    if kind == "video":
+        if not ext and file_name:
+            ext = os.path.splitext(file_name)[1].lstrip(".").lower()
+        if ext not in VIDEO_EXTENSIONS:
+            raise MediaNotFound("Requested Eagle item is not a video.")
 
-    base_library_path = _get_eagle_library_path()
-    item_dir = os.path.join(base_library_path, "images", f"{item_id}.info")
+    library_path = _get_eagle_library_path()
+    item_dir = os.path.join(library_path, "images", f"{item_id}.info")
+    name = item.get("name") or item_id
+    named_candidate = f"{name}.{ext}" if name and ext else name
+    id_candidate = f"{item_id}.{ext}" if ext else item_id
+    # Eagle video links prefer the display name. Image links prefer fileName.
+    if kind == "video":
+        candidates = (named_candidate, file_name, id_candidate)
+    else:
+        candidates = (file_name, named_candidate, id_candidate)
+    media_path, ext = _find_eagle_media_file(item_dir, candidates, kind, ext)
 
-    candidate_files = []
-    if file_name_with_ext:
-        candidate_files.append(file_name_with_ext)
-    if file_name:
-        candidate_files.append(f"{file_name}.{ext}" if ext else file_name)
-    candidate_files.append(f"{item_id}.{ext}" if ext else item_id)
-
-    image_path = None
-    resolved_ext = ext
-    for candidate in candidate_files:
-        if not candidate:
-            continue
-        candidate_path = os.path.join(item_dir, candidate)
-        if os.path.isfile(candidate_path):
-            resolved_ext = os.path.splitext(candidate)[1].lstrip(".").lower()
-            if resolved_ext in IMAGE_EXTENSIONS:
-                image_path = candidate_path
-                break
-
-    if image_path is None and os.path.isdir(item_dir):
-        for entry in os.listdir(item_dir):
-            entry_ext = os.path.splitext(entry)[1].lstrip(".").lower()
-            if entry_ext in IMAGE_EXTENSIONS:
-                image_path = os.path.join(item_dir, entry)
-                resolved_ext = entry_ext
-                break
-
-    if image_path is None:
-        raise MediaNotFound("Image file not found on disk.")
-
-    normalized_abs_path = _normalize_slashes(os.path.abspath(image_path))
-    relative_path = _normalize_slashes(os.path.relpath(image_path, base_library_path))
-    file_size = os.path.getsize(image_path)
-    modified_time = datetime.fromtimestamp(os.path.getmtime(image_path))
-
-    stream_route = f"/serve_image/{normalized_abs_path}"
+    absolute_path = _normalize_slashes(os.path.abspath(media_path))
+    relative_path = _normalize_slashes(os.path.relpath(media_path, library_path))
+    file_size = os.path.getsize(media_path)
+    modified_time = datetime.fromtimestamp(os.path.getmtime(media_path))
+    if kind == "video":
+        source_url = _build_file_route(media_path, "external")
+        thumbnail_route = _find_eagle_video_thumbnail(item_dir, media_path)
+        default_mime_type = "video/mp4"
+    else:
+        source_url = thumbnail_route = f"/serve_image/{absolute_path}"
+        default_mime_type = f"image/{ext}"
 
     tags = _normalize_item_tags(item.get("tags"))
-    original_url = item.get("website") or item.get("url")
     folder_ids = _extract_folder_ids(item.get("folders"))
     fallback_folder = item.get("folderId") or item.get("folder_id")
     if not folder_ids and fallback_folder:
         folder_ids = _extract_folder_ids([fallback_folder])
     folder_links = _build_eagle_folder_links(folder_ids)
-    similar_items = _build_eagle_similar_items(item_id, tags, folder_ids)
 
     metadata = PageMetadata(
-        name=item.get("name") or os.path.basename(image_path),
-        category="eagle-image",
+        name=item.get("name") or os.path.basename(media_path),
+        category=f"eagle-{kind}",
         tags=tags,
-        path=f"/EAGLE_image/{item_id}/",
-        thumbnail_route=stream_route,
-        filesystem_path=normalized_abs_path,
+        path=f"/EAGLE_{kind}/{item_id}/",
+        thumbnail_route=thumbnail_route,
+        filesystem_path=absolute_path,
         description=item.get("annotation") or item.get("note"),
         folders=folder_links,
-        similar=[entry.to_dict() for entry in similar_items],
-        ext=resolved_ext or None
+        ext=ext,
     )
-
-    image_data = MediaDetail(
+    detail = MediaDetail(
         name=metadata.name,
         relative_path=relative_path,
-        source_url=stream_route,
-        original_url=original_url,
-        thumbnail_route=stream_route,
-        mime_type=mimetypes.guess_type(image_path)[0] or f"image/{resolved_ext or 'jpeg'}",
+        source_url=source_url,
+        original_url=item.get("website") or item.get("url"),
+        thumbnail_route=thumbnail_route,
+        mime_type=mimetypes.guess_type(media_path)[0] or default_mime_type,
         size_bytes=file_size,
         size_display=_human_readable_size(file_size),
         modified_time=modified_time.strftime("%Y-%m-%d %H:%M"),
-        parent_url=None,
-        download_url=stream_route,
+        download_url=source_url,
         folders=folder_links,
-        ext=resolved_ext or None
+        ext=ext,
     )
+    return metadata, detail
 
-    return metadata, image_data
+
+def _find_eagle_media_file(item_dir, candidates, kind, reported_ext):
+    for candidate in candidates:
+        if not candidate:
+            continue
+        path = os.path.join(item_dir, candidate)
+        if not os.path.isfile(path):
+            continue
+        # Eagle's reported video extension applies to named candidates.
+        if kind == "video":
+            return path, reported_ext
+        ext = os.path.splitext(candidate)[1].lstrip(".").lower()
+        if ext in IMAGE_EXTENSIONS:
+            return path, ext
+
+    extensions = VIDEO_EXTENSIONS if kind == "video" else IMAGE_EXTENSIONS
+    if os.path.isdir(item_dir):
+        for entry in os.listdir(item_dir):
+            ext = os.path.splitext(entry)[1].lstrip(".").lower()
+            if ext in extensions:
+                return os.path.join(item_dir, entry), ext
+
+    raise MediaNotFound(f"{kind.capitalize()} file not found on disk.")
+
+
+def _find_eagle_video_thumbnail(item_dir, media_path):
+    if os.path.isdir(item_dir):
+        stem = os.path.splitext(os.path.basename(media_path))[0]
+        for ext in IMAGE_EXTENSIONS:
+            candidate = os.path.join(item_dir, f"{stem}_thumbnail.{ext}")
+            if os.path.isfile(candidate):
+                return f"/serve_image/{_normalize_slashes(os.path.abspath(candidate))}"
+    return DEFAULT_VIDEO_THUMBNAIL_ROUTE
 
 
 def _eagle_item_media_path(item, library_path):

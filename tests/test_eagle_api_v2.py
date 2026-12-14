@@ -8,9 +8,7 @@ import routes
 from src.flowinone.web.eagle import attach_pagination_urls
 import src.eagle_api as eagle
 from src.eagle_api.client import EagleAdminClient, EagleClient
-from src.eagle_api.models import EagleCapabilities
 from src.file_handler import eagle_integration
-from src.file_handler.models import MediaEntry
 
 
 def _response(payload):
@@ -142,32 +140,18 @@ def test_capabilities_combines_eagle_and_optional_ai_state():
 
 
 def test_ai_similar_results_use_the_v2_results_envelope(monkeypatch):
-    monkeypatch.setattr(
-        eagle_integration,
-        "get_eagle_capabilities",
-        lambda: EagleCapabilities(available=True, ai_ready=True),
-    )
-    monkeypatch.setattr(
-        eagle_integration.EG,
-        "EAGLE_ai_search_similar",
-        lambda *args, **kwargs: {
-            "status": "success",
-            "data": {"results": [{"item": {"id": "match", "name": "Match", "ext": "jpg"}, "score": 0.875}]},
-        },
-    )
-    monkeypatch.setattr(
-        eagle_integration,
-        "_format_eagle_items",
-        lambda items, **kwargs: [
-            MediaEntry(id=item["id"], name=item["name"], url="/image", thumbnail_route="/thumb", item_path=None, media_type="image", ext=item["ext"])
-            for item in items
-        ],
-    )
+    session = Mock()
+    session.request.return_value = _response({
+        "status": "success",
+        "data": {"results": [{"item": {"id": "match", "name": "Match", "ext": "jpg"}, "score": 0.875}]},
+    })
+    monkeypatch.setattr(eagle, "default_client", EagleClient(session=session))
 
-    matches = eagle_integration._build_eagle_similar_items("current", [], [], limit=6)
+    response = eagle.EAGLE_ai_search_similar("current", limit=6)
+    match = eagle.EagleAIResult.from_response_data(response["data"]["results"][0])
 
-    assert [match.id for match in matches] == ["match"]
-    assert matches[0].description == "AI similarity 88%"
+    assert match.item["id"] == "match"
+    assert match.score == 0.875
 
 
 def test_eagle_sorting_does_not_mutate_or_reorder_when_preserving_api_order():

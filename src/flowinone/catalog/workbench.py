@@ -20,7 +20,7 @@ def _mode_sql(database, mode, media=''):
         clause, params = ModeService(database).predicate(mode)
     if media:
         from .media import media_category_sql
-        clause += f' AND ({media_category_sql()})=:browse_media'
+        clause += f' AND ({media_category_sql(reviewed=True)})=:browse_media'
         params = {**params, 'browse_media': media}
     return clause, params
 

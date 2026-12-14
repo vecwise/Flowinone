@@ -25,6 +25,7 @@ UI_ENDPOINTS = frozenset({
     "catalog.collection_home", "catalog.collection_entry",
     "catalog.classification_settings",
     "catalog.preference_settings",
+    "catalog.media_review",
     "catalog.mode_settings", "catalog.collection_settings", "catalog.collection_editor",
     "resource_library.resource_index", "resource_library.resource_detail", "resource_library.resource_versions",
     "eagle.list_all_eagle_folder", "eagle.view_eagle_folder", "eagle.list_eagle_tags",

@@ -2,7 +2,6 @@
 
 import mimetypes
 import os
-import random
 from datetime import datetime
 
 from src.flowinone.config import DB_route_internal, DB_route_external
@@ -136,195 +135,72 @@ def get_folder_images(folder_path, src=None):
 
 
 def get_video_details(video_path, src=None):
-    """
-    取得影片詳細資訊與播放所需路徑。
-    """
-    normalized_src = _normalize_source(src)
-    safe_video_path = _safe_relative_path(video_path)
-    base_dir = DB_route_external if normalized_src == "external" else DB_route_internal
-    target_path = os.path.join(base_dir, safe_video_path) if safe_video_path else base_dir
-
-    if not os.path.isfile(target_path) or not _is_video_file(target_path):
-        raise MediaNotFound(target_path)
-
-    file_name = os.path.basename(safe_video_path) if safe_video_path else os.path.basename(target_path)
-    file_ext = os.path.splitext(file_name)[1].lstrip(".").lower()
-    file_size = os.path.getsize(target_path)
-    modified_time = datetime.fromtimestamp(os.path.getmtime(target_path))
-    thumbnail_route = _find_video_thumbnail(target_path, normalized_src)
-    source_url = _build_file_route(target_path, normalized_src)
-    mime_type = mimetypes.guess_type(file_name)[0] or "video/mp4"
-
-    parent_relative = _normalize_slashes(os.path.dirname(safe_video_path))
-    parent_url = _build_folder_url(parent_relative, normalized_src) if parent_relative else ("/" if normalized_src == "external" else "/?src=internal")
-
-    folder_links = []
-    if parent_relative:
-        folder_links.append({
-            "name": os.path.basename(parent_relative) or parent_relative,
-            "url": parent_url
-        })
-    else:
-        root_name = os.path.basename(os.path.normpath(DB_route_external if normalized_src == "external" else DB_route_internal)) or "Root"
-        folder_links.append({
-            "name": root_name,
-            "url": parent_url
-        })
-
-    similar_items = _build_local_similar_items(target_path, base_dir, normalized_src, limit=6)
-
-    metadata = PageMetadata(
-        name=file_name,
-        category="video",
-        tags=[],
-        path=_build_video_url(safe_video_path, normalized_src),
-        thumbnail_route=thumbnail_route,
-        filesystem_path=os.path.abspath(os.path.dirname(target_path)),
-        folders=folder_links,
-        similar=[item.to_dict() for item in similar_items],
-        ext=file_ext or None
-    )
-
-    video_data = MediaDetail(
-        name=file_name,
-        relative_path=safe_video_path,
-        source_url=source_url,
-        thumbnail_route=thumbnail_route,
-        original_url=None,
-        mime_type=mime_type,
-        size_bytes=file_size,
-        size_display=_human_readable_size(file_size),
-        modified_time=modified_time.strftime("%Y-%m-%d %H:%M"),
-        parent_url=parent_url,
-        download_url=source_url,
-        folders=folder_links,
-        ext=file_ext or None
-    )
-
-    return metadata, video_data
+    """取得影片詳細資訊與播放所需路徑。"""
+    return _get_local_media_details(video_path, src, "video")
 
 
 def get_image_details(image_path, src=None):
-    """
-    取得圖片詳細資訊與展示所需路徑。
-    """
-    normalized_src = _normalize_source(src)
-    safe_image_path = _safe_relative_path(image_path)
-    base_dir = DB_route_external if normalized_src == "external" else DB_route_internal
-    target_path = os.path.join(base_dir, safe_image_path) if safe_image_path else base_dir
+    """取得圖片詳細資訊與展示所需路徑。"""
+    return _get_local_media_details(image_path, src, "image")
 
-    if not os.path.isfile(target_path) or not _is_image_file(target_path):
+
+def _get_local_media_details(path, src, kind):
+    normalized_src = _normalize_source(src)
+    relative_path = _safe_relative_path(path)
+    base_dir = DB_route_external if normalized_src == "external" else DB_route_internal
+    target_path = os.path.join(base_dir, relative_path) if relative_path else base_dir
+
+    matches_type = _is_video_file if kind == "video" else _is_image_file
+    if not os.path.isfile(target_path) or not matches_type(target_path):
         raise MediaNotFound(target_path)
 
-    file_name = os.path.basename(safe_image_path) if safe_image_path else os.path.basename(target_path)
-    file_ext = os.path.splitext(file_name)[1].lstrip(".").lower()
+    file_name = os.path.basename(relative_path or target_path)
+    file_ext = os.path.splitext(file_name)[1].lstrip(".").lower() or None
     file_size = os.path.getsize(target_path)
     modified_time = datetime.fromtimestamp(os.path.getmtime(target_path))
     source_url = _build_file_route(target_path, normalized_src)
-    mime_type = mimetypes.guess_type(file_name)[0] or "image/jpeg"
-
-    parent_relative = _normalize_slashes(os.path.dirname(safe_image_path))
-    parent_url = _build_folder_url(parent_relative, normalized_src) if parent_relative else ("/" if normalized_src == "external" else "/?src=internal")
-
-    folder_links = []
-    if parent_relative:
-        folder_links.append({
-            "name": os.path.basename(parent_relative) or parent_relative,
-            "url": parent_url
-        })
+    if kind == "video":
+        thumbnail_route = _find_video_thumbnail(target_path, normalized_src)
+        detail_url = _build_video_url(relative_path, normalized_src)
+        filesystem_path = os.path.dirname(target_path)
+        default_mime_type = "video/mp4"
     else:
-        root_name = os.path.basename(os.path.normpath(DB_route_external if normalized_src == "external" else DB_route_internal)) or "Root"
-        folder_links.append({
-            "name": root_name,
-            "url": parent_url
-        })
+        thumbnail_route = source_url
+        detail_url = _build_image_url(relative_path, normalized_src)
+        filesystem_path = target_path
+        default_mime_type = "image/jpeg"
 
-    similar_items = _build_local_similar_items(target_path, base_dir, normalized_src, limit=6)
+    parent_relative = _normalize_slashes(os.path.dirname(relative_path))
+    parent_url = _build_folder_url(parent_relative, normalized_src)
+    folder_path = parent_relative or os.path.normpath(base_dir)
+    folder_name = os.path.basename(folder_path) or parent_relative or "Root"
+    folder_links = [{"name": folder_name, "url": parent_url}]
 
     metadata = PageMetadata(
         name=file_name,
-        category="image",
+        category=kind,
         tags=[],
-        path=_build_image_url(safe_image_path, normalized_src),
-        thumbnail_route=source_url,
-        filesystem_path=os.path.abspath(target_path),
+        path=detail_url,
+        thumbnail_route=thumbnail_route,
+        filesystem_path=os.path.abspath(filesystem_path),
         folders=folder_links,
-        similar=[item.to_dict() for item in similar_items],
-        ext=file_ext or None
+        ext=file_ext,
     )
-
-    image_data = MediaDetail(
+    detail = MediaDetail(
         name=file_name,
-        relative_path=safe_image_path,
+        relative_path=relative_path,
         source_url=source_url,
-        thumbnail_route=source_url,
-        original_url=None,
-        mime_type=mime_type,
+        thumbnail_route=thumbnail_route,
+        mime_type=mimetypes.guess_type(file_name)[0] or default_mime_type,
         size_bytes=file_size,
         size_display=_human_readable_size(file_size),
         modified_time=modified_time.strftime("%Y-%m-%d %H:%M"),
         parent_url=parent_url,
         download_url=source_url,
         folders=folder_links,
-        ext=file_ext or None
+        ext=file_ext,
     )
-
-    return metadata, image_data
-
-
-def _build_local_similar_items(target_path, base_dir, src, limit=6):
-    """
-    根據同資料夾內容挑選相似的本地項目。
-    """
-    parent_dir = os.path.dirname(target_path)
-    try:
-        entries = os.listdir(parent_dir)
-    except (FileNotFoundError, PermissionError):
-        return []
-
-    candidates = []
-    for entry in entries:
-        if entry.startswith("."):
-            continue
-        abs_entry = os.path.join(parent_dir, entry)
-        if abs_entry == target_path or not os.path.isfile(abs_entry):
-            continue
-
-        try:
-            rel_entry = os.path.relpath(abs_entry, base_dir)
-        except ValueError:
-            continue
-        rel_entry = _normalize_slashes(rel_entry)
-
-        if _is_image_file(entry):
-            candidates.append(MediaEntry(
-                id=rel_entry,
-                name=os.path.splitext(entry)[0] or entry,
-                url=_build_image_url(rel_entry, src),
-                thumbnail_route=_build_file_route(abs_entry, src),
-                item_path=os.path.abspath(abs_entry),
-                media_type="image",
-                ext=os.path.splitext(entry)[1].lstrip(".").lower() or None
-            ))
-        elif _is_video_file(entry):
-            candidates.append(MediaEntry(
-                id=rel_entry,
-                name=os.path.splitext(entry)[0] or entry,
-                url=_build_video_url(rel_entry, src),
-                thumbnail_route=_find_video_thumbnail(abs_entry, src),
-                item_path=os.path.abspath(abs_entry),
-                media_type="video",
-                ext=os.path.splitext(entry)[1].lstrip(".").lower() or None
-            ))
-
-    if not candidates:
-        return []
-
-    sample_size = min(limit, len(candidates))
-    if sample_size <= 0:
-        return []
-
-    return random.sample(candidates, sample_size)
+    return metadata, detail
 
 
 def has_db_main() -> bool:

@@ -1,8 +1,12 @@
 {% if current_context %}
 <div class="current-context catalog-context" aria-label="目前瀏覽條件">
-  <strong class="sr-only">{{ current_context.label }}</strong>
+  {% if collection %}
+  <strong class="collection-applied-label">已套用條件</strong>
+  <span class="collection-source-summary">來源：{{ source_summary }}</span>
+  {% if current_context.named %}<span class="collection-source-summary">常用條件：{{ current_context.label }}</span>{% endif %}
+  {% else %}<strong class="sr-only">{{ current_context.label }}</strong>{% endif %}
   {% for chip in filter_chips %}<a class="catalog-filter-chip" href="{{ chip.url }}" aria-label="移除條件：{{ chip.label }}">{{ chip.label }} <span aria-hidden="true">×</span></a>{% endfor %}
-  <a class="catalog-clear" href="{{ reset_url }}">清除篩選</a>
+  {% if not collection or filter_chips %}<a class="catalog-clear" href="{{ reset_url }}">{{ '清除頁內篩選' if collection else '清除篩選' }}</a>{% endif %}
   <span class="sr-only" data-context-copy-status role="status"></span>
 </div>
 {% endif %}

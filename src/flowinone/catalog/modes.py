@@ -241,54 +241,9 @@ class ModeService:
         return 'non-h'
 
     def filter_records(self, records, source, mode):
-        """Use canonical classification for indexed records, fallback for new ones.
-
-        Folder/tag cards use neutral covers so a representative item from a
-        different mode cannot leak into a source's navigation directory.
-        """
-        from src.flowinone.resource_library.canonical import normalize_resource_url
-        mode = normalize_mode(mode)
-        if not records:
-            return []
-        keys = set()
-        for record in records:
-            keys.update(str(record.get(key) or '') for key in ('id', 'source_key', 'relative_path', 'source_path'))
-            value = record.get('original_url') or record.get('url')
-            if str(value or '').startswith(('http://', 'https://')):
-                try:
-                    keys.add(normalize_resource_url(value))
-                except ValueError:
-                    pass
-        keys.discard('')
-        with self.database.engine.connect() as conn:
-            rows = conn.execute(text('''SELECT o.catalog_item_id,o.source_key,o.source_path,o.original_url,
-                CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.folder_id') END folder_id
-                FROM catalog_origins o WHERE o.source_kind=:source AND o.stale=0 AND
-                (o.catalog_item_id IN (SELECT value FROM json_each(:keys)) OR o.source_key IN (SELECT value FROM json_each(:keys)) OR o.source_path IN (SELECT value FROM json_each(:keys))
-                OR o.original_url IN (SELECT value FROM json_each(:keys))
-                OR (json_valid(o.metadata_json) AND json_extract(o.metadata_json,'$.folder_id') IN (SELECT value FROM json_each(:keys))))'''),
-                {'source': source, 'keys': json.dumps(sorted(keys))}).mappings().all()
-        by_key = {}
-        for row in rows:
-            for key in ('catalog_item_id', 'source_key', 'source_path', 'original_url', 'folder_id'):
-                if row[key]:
-                    by_key.setdefault(str(row[key]), set()).add(row['catalog_item_id'])
-        allowed = self.matching_ids(list({row['catalog_item_id'] for row in rows}), mode)
-        filtered = []
-        for record in records:
-            identifiers = [str(record.get(key) or '') for key in ('id', 'source_key', 'relative_path', 'source_path')]
-            value = record.get('original_url') or record.get('url')
-            if str(value or '').startswith(('http://', 'https://')):
-                try:
-                    identifiers.append(normalize_resource_url(value))
-                except ValueError:
-                    pass
-            indexed = set().union(*(by_key.get(key, set()) for key in identifiers))
-            if (indexed and indexed.intersection(allowed)) or (not indexed and self.record_mode(record) == mode):
-                if (record.get('media_type') or record.get('item_type')) in {'folder', 'tag'}:
-                    record = {**record, 'thumbnail_route': '/static/collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg'}
-                filtered.append(record)
-        return filtered
+        """Mode guard for source-owned details and recommendation records."""
+        from .source_records import filter_source_records
+        return filter_source_records(self.database, records, source, mode, mode_only=True)
 
     def require_origin(self, source, key, mode, fallback=None):
         from flask import abort

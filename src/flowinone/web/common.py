@@ -196,52 +196,12 @@ def content_card_from_db_item(
     }
 
 
-def decorate_related_items(items: list[dict] | None, metadata: dict | None = None) -> list[dict]:
-    from .browse_sources import source_preference
-
-    preferred = source_preference()
-    source = "local" if request.blueprint == "media" else "eagle"
-    if preferred and source not in preferred:
-        return []
-    decorated = []
-    metadata = metadata or {}
-    tags = metadata.get("tags") or []
-    folders = metadata.get("folders") or []
-    for item in items or []:
-        decorated.append(
-            content_card_from_media(
-                item,
-                source_label="Related",
-                why=item.get("description")
-                or ("同 tag" if tags else "同來源資料夾" if folders else "相鄰項目"),
-                lane="up-next",
-            )
-        )
-    return decorated
-
-
 def catalog_related_for_origin(
     source_kind: str, source_key: str, limit: int = 12
 ) -> list[dict]:
     from .detail_recommendations import related_for_origin
 
     return related_for_origin(source_kind, source_key, limit=limit)
-
-
-def merge_related(
-    primary: list[dict], catalog_items: list[dict], limit: int = 18
-) -> list[dict]:
-    seen = set()
-    output = []
-    for item in [*primary, *catalog_items]:
-        key = item.get("url") or item.get("title")
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        output.append(item)
-        if len(output) >= limit:
-            break
-    return output
 
 
 def build_detail_actions(media_kind: str, metadata: dict | None) -> list[dict]:

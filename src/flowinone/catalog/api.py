@@ -38,6 +38,7 @@ from .browse import CatalogService
 from .discovery import DiscoveryService
 from .http import bp, _database
 from .query import CATALOG_SOURCES, CatalogQuery
+from .query_params import query_from_params
 from .preferences import PreferenceService, PreferenceChanged
 from src.flowinone.web.schemas import PreferenceFeedbackRequest, PreferenceFeedbackOutput
 from .presentation import visible_items
@@ -246,10 +247,8 @@ def _validated_api_query() -> CatalogQuery:
 
 
 def _catalog_query_from_params(query: CatalogListQuery) -> CatalogQuery:
-    values = query.model_dump()
-    values["sources"] = values.pop("source")
-    values["item_type"] = values.pop("type")
-    return apply_source_preference(CatalogQuery.create(**values))
+    return apply_source_preference(query_from_params(
+        query.model_dump(), restrict_sources=False, legacy_bookmark=False))
 
 
 @bp.post('/api/catalog/items/<item_id>/preference')
@@ -524,6 +523,8 @@ def api_sync():
             "sources": selected_sources,
             "full_rescan": payload.full_rescan,
         }
+        if payload.refresh_local_index:
+            job_payload["refresh_local_index"] = True
         job = JobQueue(_database()).queue(
             "catalog_sync",
             resource_id=None,
@@ -536,8 +537,9 @@ def api_sync():
         )
         return validated_json({"job": job}, CatalogSyncJobEnvelope, 202)
     return validated_json(
-        CatalogSyncService(_database()).sync(
-            payload.sources, full_rescan=payload.full_rescan
+        CatalogSyncService(_database()).refresh_sources(
+            payload.sources, full_rescan=payload.full_rescan,
+            refresh_local_index=payload.refresh_local_index,
         ),
         CatalogSyncOutput,
     )

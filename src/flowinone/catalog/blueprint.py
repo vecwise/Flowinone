@@ -20,11 +20,13 @@ from . import classification_web as _classification_web
 from . import mode_web as _mode_web
 from . import collection_web as _collection_web
 from . import preference_web as _preference_web
+from . import media_review_web as _media_review_web
 from .browse import CatalogService
 from .commands import register_catalog_commands
 from .http import bp, _database
 from .presentation import SOURCE_LABELS, bookmark_source_health as _bookmark_source_health, visible_items
 from .query import CATALOG_SOURCES, CatalogQuery
+from .query_params import query_from_params, query_pairs
 from .preferences import PreferenceChanged
 from .media import MEDIA_LABELS
 from .channels import CHANNEL_LABELS
@@ -64,98 +66,15 @@ ITEM_TYPE_LABELS = {
 
 
 def _navigator_query() -> CatalogQuery:
-    """Build a query whose source defaults always match the chosen scope."""
-    from .classification import parse_attributes
     try:
-        parse_attributes(request.args.getlist('attribute'))
+        return apply_source_preference(query_from_params(request.args, scopes=("all", "gallery")))
     except ValueError as exc:
         abort(400, description=str(exc))
-    scope = request.args.get("scope", "all").strip().lower()
-    if scope not in NAVIGATOR_SCOPE_SOURCES:
-        scope = "all"
-    allowed_sources = NAVIGATOR_SCOPE_SOURCES[scope]
-    requested_sources = request.args.getlist("source")
-    sources = tuple(source for source in requested_sources if source in allowed_sources) or allowed_sources
-    item_type = request.args.get("type")
-    if item_type == "bookmark":
-        # Older links used bookmark as a type, although it denotes an origin.
-        sources = ("bookmarks",)
-        item_type = None
-    return apply_source_preference(CatalogQuery.create(
-        q=request.args.get("q"), scope=scope, sources=sources,
-        channel=request.args.get('channel'),
-        album_reading=request.args.get('album_reading'),
-        mode=request.args.get('mode'),
-        item_type=item_type,
-        media=request.args.get("media"),
-        folder=request.args.get("folder"),
-        target=request.args.get("target"),
-        tags=request.args.getlist("tags") or request.args.get("tags"),
-        attribute=request.args.getlist('attribute'),
-        attribute_scope=request.args.get('attribute_scope'),
-        country_mode=request.args.get('country_mode'),
-        tag_mode=request.args.get("tag_mode"), favorite=request.args.get("favorite"),
-        unviewed=request.args.get("unviewed"),
-        archive=request.args.get("archive"),
-        duration_min=request.args.get("duration_min"), duration_max=request.args.get("duration_max"),
-        added_from=request.args.get("added_from"), added_to=request.args.get("added_to"),
-        sort=request.args.get("sort"), seed=request.args.get("seed"),
-        reverse=request.args.get("reverse"),
-        limit=request.args.get("limit"), cursor=request.args.get("cursor"),
-    ))
 
 
 def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) -> list[tuple[str, str]]:
-    pairs = [("scope", query.scope)]
-    if query.channel:
-        pairs.append(('channel', query.channel))
-    if query.album_reading:
-        pairs.append(('album_reading', '1'))
-    if query.mode:
-        pairs.append(('mode', query.mode))
-    return_to = _album_return_url() if not query.channel or query.album_reading else None
-    if return_to:
-        pairs.append(("return_to", return_to))
-    if query.q:
-        pairs.append(("q", query.q))
-    pairs.extend(("source", source) for source in query.sources)
-    if query.item_type:
-        pairs.append(("type", query.item_type))
-    if query.media:
-        pairs.append(("media", query.media))
-    if query.folder:
-        pairs.append(("folder", query.folder))
-    if query.target:
-        pairs.append(("target", query.target))
-    if query.tags:
-        pairs.extend((("tags", ",".join(query.tags)), ("tag_mode", query.tag_mode)))
-    pairs.extend(('attribute', value) for value in query.attribute)
-    if query.attribute:
-        pairs.append(('attribute_scope', query.attribute_scope))
-    if query.country_mode != 'any' or any(v.startswith('country=') for v in query.attribute):
-        pairs.append(('country_mode', query.country_mode))
-    if query.favorite:
-        pairs.append(("favorite", "1"))
-    if query.unviewed:
-        pairs.append(("unviewed", "1"))
-    if query.archive == "archived":
-        pairs.append(("archive", "archived"))
-    if query.duration_min is not None:
-        pairs.append(("duration_min", str(query.duration_min)))
-    if query.duration_max is not None:
-        pairs.append(("duration_max", str(query.duration_max)))
-    if query.added_from:
-        pairs.append(("added_from", query.added_from))
-    if query.added_to:
-        pairs.append(("added_to", query.added_to))
-    pairs.extend((("sort", query.sort), ("limit", str(query.limit))))
-    if query.reverse:
-        pairs.append(("reverse", "1"))
-    if query.seed:
-        pairs.append(("seed", str(query.seed)))
-    if cursor:
-        pairs.append(("cursor", cursor))
-    return pairs
+    return query_pairs(query, cursor=cursor,
+                       return_to=_album_return_url() if not query.channel or query.album_reading else None)
 
 
 def _album_return_url():
@@ -569,11 +488,14 @@ def navigator_page():
         service, query, payload["facets"], active_sources=active_sources,
     ) if active_sources and not query.album_reading else []
     collection = g.navigator_target if query.target.startswith('collection:') else None
-    reset_query = CatalogQuery.create(scope=query.scope, sources=query.sources, archive=query.archive, mode=query.mode, channel=query.channel,
-                                     album_reading=query.album_reading,
-                                     target=query.target if collection or query.album_reading else '',
-                                     media=query.media if collection else '',
-                                     sort='page_order' if query.album_reading else 'recently_added')
+    reset_query = CatalogQuery.create(
+        scope=query.scope, sources=query.sources, archive='active' if collection else query.archive,
+        mode=query.mode, channel=query.channel, album_reading=query.album_reading,
+        target=query.target if collection or query.album_reading else '',
+        sort=query.sort if collection else 'page_order' if query.album_reading else 'recently_added',
+        reverse=collection and query.sort != 'relevance' and query.reverse,
+        seed=query.seed if collection else 0,
+    )
     random_values = query.public_dict()
     random_values.update({"sort": "random", "seed": 0, "cursor": ""})
     active_context = getattr(g, "navigator_context", None)
@@ -608,13 +530,21 @@ def navigator_page():
         or query.favorite or query.unviewed or query.duration_min is not None
         or query.duration_max is not None or query.added_from or query.added_to or query.archive == "archived"
     )
+    applied_pairs = _navigator_query_pairs(query)
+    search_excluded = {
+        "q", "type", "tags", "tag_mode", "attribute", "attribute_scope", "country_mode",
+        "favorite", "unviewed", "duration_min", "duration_max", "return_to",
+    }
+    if not query.channel:
+        search_excluded.add("media")
+    if not query.q and query.sort == "recently_added":
+        search_excluded.add("sort")  # A new search defaults to relevance.
     return render_catalog_browse(
         **(sidebar_context(_database(), CatalogQuery.create(channel=query.channel, mode=query.mode, sources=query.sources)
                           if query.album_reading else query, eagle_allowed=eagle_available) if not collection
            else {'workbench_nav': [], 'workbench_sections': []}),
         collection=collection,
-        capture_collection_url=url_for('catalog.collection_editor', capture='1') + '&' + urlencode(
-            [(key, value) for key, value in _navigator_query_pairs(query) if key != 'cursor']),
+        capture_collection_url=url_for('catalog.collection_editor', capture='1') + '&' + urlencode(applied_pairs),
         title=f"{gallery_heading} · Flowinone",
         gallery_heading=gallery_heading,
         gallery_home=_gallery_home(query),
@@ -645,10 +575,10 @@ def navigator_page():
         random_url=_navigator_url(CatalogQuery.create(**random_values)),
         history_url=_quick_filter_url(query, sort='recently_viewed', cursor=''),
         personal_views_url=_quick_filter_url(query, sort='most_viewed', cursor=''),
-        metrics_refresh_url=url_for('catalog.refresh_website_metrics') + '?' + urlencode(_navigator_query_pairs(query)),
+        metrics_refresh_url=url_for('catalog.refresh_website_metrics') + '?' + urlencode(applied_pairs),
         all_sources_url=_navigator_url(_with_scope(query, "all")),
-        sort_fields=[(key, value) for key, value in _navigator_query_pairs(query)
-                     if key not in {"sort", "reverse", "cursor"}]
+        search_fields=[pair for pair in applied_pairs if pair[0] not in search_excluded],
+        sort_fields=[pair for pair in applied_pairs if pair[0] != "sort"]
                     + ([("view", "list")] if view == "list" else [])
                     + ([("shape", request.args["shape"])] if request.args.get("shape") else []),
         recent_sessions=_navigator_recent_sessions(service),

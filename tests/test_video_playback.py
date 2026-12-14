@@ -36,7 +36,6 @@ def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: 
     monkeypatch.setattr(common, "is_eagle_available", lambda: True)
     monkeypatch.setattr(eagle_integration, "_get_eagle_library_path", lambda: str(eagle))
     monkeypatch.setattr(eagle_integration, "_build_eagle_folder_links", lambda _ids: [])
-    monkeypatch.setattr(eagle_integration, "_build_eagle_similar_items", lambda *_args: [])
     monkeypatch.setattr(
         eagle_integration.EG,
         "EAGLE_get_item_info",

@@ -16,6 +16,18 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-media-review-import')
+    @click.argument('path', type=click.Path(path_type=Path, exists=True, dir_okay=False))
+    def catalog_media_review_import(path):
+        """Load a local confirmation checklist; preserve previously saved decisions."""
+        import json
+        from .media_review import MediaReviewService
+        try:
+            result = MediaReviewService(_database()).import_items(json.loads(path.read_text(encoding='utf-8')))
+        except (ValueError, OSError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(result)
+
     @app.cli.command('catalog-metrics-import')
     def catalog_metrics_import():
         """Import website counts from saved annotations, without network requests."""
@@ -35,11 +47,12 @@ def register_catalog_commands(app: Flask) -> None:
         is_flag=True,
         help="Discard any Eagle checkpoint and rebuild every Eagle projection.",
     )
-    def catalog_sync(sources: tuple[str, ...], full_rescan: bool) -> None:
+    @click.option("--refresh-local-index", is_flag=True, help="Scan Local files before updating the Catalog.")
+    def catalog_sync(sources: tuple[str, ...], full_rescan: bool, refresh_local_index: bool) -> None:
         selected = CATALOG_SOURCES if "all" in sources else sources
         click.echo(
-            CatalogSyncService(_database()).sync(
-                selected, full_rescan=full_rescan
+            CatalogSyncService(_database()).refresh_sources(
+                selected, full_rescan=full_rescan, refresh_local_index=refresh_local_index
             )
         )
 

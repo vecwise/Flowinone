@@ -95,12 +95,7 @@ def collection_editor(key=None):
             captured_range = '原範圍目前無法使用（保留原參照）'
     filters = values['rules']['filters']
     try:
-        extra_query = CatalogQuery.create(**filters)
-        extra_active = bool(extra_query.media or extra_query.item_type or extra_query.folder or extra_query.target
-                            or extra_query.attribute or extra_query.favorite or extra_query.unviewed
-                            or extra_query.archive == 'archived' or extra_query.duration_min is not None
-                            or extra_query.duration_max is not None or extra_query.added_from or extra_query.added_to
-                            or set(extra_query.sources) != set(CATALOG_SOURCES) or extra_query.scope != 'all')
+        extra_active = CatalogQuery.create(**filters).has_filters()
     except ValueError as exc:
         # Rendering a rejected captured filter must keep its correction controls usable.
         error, extra_active = error or str(exc), True

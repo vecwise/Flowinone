@@ -1,0 +1,70 @@
+{% set review = media_review %}
+<section class="resource-surface media-review" aria-labelledby="media-review-title" data-media-review-scope="{{ review.draft_scope }}" data-media-review-submitted="{{ '1' if media_review_error else '0' }}">
+  <script type="application/json" data-media-review-saved>{{ get_flashed_messages(category_filter=['media-review-saved'])|tojson }}</script>
+  <div class="inventory-heading media-review-heading">
+    <div><h2 id="media-review-title">{{ review.counts.pending }} 筆待確認</h2>
+      <p class="inventory-boundary">已確認 {{ review.counts.saved }}／{{ review.counts.total }} 筆 · 可逐筆儲存，或選好後一次儲存本頁</p>
+    </div>
+    <nav class="inventory-state-links" aria-label="確認狀態">
+      {% for key,label in review_statuses.items() %}<a class="mode-pill{% if review.status == key %} is-active{% endif %}" href="{{ url_for('catalog.media_review', status=key, q=review.q) }}" {% if review.status == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </div>
+  <p class="inventory-detail-note">這裡包含全部來源，不受上方瀏覽模式與來源篩選影響。儲存後套用到影片／Album 專區；已確認的項目可隨時改選。</p>
+  <p class="inventory-detail-note" data-media-review-draft-status role="status" hidden>尚未儲存的選擇會保存在此瀏覽器，換頁、搜尋或重新整理會自動還原。</p>
+  <noscript><p class="inventory-detail-note">瀏覽器未啟用 JavaScript，離開前請先儲存本頁選擇。</p></noscript>
+  {% for message in get_flashed_messages(category_filter=['media-review']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if media_review_error %}<p class="resource-alert is-error" role="alert">{{ media_review_error }}</p>{% endif %}
+  <form class="inventory-filters" method="get" action="{{ url_for('catalog.media_review') }}" role="search" aria-label="搜尋待確認清單">
+    <input type="hidden" name="status" value="{{ review.status }}">
+    <label for="media-review-search">搜尋清單<input id="media-review-search" name="q" type="search" maxlength="300" value="{{ review.q }}" placeholder="收藏標題、來源網址、原因或編號"></label>
+    <button type="submit" class="action-button">搜尋</button>
+    {% if review.q %}<a class="action-button" href="{{ url_for('catalog.media_review', status=review.status) }}">清除搜尋</a>{% endif %}
+  </form>
+  <p class="inventory-result-count" role="status">符合條件 {{ review.total }} 筆 · 顯示 {{ review.start }}–{{ review.end }} 筆</p>
+  {% if review['items'] %}
+  <form id="media-review-decisions" method="post" aria-label="儲存本頁媒體分類" action="{{ url_for('catalog.media_review', status=review.status, q=review.q, page=review.page) }}#media-review-title">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="inventory-batch-toolbar media-review-batch-toolbar">
+    <button type="submit" class="action-button primary" name="action" value="save_page">儲存本頁所有選擇</button>
+    <span>只儲存已選擇的項目，未選擇的保留原狀。</span>
+  </div>
+  <div class="data-table-wrap"><table class="data-table media-review-table">
+    <caption class="sr-only">媒體分類確認清單：收藏、原站、不確定原因與分類決定</caption>
+    <thead><tr><th scope="col">收藏與原站</th><th scope="col">不確定的原因</th><th scope="col">你的確認</th></tr></thead>
+    <tbody>{% for item in review['items'] %}
+      <tr id="review-{{ item.catalog_item_id }}" data-media-review-item="{{ item.catalog_item_id }}">
+        <th scope="row">
+          <small class="media-review-reference">{{ item.review_key }} · {{ item.host }}</small>
+          <a class="media-review-title" href="{{ url_for('local.inventory_detail', item_id=item.catalog_item_id) }}">{{ item.title }}</a>
+          {% if item.link %}<a class="media-review-original" href="{{ item.link }}" target="_blank" rel="noopener noreferrer" aria-label="開啟原站：{{ item.title }}">開啟原站 ↗</a>{% else %}<span class="inventory-detail-note">原站連結無法使用</span>{% endif %}
+        </th>
+        <td class="media-review-reason">{{ item.reason }}</td>
+        <td>
+          {% if item.editable %}
+          <div class="media-review-decision">
+            <input type="hidden" name="review_item_id" value="{{ item.catalog_item_id }}">
+            <input type="hidden" name="revision_{{ item.catalog_item_id }}" value="{{ item.revision }}">
+            <input type="hidden" name="draft_token_{{ item.catalog_item_id }}" value="{{ review_draft_tokens.get(item.catalog_item_id, '') }}">
+            <label class="sr-only" for="decision-{{ item.catalog_item_id }}">{{ item.review_key }} 的媒體分類</label>
+            {% set selected = review_submitted.get(item.catalog_item_id, item.decision) %}
+            <select id="decision-{{ item.catalog_item_id }}" name="decision_{{ item.catalog_item_id }}" data-media-review-saved-choice="{{ item.decision or '' }}">
+              <option value="" {% if not selected %}selected{% endif %}>選擇分類</option>
+              {% for key,label in review_decisions.items() %}<option value="{{ key }}" {% if selected == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="action-button" name="save_item" value="{{ item.catalog_item_id }}" aria-label="儲存 {{ item.review_key }} 的分類">儲存</button>
+          </div>
+          {% else %}<p class="media-review-unavailable">收藏網址或來源類型已變更，請重新核對。</p>{% endif %}
+          <small class="media-review-saved">{% if item.decision %}已儲存：{{ review_decisions[item.decision] }}<br><time datetime="{{ item.updated_at }}">{{ item.updated_display }}</time>{% else %}尚未儲存{% endif %}</small>
+        </td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <div class="media-review-batch-footer"><button type="submit" class="action-button primary" name="action" value="save_page">儲存本頁所有選擇</button></div>
+  </form>
+  {% if review.pages > 1 %}<nav class="resource-pagination" aria-label="媒體待確認分頁">
+    {% if review.page > 1 %}<a class="action-button" href="{{ url_for('catalog.media_review', status=review.status, q=review.q, page=review.page-1) }}">上一頁</a>{% endif %}
+    <span>第 {{ review.page }}／{{ review.pages }} 頁 · 每頁 25 筆</span>
+    {% if review.page < review.pages %}<a class="action-button" href="{{ url_for('catalog.media_review', status=review.status, q=review.q, page=review.page+1) }}">下一頁</a>{% endif %}
+  </nav>{% endif %}
+  {% else %}<div class="inventory-empty"><h3>{{ '找不到符合條件的項目' if review.q else '目前沒有待確認項目' if review.status == 'pending' else '目前沒有已確認項目' if review.status == 'saved' else '目前沒有確認清單' }}</h3><p>{{ '試試其他標題、網址或原因。' if review.q else '可切換其他確認狀態查看收藏。' }}</p></div>{% endif %}
+</section>

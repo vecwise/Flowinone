@@ -180,6 +180,7 @@ class PersonLinkRequest(ApiInput):
 
 
 class CatalogSyncRequest(ApiInput):
+    refresh_local_index: StrictBool = False
     sources: list[CatalogSource] = Field(default=list(CatalogSource.__args__), min_length=1)
     full_rescan: StrictBool = False
 

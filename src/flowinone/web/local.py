@@ -23,7 +23,6 @@ from src.file_handler import (
     fetch_items,
     get_all_folders_info,
     get_folder_images,
-    update_item_database,
     update_missing_thumbnails,
 )
 from src.file_handler.sidecars import SidecarService
@@ -280,7 +279,15 @@ def view_source_folders():
 @require_feature("db")
 def update_item_db_route():
     try:
-        result = update_item_database(request.form.get("base") or DB_route_external)
+        from src.flowinone.catalog.sync import CatalogSyncService
+        synced = CatalogSyncService(request_database()).refresh_sources(
+            ("local",), refresh_local_index=True,
+            local_base=request.form.get("base") or DB_route_external,
+        )
+        local = synced["local"]
+        if local.get("status") == "failed" and not local["index"].get("errors"):
+            raise RuntimeError(local.get("error") or "Catalog 同步失敗")
+        result = {**local["index"], "catalog": {key: value for key, value in local.items() if key != "index"}}
     except FileNotFoundError:
         abort(404, description="指定的資料夾不存在，請確認 DB_route_external。")
     except Exception as exc:

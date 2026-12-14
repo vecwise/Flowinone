@@ -1,7 +1,7 @@
-{% set managing = request.endpoint in ['catalog.classification_settings', 'catalog.classification_settings_update', 'catalog.classification_edit', 'catalog.collection_settings', 'catalog.collection_editor', 'catalog.mode_settings', 'catalog.preference_settings', 'local.source_management', 'local.inventory_detail', 'local.collection_overview', 'local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
+{% set managing = request.endpoint in ['catalog.classification_settings', 'catalog.classification_settings_update', 'catalog.classification_edit', 'catalog.collection_settings', 'catalog.collection_editor', 'catalog.mode_settings', 'catalog.preference_settings', 'catalog.media_review', 'local.source_management', 'local.inventory_detail', 'local.collection_overview', 'local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
 {% set testing_routes = request.endpoint == 'local.route_guide' %}
 {% set testing_ui = request.endpoint == 'local.ui_lab' %}
-<nav class="app-nav" aria-label="主要導覽">
+<nav class="app-nav{% if collection %} collection-nav{% endif %}" aria-label="主要導覽">
   <a class="app-brand" href="{{ url_for('catalog.collection_home') }}" aria-label="Flowinone 首頁"><span class="app-brand-mark" aria-hidden="true">F</span><span><strong>Flowinone</strong><small>自己的收藏，接著逛</small></span></a>
   <div class="nav-links">
     {% set on_home = request.endpoint == 'catalog.collection_home' %}
@@ -16,7 +16,7 @@
     <label for="browse-mode">模式</label><select id="browse-mode" name="mode" data-mode-select>{% for key, label in browse_modes %}<option value="{{ key }}" {% if browse_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <noscript><button type="submit">切換</button></noscript>
   </form>
-  {% if request.endpoint == 'catalog.navigator_page' %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
+  {% if request.endpoint == 'catalog.navigator_page' and not collection %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
   {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home'] %}
   <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label><input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q"><input type="hidden" name="scope" value="all">{% if browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
   {% endif %}

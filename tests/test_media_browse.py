@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from run import create_app
 from src.flowinone.catalog.browse import CatalogService
-from src.flowinone.catalog.media import media_category, media_category_sql
+from src.flowinone.catalog.media import escape_media_url_path, media_category, media_category_sql
 from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
@@ -118,6 +118,106 @@ def test_local_image_rules_escape_quotes_in_sql_and_keep_host_boundaries(monkeyp
             assert result == media_category('web_page', url) == expected
 
 
+@pytest.mark.parametrize('url,expected', [
+    ('https://clips.example/v/123.html', 'video'),
+    ('http://clips.example/v/123/example/', 'video'),
+    ('https://cn.clips.example/view?clip=123', 'video'),
+    ('https://cn.clips.example/view?feature=share&clip=123', 'video'),
+    ('https://cn.clips.example/view?clip=123&feature=share', 'video'),
+    ('https://photos.example/galleries/example-123/', 'album'),
+    ('https://photos.example/albums/123/example/', 'album'),
+    ('https://clips.example/', 'page'),
+    ('https://clips.example/v/', 'page'),
+    ('https://cn.clips.example/view?clip=', 'page'),
+    ('https://cn.clips.example/view?feature=share', 'page'),
+    ('https://cn.clips.example/search?clip=123', 'page'),
+    ('https://clips.example/123/playlist/example', 'page'),
+    ('https://photos.example/galleries/', 'page'),
+    ('https://photos.example/models/example', 'page'),
+    ('https://photos.example/tags/example', 'page'),
+    ('https://photos.example/search?q=gallery', 'page'),
+    ('https://unlisted.photos.example/galleries/example', 'page'),
+    ('https://photos.example.evil.example/galleries/example', 'page'),
+    ('https://photos.example@evil.example/galleries/example', 'page'),
+    ('https://other.example/?url=https://photos.example/galleries/example', 'page'),
+])
+def test_local_content_rule_families_keep_exact_hosts_and_listing_boundaries(monkeypatch, url, expected):
+    import sqlite3
+    from types import SimpleNamespace
+    from src.file_handler.thumbnails import extensions
+
+    monkeypatch.setattr(extensions, 'load_local_provider', lambda: SimpleNamespace(media_url_rules=lambda: {
+        'video': (('clips.example', '/v/_%.html%'), ('clips.example', '/v/_%/_%'),
+                  ('cn.clips.example', '/view?clip=_%'), ('cn.clips.example', '/view?%&clip=_%')),
+        'album': (('photos.example', '/galleries/_%'), ('photos.example', '/albums/_%')),
+    }))
+    with sqlite3.connect(':memory:') as conn:
+        actual = conn.execute(f'SELECT {media_category_sql()} FROM (SELECT ? item_type,? original_url) i',
+                              ('web_page', url)).fetchone()[0]
+    assert actual == media_category('web_page', url) == expected
+    # A source-owned image/video keeps its native category even with a content URL.
+    assert media_category('image', url) == 'image'
+    assert media_category('video', url) == 'video'
+
+
+def test_local_content_rules_reuse_existing_items_and_favorites_without_source_rewrites(media_app):
+    _app, service = media_app
+    sync = CatalogSyncService(service.database)
+    with service.database.write_transaction() as conn:
+        item_id = sync._upsert(conn, identity_key='existing-url-item', source_kind='bookmarks',
+            source_key='original-node', item_type='web_page', title='Existing collection',
+            original_url='https://gallery.example/photos-slide-aid-123.html',
+            detail_uri='https://gallery.example/photos-slide-aid-123.html')
+    service.record_event(item_id, 'favorite')
+    query = CatalogQuery.create(channel='album', sources=['bookmarks'], favorite=True, limit=1)
+    result = service.list(query)
+    assert result['total_estimate'] == 1
+    assert [item['id'] for item in result['items']] == [item_id]
+    assert result['items'][0]['media_category'] == 'album'
+    assert service.matching_ids(query, [item_id]) == {item_id}
+    with service.database.engine.connect() as conn:
+        item = conn.execute(text('SELECT title,item_type,original_url FROM catalog_items WHERE id=:id'),
+                            {'id': item_id}).mappings().one()
+        origin = conn.execute(text('SELECT source_key,source_kind FROM catalog_origins WHERE catalog_item_id=:id'),
+                              {'id': item_id}).mappings().one()
+    assert dict(item) == {'title':'Existing collection', 'item_type':'web_page',
+                          'original_url':'https://gallery.example/photos-slide-aid-123.html'}
+    assert dict(origin) == {'source_key':'original-node', 'source_kind':'bookmarks'}
+
+
+@pytest.mark.parametrize('path,expected', [
+    ('/verified_name%25.html', 'video'),
+    ('/verifiedXname%25.html', 'page'),
+    ('/verified_nameABC25.html', 'page'),
+    ('/verified_name%25.html?extra=1', 'page'),
+    ('/clips/_example', 'video'),
+    ('/clips/aexample', 'page'),
+    ('/photos/prefix_literal', 'album'),
+    ('/photos/prefixXliteral', 'page'),
+    (r'/path\literal', 'video'),
+    ('/pathXliteral', 'page'),
+    ('/dangling', 'page'),
+])
+def test_verified_literal_urls_and_wildcard_rules_agree_with_sql(monkeypatch, path, expected):
+    import sqlite3
+    from types import SimpleNamespace
+    from src.file_handler.thumbnails import extensions
+
+    rules = {
+        'video': (('clips.example', escape_media_url_path('/verified_name%25.html')),
+                  ('clips.example', r'/clips/\_%'),
+                  ('clips.example', escape_media_url_path(r'/path\literal')),
+                  ('clips.example', '/dangling\\')),
+        'album': (('clips.example', r'/photos/%\_literal'),),
+    }
+    monkeypatch.setattr(extensions, 'load_local_provider', lambda: SimpleNamespace(media_url_rules=lambda: rules))
+    url = 'https://clips.example' + path
+    with sqlite3.connect(':memory:') as conn:
+        category = conn.execute(f'SELECT {media_category_sql()} FROM (SELECT ? item_type,? original_url) i',
+                                ('web_page', url)).fetchone()[0]
+    assert category == media_category('web_page', url) == expected
+
+
 def test_media_pagination_related_and_cached_counts_use_the_full_filter(media_app):
     _, service = media_app
     all_ids = [item['id'] for item in service.list(CatalogQuery.create())['items']]
@@ -208,7 +308,10 @@ def test_sort_form_uses_applied_filters_and_sorts_across_batches(media_app):
     assert not {'cursor', 'context', 'sort'} & {name for name, _ in fields}
     for pair in [('q', 'Reference'), ('source', 'local'), ('tags', 'design'), ('media', 'video'), ('view', 'list'), ('shape', 'square')]:
         assert pair in fields
-    assert page.select_one('form.navigator-query #navigator-sort') is None
+    search_form = page.select_one('#navigator-query')
+    assert search_form.select_one('#navigator-sort') is None
+    assert not search_form.select('input[type=hidden]:is([name=q], [name=tags], [name=media], [name=cursor])')
+    assert search_form.select_one('input[name=resume_scroll]')['value'] == '0'
     assert page.select_one('[data-catalog-sort] option[selected]')['value'] == 'relevance'
     from werkzeug.datastructures import MultiDict
     target = client.get('/navigator/', query_string=MultiDict([*fields, ('sort', 'title')]))

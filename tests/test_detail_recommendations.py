@@ -171,3 +171,24 @@ def test_untrusted_return_urls_are_not_propagated(readers, return_to):
     soup, cards = recommendations(client.get("/image/anchor.jpg", query_string={"return_to": return_to}))
     assert soup.find("a", href=return_to) is None
     assert all("return_to" not in parse_qs(urlsplit(card["href"]).query) for card in cards.values())
+
+
+@pytest.mark.parametrize('rebuilt', [False, True])
+def test_detail_recommendations_keep_every_classification_filter(readers, rebuilt):
+    from src.flowinone.catalog.classification import ClassificationService
+    client, db, anchor, resource, ids, filters = readers
+    classification = ClassificationService(db)
+    classification.update(ids['local-match'], {'browse_mode': ['non-H'], 'country': ['日本'], 'censorship': ['無碼']})
+    classification.update(ids['eagle-match'], {'browse_mode': ['non-H'], 'country': ['日本'], 'censorship': ['有碼']})
+    classification.update(ids['resource-match'], {'browse_mode': ['non-H'], 'country': ['美國'], 'censorship': ['無碼']})
+    if rebuilt:
+        DiscoveryService(db).rebuild_item_relations()
+    selected = filters + [('attribute', 'country=日本'), ('attribute', 'censorship=無碼')]
+    root = '/navigator/?' + urlencode(selected)
+    for path in ('/image/anchor.jpg', resource['detail_url']):
+        response = client.get(path, query_string={'return_to': root})
+        assert response.status_code == 200
+        _, cards = recommendations(response)
+        assert set(cards) == {ids['local-match']}
+        preview = client.get(f'/api/catalog/items/{anchor}/related', query_string=selected)
+        assert set(cards) == {item['id'] for item in preview.json['items']}

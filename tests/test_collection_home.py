@@ -204,15 +204,40 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             page.locator('[data-collection="career"]').click()
             assert page.locator('h1').inner_text() == '履歷與求職'
             assert page.locator('#navigator-q').get_attribute('placeholder') == '搜尋履歷與求職內的資源'
+            assert page.get_by_label('集合內搜尋', exact=True).is_visible()
+            assert page.locator('.collection-browse #navigator-query').is_visible()
+            assert page.locator('#navigator-q').bounding_box()['y'] > page.locator('h1').bounding_box()['y']
             assert page.locator('.browse-results').bounding_box()['x'] < 50
             # Use a small page size to exercise appended batches rather than a first-page-only return.
             current = urlsplit(page.url)
-            pairs = [(key, value) for key, value in parse_qsl(current.query) if key not in {'limit', 'sort'}]
-            url = base + current.path + '?' + urlencode([*pairs, ('limit', '4'), ('sort', 'title')])
+            pairs = [(key, value) for key, value in parse_qsl(current.query) if key not in {'limit', 'source'}]
+            url = base + current.path + '?' + urlencode([*pairs, ('limit', '4'), ('source', 'resources')])
             page.goto(url, wait_until='networkidle')
             page.locator('#navigator-q').fill('reading')
             page.locator('#navigator-q').press('Enter')
             page.wait_for_load_state('networkidle')
+            sort = page.get_by_role('combobox', name='結果排序', exact=True)
+            sort.select_option('title')
+            page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('sort') == ['title'],
+                              wait_until='networkidle')
+            assert page.locator('#navigator-results-heading span').inner_text() == '17 個項目'
+            chips = page.locator('.catalog-context')
+            assert '已套用條件' in chips.inner_text() and '來源：新增網址' in chips.inner_text()
+            assert chips.get_by_role('link', name='移除條件：搜尋：reading').is_visible()
+            assert chips.get_by_role('link', name='移除條件：網頁／其他').is_visible()
+            filter_menu = page.locator('.gallery-results-heading .navigator-advanced > summary')
+            filter_menu.press('Enter')
+            assert page.locator('.navigator-advanced[open] #navigator-tags').is_visible()
+            panel = page.locator('.catalog-filter-panel').bounding_box()
+            assert panel['x'] >= 0 and panel['x'] + panel['width'] <= width
+            assert panel['y'] >= 0 and panel['y'] + panel['height'] <= 900
+            if review_dir:
+                page.screenshot(path=str(review_dir / f'filters-{ui}-{width}.png'))
+            page.locator('#navigator-tags').focus()
+            page.keyboard.press('Escape')
+            assert not page.locator('.navigator-advanced[open]').count()
+            assert filter_menu.evaluate('(node) => node === document.activeElement')
+            page.locator('#collection-heading').click()
             assert page.locator('[data-navigator-item]').count() == 4
             if review_dir:
                 page.screenshot(path=str(review_dir / f'career-{ui}-{width}.png'), full_page=True)
@@ -255,6 +280,10 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             for key in ('target', 'q', 'sort', 'limit', 'source', 'ui', 'media'):
                 assert after_params.get(key) == before_params.get(key)
             assert page.locator('#navigator-q').input_value() == 'reading'
+            assert sort.input_value() == 'title'
+            assert page.locator('#navigator-results-heading span').inner_text() == '17 個項目'
+            assert chips.get_by_role('link', name='移除條件：搜尋：reading').count() == 1
+            assert chips.get_by_role('link', name='移除條件：網頁／其他').count() == 1
             assert abs(page.evaluate('window.scrollY') - position) <= 4
             assert abs(page.locator('#' + anchor).evaluate('(node) => node.getBoundingClientRect().top') - offset) <= 4
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -270,14 +299,20 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
                 page.screenshot(path=str(review_dir / f'career-list-{ui}-{width}.png'), full_page=True)
             page.locator('#navigator-q').fill('no-such-resource-987654')
             page.locator('#navigator-q').press('Enter')
-            page.wait_for_load_state('networkidle')
+            page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('q') == ['no-such-resource-987654'],
+                              wait_until='networkidle')
             assert page.locator('.gallery-empty').is_visible()
             assert 'Collection' in page.locator('.gallery-empty').inner_text()
+            assert page.locator('#navigator-results-heading span').inner_text() == '0 個項目'
             if review_dir:
                 page.screenshot(path=str(review_dir / f'empty-{ui}-{width}.png'), full_page=True)
             page.locator('.gallery-empty a', has_text='清除頁內篩選').click()
             page.wait_for_load_state('networkidle')
-            assert 'collection%3Acareer' in page.url or 'collection:career' in page.url
+            reset_params = parse_qs(urlsplit(page.url).query)
+            assert reset_params['target'] == ['collection:career']
+            assert reset_params['source'] == ['resources']
+            assert reset_params['sort'] == ['title']
+            assert 'q' not in reset_params and 'media' not in reset_params
             assert page.locator('[data-navigator-item]').count() > 0
             assert not errors
             browser.close()

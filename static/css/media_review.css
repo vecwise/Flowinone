@@ -1,0 +1,25 @@
+.media-review { min-width: 0; }
+.media-review-heading { gap: 16px; flex-wrap: wrap; }
+.media-review-heading h2 { margin: 0 0 8px; font-size: 20px; }
+.media-review-heading p, .media-review-reference, .media-review-saved { font-variant-numeric: tabular-nums; }
+.media-review-table { table-layout: fixed; width: 100%; min-width: 0; }
+.media-review-table th:nth-child(1) { width: 35%; }
+.media-review-table th:nth-child(2) { width: 35%; }
+.media-review-table th:nth-child(3) { width: 30%; }
+.media-review-table td, .media-review-table th { padding: 16px; vertical-align: top; overflow-wrap: anywhere; }
+.media-review-table tbody th { text-align: left; text-transform: none; font-size: 14px; font-weight: 500; }
+.media-review-reference { display: block; margin-bottom: 8px; color: var(--fo-muted-text); font-size: 12px; font-weight: 400; }
+.media-review-title { display: block; line-height: 1.6; }
+.media-review-original { display: inline-block; margin-top: 8px; padding-block: 8px; font-size: 13px; }
+.media-review-reason { font-size: 14px; line-height: 1.7; color: var(--fo-muted-text); white-space: pre-wrap; }
+.media-review-decision { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+.media-review-decision select { min-width: 0; width: 100%; min-height: 40px; padding: 8px; border: 1px solid var(--fo-border); border-radius: 5px; background: var(--fo-surface); color: var(--fo-text); font: inherit; font-size: 14px; }
+.media-review-decision button { min-height: 40px; }
+.media-review-saved { display: block; margin-top: 10px; color: var(--fo-muted-text); font-size: 12px; line-height: 1.6; }
+.media-review-batch-toolbar { margin-top: 12px; gap: 12px; }
+.media-review-batch-toolbar span { color: var(--fo-muted-text); font-size: 13px; }
+.media-review-batch-toolbar .action-button, .media-review-batch-footer .action-button { min-height: 40px; font-size: 14px; }
+.media-review-batch-footer { display: flex; justify-content: flex-end; margin-top: 16px; }
+.media-review-unavailable { margin: 0; color: var(--fo-muted-text); font-size: 14px; }
+[data-media-review-draft-status][data-draft-state="unavailable"] { color: var(--fo-danger); }
+.media-review :focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 2px; }

@@ -6,6 +6,7 @@
     const form = root.querySelector('#navigator-query');
     if (!page || !form) return null;
     const query = JSON.parse(page.dataset.navigatorQueryPayload);
+    const collection = root.querySelector('[data-collection-context]');
     const header = root.querySelector('[data-workbench-search]');
     const home = root.querySelector('[data-workbench-search-home]');
     const media = form.querySelector('.catalog-media-select');
@@ -14,7 +15,7 @@
     const placeholder = search.placeholder;
     const syncLayout = () => {
       const workbench = root.documentElement.dataset.ui === 'workbench';
-      if (workbench) {
+      if (workbench && !collection) {
         if (header && form.parentNode !== header) header.appendChild(form);
         if (media && mediaSlot && media.parentNode !== mediaSlot) {
           media.querySelector('select').setAttribute('form', 'navigator-query');

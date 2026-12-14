@@ -306,3 +306,27 @@ def test_wrong_eagle_library_keeps_inventory_but_blocks_launch(inventory_library
     page = BeautifulSoup(app.test_client().get(f"/library/items/{ids['hidden']}/?panel=1").data, 'html.parser')
     assert '來源暫停' in page.get_text() and not page.select('.inventory-origin a')
     assert len(BeautifulSoup(app.test_client().get('/library/').data, 'html.parser').select('[data-inventory-item]')) == 4
+
+
+@pytest.mark.parametrize('surface', ['single', 'batch', 'archive'])
+def test_personal_changes_roll_back_if_revision_write_fails(inventory_library, monkeypatch, surface):
+    from src.flowinone.catalog.browse import CatalogService
+    from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
+    from src.flowinone.catalog.inventory_commands import apply_inventory_action
+    _, db, ids = inventory_library
+    tables = ('item_user_state', 'catalog_events', 'catalog_bookmark_archives')
+    with db.engine.connect() as conn:
+        before = {table: conn.execute(text(f'SELECT * FROM {table} ORDER BY 1')).all() for table in tables}
+    def failed_revision(*args, **kwargs):
+        raise RuntimeError('revision write failed')
+    monkeypatch.setattr(CatalogService, 'mark_browse_data_changed', failed_revision)
+    with pytest.raises(RuntimeError, match='revision write failed'):
+        if surface == 'single':
+            CatalogService(db).record_event(ids['local'], 'favorite')
+        elif surface == 'batch':
+            apply_inventory_action(db, [ids['local'], ids['shared']], 'hide')
+        else:
+            BookmarkArchiveService(db).set_archived(ids['shared'], False)
+    with db.engine.connect() as conn:
+        for table in tables:
+            assert conn.execute(text(f'SELECT * FROM {table} ORDER BY 1')).all() == before[table]

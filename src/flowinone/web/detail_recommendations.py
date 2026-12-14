@@ -1,6 +1,6 @@
 """Carry the Navigator query through standalone details and their recommendations."""
 
-from dataclasses import fields
+from dataclasses import replace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from flask import abort, request
@@ -10,7 +10,8 @@ from sqlalchemy import text
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.discovery import DiscoveryService
 from src.flowinone.catalog.presentation import visible_items
-from src.flowinone.catalog.query import CATALOG_SOURCES, CatalogQuery
+from src.flowinone.catalog.query import CatalogQuery
+from src.flowinone.catalog.query_params import query_from_params
 from .browse_sources import apply_source_preference
 from .database import request_database
 
@@ -25,18 +26,9 @@ def browse_return() -> str | None:
 def detail_query() -> CatalogQuery:
     target = urlsplit(browse_return() or "")
     args = MultiDict(parse_qsl(target.query)) if target.path.rstrip("/") == "/navigator" else request.args
-    values = {field.name: args[field.name] for field in fields(CatalogQuery) if field.name in args}
-    scope = args.get("scope", "all")
-    allowed = CATALOG_SOURCES[:-1] if scope == "gallery" else CATALOG_SOURCES
-    values["sources"] = tuple(source for source in args.getlist("source") if source in allowed) or allowed
-    values["tags"] = args.getlist("tags")
-    values["item_type"] = args.get("type", args.get("item_type", ""))
-    if values["item_type"] == "bookmark":
-        values.update(item_type="", sources=("bookmarks",))
-    # Paging and presentation are not recommendation filters.
-    values.update(cursor="", limit=48)
     try:
-        return apply_source_preference(CatalogQuery.create(**values))
+        query = query_from_params(args)
+        return apply_source_preference(replace(query, cursor="", limit=48))
     except ValueError:
         abort(400, description="瀏覽條件格式不正確。")
 

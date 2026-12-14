@@ -13,9 +13,12 @@
   <div class="browse-controls">
   {% if collection %}
     <div class="collection-intro" data-collection-context>
-      <nav class="collection-breadcrumbs" aria-label="主題階層"><a href="{{ url_for('catalog.collection_home') }}">首頁</a><span aria-hidden="true">/</span><a href="{{ url_for('catalog.collection_home', mode=browse_mode) }}">{{ browse_mode_label }}</a><span aria-hidden="true">/</span><span aria-current="page">{{ collection.label }}</span></nav>
-      <p>{{ collection.description }} 搜尋會保留在這個 Collection 內。</p>
-      <details class="collection-rules"><summary>這個 Collection 收錄什麼？</summary><p>{% if collection.rules %}這是智慧集合，依保存的關鍵字、標籤、資料夾與搜尋篩選自動更新。模式與目前來源仍會限制範圍。 <a href="{{ url_for('catalog.collection_editor', key=collection.target.partition(':')[2]) }}">查看與編輯集合條件</a>{% elif collection.terms %}依標題、說明、標籤及所選來源的資料夾路徑，納入包含「{{ collection.terms|join('、') }}」的資源；不只搜尋 CV 單字。新符合的資源會自動加入。{% else %}收錄所選來源中，歸屬 {{ browse_mode_label }} 模式的全部項目。{% endif %} <a href="{{ url_for('catalog.mode_settings') }}">查看與調整模式規則</a></p></details>
+      <nav class="collection-breadcrumbs" aria-label="主題階層"><a href="{{ url_for('catalog.collection_home') }}">首頁</a><span aria-hidden="true">/</span><a href="{{ url_for('catalog.collection_home', mode=browse_mode) }}">{{ browse_mode_label }}</a></nav>
+      <div class="collection-title-row">
+        <h1 id="collection-heading">{{ collection.label }}</h1>
+        <details class="collection-rules compact-menu"><summary>收錄規則</summary><div class="compact-menu-panel"><p>{% if collection.rules %}這是智慧集合，依保存的關鍵字、標籤、資料夾與搜尋篩選自動更新。模式與目前來源仍會限制範圍。 <a href="{{ url_for('catalog.collection_editor', key=collection.target.partition(':')[2]) }}">查看與編輯集合條件</a>{% elif collection.terms %}依標題、說明、標籤及所選來源的資料夾路徑，納入包含「{{ collection.terms|join('、') }}」的資源；不只搜尋 CV 單字。新符合的資源會自動加入。{% else %}收錄所選來源中，歸屬 {{ browse_mode_label }} 模式的全部項目。{% endif %} <a href="{{ url_for('catalog.mode_settings') }}">查看與調整模式規則</a></p></div></details>
+      </div>
+      {% if collection.description %}<p>{{ collection.description }}</p>{% endif %}
     </div>
   {% endif %}
   {% if browse.error %}
@@ -37,11 +40,20 @@
   {% if album_return_url %}<a class="detail-back" data-album-return href="{{ album_return_url }}">← 返回搜尋結果</a>{% endif %}
   {% if not browse.error %}<section class="browse-results" aria-labelledby="navigator-results-heading">
     <div class="gallery-results-heading">
+      {% if collection %}
+      <h2 id="navigator-results-heading" class="collection-results-count">{{ '搜尋結果' if query.q else '瀏覽結果' }} <span>{{ '{:,}'.format(browse.total) }} 個項目</span></h2>
+      {% else %}
       {% if browse.kind == 'catalog' %}<div class="catalog-result-title"><h1>{{ gallery_heading }}</h1>{% endif %}
       <h2 id="navigator-results-heading">{{ '這批 ' if browse.batch_only else '' }}{{ browse.total }} 個項目</h2>
       {% if browse.kind == 'catalog' %}<span class="catalog-source-summary">{% if query.channel %}{{ browse_channel_label }}專區 · {% endif %}來源：{{ source_summary }}</span></div>{% endif %}
+      {% endif %}
       <div class="browse-display-controls">
+      {% if collection %}
+      {% if not query.channel %}{% include 'components/_catalog_media_select.html' %}{% endif %}
+      {% include 'components/_catalog_advanced_filters.html' %}
+      {% else %}
       {% include 'components/_gallery_columns.html' %}
+      {% endif %}
       {% if browse.kind == 'catalog' %}{% include 'components/_catalog_sort.html' %}{% endif %}
       {% if browse.kind != 'catalog' %}
       <span class="browse-media-hint" data-gallery-shape-hint role="status"></span>
