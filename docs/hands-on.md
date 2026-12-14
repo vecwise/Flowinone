@@ -252,7 +252,7 @@ rg -n 'match_reason|match_field|catalog_fts|def list\(' src/flowinone/catalog/br
 
 ## 8. 新圖在磁碟上，為什麼 Navigator 還沒有？
 
-**前提：** Web 已啟動，root 指向你的測試素材資料夾；先在「管理收藏」→「來源與同步」暫停自動偵測，記下原設定。此題會更新本機索引與 Catalog。
+**前提：** Web 已啟動，root 指向你的測試素材資料夾；先在「設定與管理」→「來源與同步」暫停自動偵測，記下原設定。此題會更新本機索引與 Catalog。
 
 **操作與觀察：**
 
@@ -289,7 +289,7 @@ rg -n 'def update_item_db_route|def update_item_database|def _sync_local|def cat
 
 ## 9. 主題探索如何驗證？
 
-**前提：** 用「啟動 Flowinone.command」啟動服務並保持終端機開啟；更新程式後需停止再啟動。Catalog 至少要有帶標籤的已同步內容；若要驗證 F，該主題至少需 3 筆。沒有主題時先從「管理收藏」→「來源與同步」檢查索引。以下網址都接在 `http://127.0.0.1:5894` 後面。
+**前提：** 用「啟動 Flowinone.command」啟動服務並保持終端機開啟；更新程式後需停止再啟動。Catalog 至少要有帶標籤的已同步內容；若要驗證 F，該主題至少需 3 筆。沒有主題時先從「設定與管理」→「來源與同步」檢查索引。以下網址都接在 `http://127.0.0.1:5894` 後面。
 
 | 步驟 | 網址與點擊 | 預期結果 |
 | --- | --- | --- |

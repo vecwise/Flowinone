@@ -21,7 +21,7 @@ conda run -n py3.11 flask --app run flowinone-doctor
 conda run --no-capture-output -n py3.11 python run.py
 ```
 
-開啟 `http://localhost:5894`。首頁會導向「我的收藏」，預設包含全部四個來源。
+開啟 `http://localhost:5894`。首頁會導向 Collection 入口，可選「non-H」→「履歷與求職」。完整四來源瀏覽仍在「我的收藏」；第一版範圍與後續規劃見 [Collection 首頁規劃](collection-home-plan.md)。
 
 另開一個 terminal 啟動背景 worker：
 
@@ -48,10 +48,10 @@ FLOWINONE_HEADLESS=1 conda run -n py3.11 python run.py
 使用 `/navigator/`（我的收藏）。
 
 1. 用搜尋列或「主題／常用」進入收藏；類型可在同列選擇。結果標頭顯示目前主題／搜尋與項目數，已選條件可逐一移除。
-2. 來源、標籤、最愛、尚未瀏覽與影片長度收在「篩選」面板。搜尋按 Enter／「搜尋」，進階條件按「套用篩選」；結果右上排序選完立即生效，保留已套用條件、清除分頁與舊位置。未送出的搜尋文字會保留，不參與排序查詢。
+2. 搜尋列下方可直接切換「全部項目／我的最愛／尚未瀏覽」；最愛與尚未瀏覽可組合，再按可取消，「全部項目」只清除這兩個條件，保留搜尋、來源及其他篩選。來源、標籤與影片長度仍在「篩選」面板。搜尋按 Enter／「搜尋」，進階條件按「套用篩選」；結果右上排序選完立即生效，保留已套用條件、清除分頁與舊位置。未送出的搜尋文字會保留，不參與排序查詢。
 3. 點卡片開啟收藏預覽；可接著開啟來源或閱讀 Resource 內容。網格與連續模式共用相同結果。
 4. 同一項目若有多個 origin，開啟行為仍依選到的來源決定。
-5. 結果右上「⋯」可儲存為常用條件、複製條件連結與選擇縮圖比例；`⌘/Ctrl + K` 可開啟常用動作與條件。
+5. 結果上方的「儲存條件」保存目前條件，「隨機探索」沿用目前範圍；結果右上「⋯」可複製條件連結與選擇縮圖比例。`⌘/Ctrl + K` 可開啟常用動作與條件。
 6. 「設定與維護」可進入重複圖片檢閱與「來源與同步」。先分析本機圖片，圖片卡「更多」中的「找相似圖片」才有結果。
 
 收藏預覽與已建立 Catalog 索引的項目詳情可點擊標籤、已連結人物及 EAGLE 資料夾，進入同一套 Navigator 查看相關項目。切換入口會清除原本的搜尋與頁內條件，保留來源選擇；進入後可繼續搜尋、篩選、排序與分頁。人物入口沿用既有 `people`／`item_people` 關係，尚不會把人物名稱 tag 自動轉成人物。
@@ -70,11 +70,17 @@ Folder 改名、移動或增減圖片後再同步，會更新名稱、封面、�
 
 ### 3.2 我不知道資源在哪個來源
 
-「我的收藏」預設會搜尋 Local、Eagle、Bookmarks 與 Resources。選擇來源後，其他頁面的導覽列搜尋也會沿用該選擇。
+「我的收藏」預設會搜尋 Local、Eagle、Bookmarks 與 Resources。從結果開啟詳情時，導覽列搜尋會沿用該次瀏覽的來源條件。
 
-Navigator 頁內搜尋會保留目前條件。尚未設定全域來源時，舊 `scope=gallery` 連結仍限制在本機、Eagle 與書籤，可在「篩選 → 來源」按「全選」。舊橫向模式對應網格，知識模式對應連續模式。
+Navigator 頁內搜尋會保留目前條件，選取的來源由網址的 `source` 參數帶入。舊 `scope=gallery` 連結仍限制在本機、Eagle 與書籤。要改查四個來源，可在「篩選 → 來源」全選並套用。舊橫向模式對應網格，知識模式對應連續模式。
+
+「我的收藏」有結果時，按「資訊清單」可將網頁排成橫列，顯示標題、網站與可用的資料夾、日期、開啟次數及描述。圖片和影片維持單欄連續閱讀。再按一次回到原本的多欄檢視。
 
 ### 3.3 我要匯入並擷取網頁內容
+
+在「我的收藏」按「＋ 新增」，可輸入單一網址和標題、批次貼上、上傳書籤檔或同步 Chrome。貼上與 UTF-8 TXT 檔每行一個 HTTP(S) 網址，每次最多 100 筆，空白行不計。送出後會顯示新增、重複、略過與失敗筆數。若有錯誤，可修正指定行再送出。HTML 與 JSON 請使用書籤匯出格式。
+
+新增內容歸入「新增網址」來源。按「重新整理收藏」會沿用目前篩選。若看不到新項目，請確認模式與來源，或前往「管理匯入」查看。
 
 使用 `/resources/`：
 
@@ -95,12 +101,12 @@ Navigator 頁內搜尋會保留目前條件。尚未設定全域來源時，舊 
 - Chrome：Bookmarks tree。
 - Local：folder、grid、slide、item DB。
 
-Navigator 是跨來源的 flat projection；來源頁才保留來源本身的 tree/folder 結構。
+Navigator 使用跨來源 Catalog projection；共用側欄也提供 Chrome 資料夾階層入口，查詢包含其子資料夾。Chrome 書籤可在收藏列表封存／還原，僅改變 Flowinone 內 Chrome 來源的可見性，詳見 [工作台與封存](workbench.md)。
 
 ## 4. 資料何時會更新
 
 - Local/Eagle/Chrome 的 Catalog 不是即時雙向同步。來源大量變更後，執行 sync。
-- 「來源與同步」的自動偵測預設關閉。啟用後會低頻讀取來源簽名、先建立 baseline，並在變更去抖動後排入既有 durable sync job；不會在 Flask request 中掃描來源。Local 變更會先更新 item index。
+- 「來源與同步」的自動偵測預設關閉。macOS Local 由 Worker 透過 FSEvents 監聽 external 根目錄，將變更路徑與事件位置保存在偵測狀態，變更穩定後透過既有佇列增量更新 item index 與 Catalog。只有事件無法完整重播或根目錄被替換時才全掃。其他偵測沿用來源簽名輪詢。
 - Navigator 的「來源與同步」會排入 durable job 並立即回應；工作由獨立 worker 執行，離開頁面不會取消。同一組 active 同步不會重複排程。
 - Resource 建立、更新、改 tags 或 enrichment 完成時，現行 service 會自動同步該筆 Catalog projection；只有 projection 漂移、批次修復或來源大量變更時才需要手動 Catalog sync。
 - Eagle metadata 請先透過 Eagle UI 或 Eagle local API 修改，不要直接改 `.info/metadata.json`；之後再 sync Flowinone。

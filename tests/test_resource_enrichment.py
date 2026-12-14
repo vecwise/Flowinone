@@ -56,7 +56,7 @@ def test_generic_extractor_reads_metadata_and_article_text():
       <title>Fallback</title>
       <meta property="og:title" content="Resource Architecture">
       <meta name="description" content="A useful description">
-      <meta name="author" content="Alvin">
+      <meta name="author" content="Sample Author">
       <link rel="canonical" href="https://example.com/article/">
       <link rel="icon" href="/favicon.png">
     </head><body><article><h1>Resource Architecture</h1>
@@ -68,7 +68,7 @@ def test_generic_extractor_reads_metadata_and_article_text():
     extractor = GenericWebExtractor(FakeHTTPClient(html))
     metadata = extractor.fetch_metadata("https://example.com/article?utm_source=test")
     assert metadata.title == "Resource Architecture"
-    assert metadata.author == "Alvin"
+    assert metadata.author == "Sample Author"
     assert metadata.canonical_url == "https://example.com/article"
     assert metadata.favicon_url == "https://example.com/favicon.png"
 
@@ -89,22 +89,22 @@ def test_github_extractor_uses_repository_metadata_and_readme():
                 }
             else:
                 payload = {
-                    "full_name": "alvin/flowinone",
+                    "full_name": "sample-owner/flowinone",
                     "description": "Visual knowledge hub",
-                    "html_url": "https://github.com/alvin/flowinone",
+                    "html_url": "https://github.com/sample-owner/flowinone",
                     "created_at": "2026-01-01T00:00:00Z",
                     "language": "Python",
                     "topics": ["knowledge-base"],
-                    "owner": {"login": "alvin", "avatar_url": "https://avatars.example/alvin"},
+                    "owner": {"login": "sample-owner", "avatar_url": "https://avatars.example/sample-owner"},
                 }
             encoded = json.dumps(payload).encode("utf-8")
             return encoded, "application/json", url
 
     extractor = GitHubExtractor(GitHubClient())
-    metadata = extractor.fetch_metadata("https://github.com/alvin/flowinone")
-    assert metadata.title == "alvin/flowinone"
+    metadata = extractor.fetch_metadata("https://github.com/sample-owner/flowinone")
+    assert metadata.title == "sample-owner/flowinone"
     assert metadata.source_type == "github"
-    content = extractor.extract_content("https://github.com/alvin/flowinone")
+    content = extractor.extract_content("https://github.com/sample-owner/flowinone")
     assert "Multi-source resource rendering" in content.text
     assert content.raw_content_type == "text/markdown"
 
@@ -126,7 +126,7 @@ def test_youtube_extractor_keeps_description_and_transcript(monkeypatch):
         "title": "Flowinone walkthrough",
         "description": "A visual resource workflow.",
         "webpage_url": "https://www.youtube.com/watch?v=abc12345",
-        "channel": "Alvin",
+        "channel": "Sample Author",
         "upload_date": "20260710",
         "language": "en",
         "thumbnails": [{"url": "https://i.ytimg.com/vi/abc12345/hqdefault.jpg"}],

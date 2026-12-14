@@ -4,6 +4,9 @@
 
 ### Added
 
+- Preference management with per-mode history, individual cancellation and confirmed music/H/non-H resets protected against stale forms.
+- Explainable preference sorting with independent music/H/non-H feedback, reversible like/dislike controls and revision-bound pagination.
+- Website view-count sorting, saved Eagle snapshot import, shared per-work metrics and background refresh with last-good-value preservation.
 - Shared desktop browse, detail and management templates with three UI variants.
 - Persistent source filters, media categories, thumbnail shapes and continuous image/video browsing.
 - Searchable Eagle folder albums, primary-library protection and previewed catalog cleanup.
@@ -11,6 +14,7 @@
 
 ### Changed
 
+- Reduce the main sort menu, default searches to relevance, and move personal viewing orders into more options while retaining legacy URLs.
 - Keep site-specific media rules in optional machine-local extensions.
 - Streamline documentation around current behavior and maintenance commands.
 

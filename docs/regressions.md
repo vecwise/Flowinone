@@ -1,0 +1,71 @@
+# 手動回報與 CI 回歸測試
+
+收到新的手動測試回報時，在修復的同一批變更新增或擴充測試，並更新下表。先重做出錯的操作，再檢查使用者看得到的結果。已有測試能重現時就沿用，避免同一個流程跑兩次。
+
+[GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
+
+## 過去的回報
+
+同一原因的多次回報合併為一列。表內檔名均相對於 [tests](../tests/)，連結和檔案使用合成資料。
+
+| 先前遇到的問題 | 回歸檢查 | 測試檔 |
+| --- | --- | --- |
+| 我的收藏切到單欄時，沒有縮圖的書籤只剩網域，標題消失。 | 兩種桌面尺寸點選單欄，驗證標題、原站、最愛、操作選單和資訊清單切換。另驗證單筆、批次重複與錯誤行、TXT、HTML 與合成 Chrome 書籤。 | [test_shell_desktop.py](../tests/test_shell_desktop.py) 的 bookmark_list 與 quick_add |
+| 影片和圖集從其他入口繼承模式，Music 書籤從 non-H 消失。 | 在 1280×900 與 1440×900 驗證入口預設、儲存目前檢視、換頁後再進入、拖曳排序及還原。以合成資料比對 hin、Music、Eagle 與升級前後的收藏和進度。 | [導覽列設定](../tests/test_navigation_settings.py)、[書籤分類](../tests/test_browse_modes.py)、[媒體入口](../tests/test_video_channel.py) |
+| 從 H 或 non-H 進入管理頁時，另一類 Eagle 資料會消失。 | 在兩種桌面尺寸從 H 首頁側欄及設定開啟 Eagle 管理，檢查兩類資料並列、舊網址不再篩選、設定沒有全域模式切換，並確認作品連結帶入自己的模式。 | [管理入口](../tests/test_reading_desktop.py)、[設定導覽](../tests/test_shell_desktop.py)、[來源與分頁](../tests/test_source_catalog_browse.py)、[圖集](../tests/test_eagle_albums.py) |
+| 各頁設定按鈕行為不一、部分列表缺少資料夾側欄 | 兩種桌面尺寸首次收合與展開檢查卡片位置、欄數、搜尋草稿、資料夾釘選、跨頁狀態、快捷鍵、齒輪、管理分組與頁面測試。影片浮動側欄按 Esc 先收起，再返回列表。 | [全站導覽](../tests/test_shell_desktop.py)、[影片返回](../tests/test_video_grid_desktop.py)、[舊網址](../tests/test_ui_variants.py) |
+| H 首頁的主題和作品入口難以辨認 | 在兩種桌面尺寸確認首頁顯示主題、影片與圖集。切換四種版面，驗證搜尋、五欄排列、瀑布流暫存與預覽，離開後返回確認版面偏好及整理主題入口。 | [首頁版面](../tests/test_home_discovery_desktop.py) |
+| Eagle 管理頁的單一素材移除與選單 | 用模擬 API 和隔離資料庫驗證兩個桌面尺寸的預覽、複製網址、相似作品、隱藏與復原、取消及確認。核對跨資料夾影響、封面與張數，拒絕庫別或資料夾變更，區分寫入失敗與同步失敗 | [test_eagle_card_actions.py](../tests/test_eagle_card_actions.py) |
+| 卡片三點展開後移到左側、點外面無法關閉 | 比對按鈕開關前後座標，點選單內容保持展開、點空白處收合、Esc 收合並回焦。涵蓋混合收藏各類型、影片追加批次、圖集封面與單圖、Eagle 管理兩種模式、子資料夾與檔案、集合網頁 | [共用檢查](../tests/card_menu_checks.py) 由 [收藏](../tests/test_media_browse.py)、[影片](../tests/test_video_grid_desktop.py)、[圖集](../tests/test_album_browse_desktop.py)、[閱讀與 Eagle](../tests/test_reading_desktop.py)、[集合](../tests/test_collection_home.py) 的桌面測試執行 |
+| 已下載圖集缺少原站連結，閱讀操作難以辨識 | 驗證原站網址、下載註記與衝突時隱藏連結，兩種尺寸點擊後檢查新分頁、原頁保留、收藏、讀完與續讀 | [test_eagle_albums.py](../tests/test_eagle_albums.py) 的 `test_downloaded_album_original_link_uses_only_a_known_work_page`、[test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_album_start_preload_continue_and_focus_last_thumbnail` |
+| 瀑布流首次切換仍重疊，第二次才正常 | 在漫畫／圖集、我的收藏、影片、圖集內頁和 Eagle 資料夾預先解碼圖片，模擬列距延遲改變。只點一次，逐幀檢查同欄卡片與封面，另驗證追加批次、換欄和後續列距改變，檢查尺寸觀察器沒有循環錯誤 | [test_album_browse_desktop.py](../tests/test_album_browse_desktop.py) 的 `test_first_masonry_switch_with_loaded_covers_and_changing_tracks` |
+| 漫畫／圖集第一次從網格切到瀑布流時封面重疊 | 36 本圖集只點一次瀑布流，分段傳送不同長寬比的 JPEG，檢查載入期間和解碼完成後同欄卡片不重疊，並確認五欄與六欄配置 | [test_album_browse_desktop.py](../tests/test_album_browse_desktop.py) 的 `test_album_first_masonry_click_keeps_covers_separate` |
+| Eagle 管理無法從第一層回到根目錄，深層路徑及後續批次的子資料夾消失 | 在兩種桌面尺寸以鍵盤回到根目錄，直達後續批次，確認祖先順序、上一層、模式及來源，從圖集返回原始資料夾 | [test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_eagle_management_desktop`、[test_cover_thumbnails.py](../tests/test_cover_thumbnails.py) 的 `test_eagle_folder_covers_respect_custom_cover_visibility_and_descendants` |
+| Eagle 直式資料夾封面上下被裁掉，單檔與資料夾難以辨識 | 解碼 320×480 合成封面並確認完整等比例顯示，檢查資料夾與檔案分區、搜尋、影片篩選及圖集捷徑的庫別和可見性 | [test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_eagle_management_desktop`、[test_eagle_albums.py](../tests/test_eagle_albums.py) 的 `test_management_album_shortcuts_respect_library_mode_and_visibility` |
+| 圖集內頁太寬，縮圖間隔過大 | 開啟圖集、四欄切到五欄、重新載入再切回，量測置中、欄距及寬度，點圖後才保存進度 | [test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_single_page_reader_saves_loaded_pages_and_returns_to_appended_cover` |
+| 影片推薦縮圖太小，標題擠在右側 | 驗證窄欄播放清單的封面寬度、播放器下方四欄、標題位置及選片導覽 | [test_series_confirmation.py](../tests/test_series_confirmation.py) 的 `test_confirmed_series_desktop_collection_and_both_readers` |
+| Eagle 資料夾首開只有佔位圖，重整後才出現 | 第一次請求就能取到封面，包含改名、原生縮圖及替代來源 | [test_cover_thumbnails.py](../tests/test_cover_thumbnails.py) |
+| 大圖背景產生縮圖後，總覽沒有更新 | 等兩筆工作入列後執行 Worker，檢查圖集預設頁、網格和總覽原地換圖、既有圖片及捲動位置不變 | [test_reading_desktop.py](../tests/test_reading_desktop.py) |
+| 圖集封面與 Eagle 選擇不一致，重新同步後改變 | 驗證手選封面、Eagle 封面與失效時的替補順序 | [test_album_covers.py](../tests/test_album_covers.py) |
+| macOS 與 Windows 輪流破圖，標記資料夾裡的影片只有預設圖 | 從外部資料夾跟隨實際連結，逐一比對縮圖、海報、原圖及影片位元組 | [test_cover_thumbnails.py](../tests/test_cover_thumbnails.py) 的 `test_external_folder_links_reach_native_files_and_posters` |
+| 書籤搜尋把直式縮圖壓成橫式 | 比對直圖、橫圖、影片及無封面時的比例，切換比例後還原 | [test_card_opening.py](../tests/test_card_opening.py) |
+| 縮圖文字粗細不一致、圖集兩欄讀圖留白 | 檢查圖集標題、張數與推薦的字重，兩欄使用原圖填滿欄寬 | [test_album_browse_desktop.py](../tests/test_album_browse_desktop.py)、[test_reading_desktop.py](../tests/test_reading_desktop.py) |
+| 搜不到已收藏項目，也找不到切換 H／non-H 的入口 | 空結果顯示當前模式，換模式搜尋保留關鍵字、來源、標籤與影片或圖集範圍 | [test_catalog_search.py](../tests/test_catalog_search.py)、[test_browse_modes.py](../tests/test_browse_modes.py) |
+| 分頁間來源或模式互相影響 | 兩個分頁各自搜尋、重新整理、換頁、前進及返回，檢查網址和實際結果 | [test_browse_sources.py](../tests/test_browse_sources.py)、[test_browse_modes.py](../tests/test_browse_modes.py) |
+| non-H 混入 H 影片、Music 混入非書籤來源 | 比對結果、筆數和模式切換，確認不同模式的偏好互不影響 | [test_video_channel.py](../tests/test_video_channel.py)、[test_catalog_preferences.py](../tests/test_catalog_preferences.py) |
+| 在圖集內點標籤或搜尋，結果被限於原本那一本 | 進入圖集搜尋，只帶點選條件，按本計數，返回後焦點及位置復原 | [test_quick_explore.py](../tests/test_quick_explore.py) |
+| 已下載的作品在書籤詳情或預覽沒有入口 | 用原始作品網址、影片和圖集來源 ID 配對，排除錯配及不可用檔案 | [test_bookmark_media.py](../tests/test_bookmark_media.py) |
+| 本機及 Eagle 影片點進去不能播放 | 從詳情頁取得串流，驗證 HTTP Range、回傳內容與 Chrome 播放 | [test_video_playback.py](../tests/test_video_playback.py)、[test_video_watch_desktop.py](../tests/test_video_watch_desktop.py) |
+| 切換焦點或使用注音時 J/K/L 失效，時間軸預覽逾時 | 操作播放器、試按實體鍵碼和輸入法事件，確認搜尋框不被攔截、預覽能更新 | [test_video_watch_desktop.py](../tests/test_video_watch_desktop.py) |
+| 看完影片或圖集返回列表遺失原位置 | 載入多批後進入詳情，檢查返回卡片、搜尋、焦點及捲動位置 | [test_video_grid_desktop.py](../tests/test_video_grid_desktop.py)、[test_reading_desktop.py](../tests/test_reading_desktop.py) |
+| 推薦只因共用書籤根目錄、站名或整理標籤而配對，或跨模式重複 | 排除無意義的共同線索、跨來源鏡像與其他模式項目 | [test_browse_modes.py](../tests/test_browse_modes.py)、[test_recommendation_activity.py](../tests/test_recommendation_activity.py) |
+| 管理收藏或資源版本比較出現伺服器錯誤 | 從首頁的「管理收藏」連結進入總覽，檢查離線來源、明細和各版型版本比較頁 | [test_collection_inventory.py](../tests/test_collection_inventory.py)、[test_ui_variants.py](../tests/test_ui_variants.py) |
+| Chrome 匯入找錯檔案或看不到書籤列 | 檢查三平台路徑、AccountBookmarks 匯入、預設書籤列及多層資料夾 | [test_chrome_bookmark_path.py](../tests/test_chrome_bookmark_path.py)、[test_chrome_no_network.py](../tests/test_chrome_no_network.py)、[test_bookmark_archives.py](../tests/test_bookmark_archives.py) |
+| 終端機啟動失敗、連接埠已使用、書籤讀取被拒 | 驗證啟動失敗時收回子程序、權限警告、關閉終端機時停止服務 | [test_host_launcher.py](../tests/test_host_launcher.py)、[test_thumbnail_worker.py](../tests/test_thumbnail_worker.py) |
+| 書籤更新、移動或刪除後殘留舊項目與縮圖 | 對照同步前後的來源、收藏、標籤、搜尋索引及共用縮圖 | [test_bookmark_bindings.py](../tests/test_bookmark_bindings.py) |
+| 網站封面抓取失敗、重爬後遺失原圖 | 檢查離線解析、批次範圍、失敗重試和保留既有封面 | [test_thumbnail_providers.py](../tests/test_thumbnail_providers.py)、[test_thumbnail_retry.py](../tests/test_thumbnail_retry.py)、[test_thumbnail_worker.py](../tests/test_thumbnail_worker.py) |
+| 本機根目錄漏掃、刪除及搬移後索引沒更新 | 檢查初次掃描、增量更新、失敗保留與 macOS 檔案事件 | [test_local_source_refresh.py](../tests/test_local_source_refresh.py)、[test_catalog_source_watch.py](../tests/test_catalog_source_watch.py) |
+| 同步或 Worker 遇 SQLite 鎖定後卡住 | 由另一個連線持鎖，驗證恢復、停止及單一來源重試 | [test_worker_sqlite_contention.py](../tests/test_worker_sqlite_contention.py)、[test_navigator_sync_retry.mjs](../tests/browser/test_navigator_sync_retry.mjs) |
+| 冷啟動及切換模式反覆讀寫資料 | 檢查快取重用、索引未變不重寫、瀏覽時不再重新分類網址。獨立的 performance 工作另測十萬筆查詢及書籤同步 | [test_startup_cache_reuse.py](../tests/test_startup_cache_reuse.py)、[test_catalog_write_io.py](../tests/test_catalog_write_io.py)、[test_media_review.py](../tests/test_media_review.py)、[test_catalog_performance.py](../tests/test_catalog_performance.py) |
+
+## 架構調整的回歸測試
+
+| 操作 | CI 驗證結果 | 測試檔 |
+| --- | --- | --- |
+| 匯入途中更新檔案或遇到 Catalog 寫入失敗 | 頁面和 CLI 顯示失敗，相同檔案可補齊收藏，不會重排相同工作。換檔後會處理新內容。 | [Resource 核心](../tests/test_resource_library_core.py)、[頁面和 CLI](../tests/test_resource_routes.py) |
+| 工作過期後被接手，原工作才結束 | 確認續租、同程序重領、舊成功和失敗回報均不影響接手者，過期失敗不會標錯資源。 | [Worker 競爭](../tests/test_worker_sqlite_contention.py)、[執行環境](../tests/test_security_and_runtime.py) |
+| 編輯共用資源和重建全文搜尋 | 單筆投影使用既有索引，保留別名和其他資料。重建指令可恢復搜尋文件。 | [Resource 核心](../tests/test_resource_library_core.py)、[書籤綁定](../tests/test_bookmark_bindings.py)、[CLI](../tests/test_resource_routes.py) |
+| 覆寫資料目錄、切換版面和封面比例 | 空白設定和路徑解析一致，保留來源、重複參數與返回錨點。 | [設定](../tests/test_app_architecture.py)、[版面](../tests/browser/test_navigator_view.mjs)、[封面比例](../tests/browser/test_browse_presentation.mjs) |
+| 進入搜尋、局部載入及讀取圖集後返回 | 儲存搜尋與瀏覽進度分開，側欄、排序、來源篩選和返回位置維持一致。 | [Catalog](../tests/test_catalog_next_phase.py)、[Navigator](../tests/test_navigator_compatibility.py)、[圖集](../tests/test_album_browse_desktop.py)、[閱讀](../tests/test_reading_desktop.py) |
+| 篩選已確認的圖集署名，再清除原人物 ID | 等待篩選導覽完成，確認先前的 ID 已載入。以鍵盤清除並檢查欄位為空，再驗證寫入成功。 | [圖集署名](../tests/test_album_credit_review.py) |
+| 多分頁快速搜尋、翻頁、返回與前進 | 共用路徑判斷隨 HTML 提供。每次導覽檢查路徑判斷、模式和來源，兩個視窗尺寸都不能有 JavaScript 例外。 | [瀏覽模式](../tests/test_browse_modes.py) |
+| 從集合目錄返回推薦首頁，接著切換模式 | 等待首頁導覽完成後核對網址與選單值，再選下一個模式，驗證原有來源與 UI 設定。 | [首頁導覽](../tests/test_home_discovery_desktop.py) |
+
+## 仍需實機核對
+
+- 在 macOS 切換到注音，點擊影片和其他控制項後按 J、K、L，再到搜尋框輸入。CI 可模擬組字事件，無法代替作業系統的輸入法。
+- CI 使用真實 Chrome 操作 F、Esc 和播放控制，模擬瀏覽器接受全螢幕請求。在允許原生全螢幕的桌面上，執行 `FLOWINONE_REVIEW_HEADED=1 conda run -n py3.11 python -m pytest -q tests/test_video_watch_desktop.py::test_watch_player_fullscreen -k native`，確認 Chrome 實際進出全螢幕。
+- 從 Finder 雙擊啟動，確認終端機能讀取已授權的 Chrome 檔案、資料目錄及外接磁碟。CI 使用臨時目錄與模擬拒絕存取，無法重現個人隱私權設定。
+- 實際網站拒絕抓圖、私人提供者規則及個人資料庫的延遲需另驗。公開網站連線與合成效能量測方式見 [README](../README.md#測試)。
+
+- Eagle 原生連結僅檢查網址。實機驗收需在獨立測試庫用合成圖片開啟 Eagle，核對跳轉、移至垃圾桶及復原後重新同步。CI 不啟動 Eagle，所有寫入只送至模擬 API。
