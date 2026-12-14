@@ -1,0 +1,81 @@
+name: Flowinone regression
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: node --test tests/browser/*.mjs
+
+  regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Both partitions need Chrome. Some suites mix API and browser cases.
+          - os: ubuntu-latest
+            suite: desktop
+            chrome: true
+            selection: '-m "not online and not performance" -k desktop tests'
+          - os: ubuntu-latest
+            suite: core
+            chrome: true
+            selection: '-m "not online and not performance" -k "not desktop" tests'
+          - os: ubuntu-latest
+            suite: performance
+            selection: '-m "performance and not online" tests'
+          - os: macos-latest
+            suite: macOS
+            selection: >-
+              tests/test_host_launcher.py tests/test_catalog_source_watch.py
+              tests/test_cover_thumbnails.py::test_external_folder_links_reach_native_files_and_posters
+              tests/test_video_playback.py
+          - os: windows-latest
+            suite: Windows
+            selection: >-
+              tests/test_chrome_bookmark_path.py
+              tests/test_cover_thumbnails.py::test_external_folder_links_reach_native_files_and_posters
+              tests/test_video_playback.py
+    name: ${{ matrix.suite }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'pwsh' || 'bash -el {0}' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        if: matrix.chrome
+        with:
+          node-version: '24'
+      - uses: conda-incubator/setup-miniconda@v4
+        with:
+          activate-environment: py3.11
+          python-version: '3.11'
+          miniforge-version: latest
+      - name: Install test dependencies
+        run: conda run -n py3.11 python -m pip install -e '${{ matrix.chrome && '.[dev,face-groups]' || '.[dev]' }}'
+      - name: Install desktop and media dependencies
+        if: matrix.chrome
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          conda run -n py3.11 python -m playwright install --with-deps chrome
+      - name: Run offline regressions
+        run: conda run --no-capture-output -n py3.11 python -m pytest -q -ra ${{ matrix.selection }}
