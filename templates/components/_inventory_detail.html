@@ -12,6 +12,15 @@
   </dl>
   {% include 'components/_classification_summary.html' %}
   {% include 'components/_classification_editor.html' %}
+  {% if item.eagle_refresh_notes %}
+  <section id="eagle-refresh-notes">
+    <h3>Eagle 更新註記</h3>
+    <p>原站回傳 404，保留上次取得的作品資料。</p>
+    {% for note in item.eagle_refresh_notes %}
+    <details><summary>{{ note.original_url or '查看 404 原始註記' }}</summary><pre>{{ note.raw_description }}</pre></details>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% if item.metadata_inputs %}<details><summary>解析來源與未對應欄位</summary>{% for input in item.metadata_inputs %}<section><h4>{{ input.source }}</h4><p>{{ input.original_url or '未提供網站網址，使用通用對應' }} · 解析版本 {{ input.parser_version }}</p>{% if input.unrecognized %}<p>未對應或無法解析：{% for key in input.unrecognized %}{{ key }}{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}<pre>{{ input.raw_description }}</pre></section>{% endfor %}</details>{% endif %}
   <h3>全部來源與位置</h3>
   <p class="inventory-detail-note">以下為上次同步保留的紀錄。開啟原始內容可能需要來源連線。</p>

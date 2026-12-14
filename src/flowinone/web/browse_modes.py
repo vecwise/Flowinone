@@ -54,7 +54,7 @@ def select_mode():
     target = urlsplit(value)
     if target.path.rstrip('/') == '/navigator':
         pairs = [(key, value) for key, value in parse_qsl(target.query)
-                 if key not in {'mode', 'cursor', 'resume_scroll', 'context', 'return_to'}]
+                 if key not in {'mode', 'cursor', 'resume_scroll', 'context', 'return_to', 'view'}]
         from src.flowinone.catalog.collections import get_collection
         target_key = dict(pairs).get('target', '')
         if target_key.startswith('collection:'):

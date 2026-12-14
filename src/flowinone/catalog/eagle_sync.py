@@ -13,9 +13,9 @@ from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle
 from src.flowinone.resource_library.models import new_id, utc_now_text
 
 from .query import _json
-from .fts import CatalogSearchIndex
 from .eagle_library import EagleLibraryService
 from .albums import sync_albums
+from .classification import EAGLE_REFRESH_PREFIX, eagle_refresh_data, import_eagle_refresh
 
 EAGLE_SYNC_CURSOR_VERSION = 1
 EAGLE_SYNC_FINGERPRINT_VERSION = 5
@@ -305,7 +305,6 @@ class EagleSyncMixin:
                     }
 
                 unchanged = []
-                search_index = None
                 for row in page.items:
                     item_id = str(row.get("id") or "")
                     item_type = str(row.get("media_type") or "")
@@ -332,7 +331,23 @@ class EagleSyncMixin:
                         cursor["skipped"] = int(cursor.get("skipped") or 0) + 1
                         continue
 
-                    if existing:
+                    description = str(row.get("description") or "")
+                    refresh = eagle_refresh_data(description) if item_type == "video" else None
+                    if existing and refresh is not None and refresh.get("sourceStatus") == "http_404":
+                        import_eagle_refresh(
+                            conn, existing["catalog_item_id"], source=EAGLE_REFRESH_PREFIX + item_id,
+                            description=description, url=str(row.get("original_url") or ""), data=refresh,
+                        )
+                        existing_metadata.update(source_fingerprint=fingerprint,
+                                                 fingerprint_version=EAGLE_SYNC_FINGERPRINT_VERSION)
+                        conn.execute(text("""UPDATE catalog_origins SET metadata_json=:metadata
+                            WHERE source_kind='eagle' AND source_key=:source_key"""),
+                            {"metadata": json.dumps(existing_metadata, ensure_ascii=False), "source_key": item_id})
+                        unchanged.append({"source_key": item_id, "item_id": existing["catalog_item_id"],
+                                          "seen": cursor["scan_id"]})
+                        cursor["changed"] = int(cursor.get("changed") or 0) + 1
+                        continue
+                    if existing and refresh is None:
                         conn.execute(
                             text(
                                 "DELETE FROM catalog_item_tags "
@@ -349,8 +364,6 @@ class EagleSyncMixin:
                         "modified_at": row.get("modified_at") or None,
                         "star": row.get("star"),
                     }
-                    if search_index is None:
-                        search_index = CatalogSearchIndex(conn)
                     self._upsert(
                         conn,
                         identity_key=f"eagle:{item_id}",
@@ -358,7 +371,7 @@ class EagleSyncMixin:
                         source_key=item_id,
                         item_type=item_type,
                         title=str(row.get("name") or "Untitled"),
-                        description=str(row.get("description") or ""),
+                        description=description,
                         thumbnail_ref=str(row.get("thumbnail_route") or ""),
                         detail_uri=detail,
                         original_url=str(row.get("original_url") or ""),
@@ -369,7 +382,7 @@ class EagleSyncMixin:
                         content_fingerprint=fingerprint,
                         prefer=True,
                         seen_at=str(cursor["scan_id"]),
-                        search_index=search_index,
+                        eagle_refresh=refresh,
                     )
                     cursor["changed"] = int(cursor.get("changed") or 0) + 1
 

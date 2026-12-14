@@ -1,4 +1,5 @@
 """Both media channels share the same closed Navigator browse contract."""
+import json
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
@@ -98,6 +99,129 @@ def params(url):
     return parse_qs(urlsplit(url).query)
 
 
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+def test_eagle_refresh_metadata_is_filterable_in_video_channel(channel_library):
+    from src.flowinone.catalog.classification import import_metadata
+
+    app, db, ids, _, _, _ = channel_library
+    first = 'eagle-non-h-video'
+    second = 'eagle-h-video'
+    refresh = {'fieldCoverage': {'version': 1, 'statuses': {
+        'people': 'found', 'topics': 'found', 'tags': 'found',
+    }, 'values': {'people': ['Alex Lee'], 'topics': ['Conservation'], 'tags': ['Botany']}}}
+    with db.write_transaction() as conn:
+        tag_only = CatalogSyncService(db)._upsert(
+            conn, identity_key='tag-only-video', source_kind='eagle', source_key='tag-only-video',
+            item_type='video', title='Another video', detail_uri='/EAGLE_video/tag-only-video/',
+            tags=[('Botany', 'eagle')],
+        )
+        for key in (first, second, 'eagle-non-h-image'):
+            import_metadata(conn, ids[key], source=f'eagle:{key}',
+                            description=json.dumps({'metadata': refresh}), url='https://example.test/work')
+
+    client = app.test_client()
+    url = '/navigator/?channel=video&mode=non-h&source=eagle'
+
+    def assert_results(result, *expected):
+        cards = [card['data-navigator-item'] for card in result.select('[data-navigator-item]')]
+        assert result.select_one('#navigator-results-heading').get_text(strip=True) == f'{len(expected)} 個項目'
+        assert sorted(cards) == sorted(expected)
+
+    def pick(result, field, label, count):
+        link = result.select_one(f'[data-explore-row="{field}"] [data-explore-choice="{label}"]')
+        assert int(link['data-explore-count']) == count
+        return soup(client, link['href'])
+
+    initial = soup(client, url)
+    people = pick(initial, 'people', 'Alex Lee', 1)
+    assert_results(people, ids[first])
+    assert_results(pick(initial, 'tags', 'Botany', 2), ids[first], tag_only)
+    both = pick(people, 'tags', 'Botany', 1)
+    assert_results(both, ids[first])
+    assert {node['data-explore-choice'] for node in both.select(
+        '[data-explore-choice][aria-current="true"]'
+    )} == {'Alex Lee', 'Botany'}
+
+    topic = initial.select_one('#navigator-field-topics option[value="topics=Conservation"]')
+    assert topic is not None
+    assert_results(soup(client, url + '&' + urlencode({'attribute': topic['value']})), ids[first])
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+def test_video_text_search_finds_eagle_metadata_without_title_or_description_matches(channel_library):
+    from src.flowinone.catalog.aliases import AliasService
+    from src.flowinone.catalog.classification import ClassificationService, import_metadata
+
+    app, db, ids, _, _, _ = channel_library
+    key = 'eagle-non-h-video'
+    expected = ids[key]
+    refresh = {'fieldCoverage': {'version': 1, 'statuses': {
+        'people': 'found', 'topics': 'found', 'tags': 'found',
+    }, 'values': {'people': ['Alex Lee'], 'topics': ['潮間帶調查'], 'tags': ['Botany', '★']}}}
+    with db.write_transaction() as conn:
+        for source_key in (key, 'eagle-non-h-image', 'eagle-h-video'):
+            import_metadata(conn, ids[source_key], source=f'eagle:{source_key}',
+                            description=json.dumps({'metadata': refresh}), url='https://example.test/work')
+
+    aliases = AliasService(db)
+    aliases.save('people', 'A. Lee', 'Alex Lee')
+    client = app.test_client()
+    url = '/navigator/?channel=video&mode=non-h&source=eagle&'
+
+    def search(term):
+        result = soup(client, url + urlencode({'q': term}))
+        cards = result.select('[data-navigator-item]')
+        assert result.select_one('#navigator-results-heading').get_text(strip=True) == f'{len(cards)} 個項目'
+        return [card['data-navigator-item'] for card in cards]
+
+    for term in ('Alex Lee', 'A. Lee', '潮間帶調查', 'botany', '★'):
+        assert search(term) == [expected]
+
+    ClassificationService(db).update(expected, {'people': ['Jordan Lee'], 'topics': []})
+    assert search('Jordan Lee') == [expected]
+    assert not search('A. Lee')
+    assert not search('潮間帶調查')
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+def test_eagle_refresh_metadata_links_and_404_notes_on_video_details(channel_library):
+    from src.flowinone.catalog.classification import import_metadata
+
+    app, db, ids, _, _, _ = channel_library
+    source_key = 'eagle-non-h-video'
+    item_id = ids[source_key]
+    refresh = {'fieldCoverage': {'version': 1, 'statuses': {
+        'people': 'found', 'topics': 'found', 'activity': 'found', 'tags': 'found',
+    }, 'values': {'people': ['Alex Lee'], 'topics': ['Conservation'],
+                  'activity': ['Field work'], 'tags': ['Botany']}}}
+    with db.write_transaction() as conn:
+        for data in (refresh, {'sourceStatus': 'http_404', 'fieldCoverage': {'version': 1}}):
+            import_metadata(conn, item_id, source=f'eagle:{source_key}',
+                            description=json.dumps({'metadata': data}), url='https://example.test/work')
+    client = app.test_client()
+    back = urlencode({'return_to': '/navigator/?channel=video&mode=non-h&source=eagle&q=Reference&tags=shared'})
+    for path in (f'/watch/{item_id}/', f'/EAGLE_video/{source_key}/'):
+        detail = soup(client, path + '?' + back)
+        assert 'Field work' in detail.select_one('.media-reading-metadata dl').get_text()
+        for group, label, key, value in (
+            ('人物', 'Alex Lee', 'attribute', 'people=Alex Lee'),
+            ('題材', 'Conservation', 'attribute', 'topics=Conservation'),
+            ('標籤', 'Botany', 'target', None),
+        ):
+            link = next(node['href'] for node in detail.select(f'[aria-label="{group}"] a') if node.text == label)
+            filters = params(link)
+            assert filters['channel'] == ['video'] and filters['source'] == ['eagle']
+            assert filters['mode'] == ['non-h'] and not {'q', 'tags'} & filters.keys()
+            assert filters[key] == [value] if value else filters[key][0].startswith('tag:')
+            cards = soup(client, link).select('[data-navigator-item]')
+            assert [card['data-navigator-item'] for card in cards] == [item_id]
+        note = next(link['href'] for link in detail.select('a') if link.text == '查看收藏紀錄')
+        assert urlsplit(note).fragment == 'eagle-refresh-notes'
+        record = soup(client, note).select_one('#eagle-refresh-notes')
+        assert '原站回傳 404' in record.get_text()
+        assert json.loads(record.pre.text)['metadata']['sourceStatus'] == 'http_404'
+
+
 @pytest.mark.parametrize('channel', ['video', 'album'])
 def test_channel_is_fixed_and_existing_query_signatures_are_compatible(channel):
     assert CatalogQuery.create(channel=channel, media='image').media == channel
@@ -174,7 +298,8 @@ def test_shared_ui_links_counts_reset_and_lazy_folders_stay_in_channel(channel_l
     assert page.select_one('input[name=channel]')['value'] == channel
     assert {card['data-media-category'] for card in page.select('.gallery-card')} == {channel}
     assert not page.select_one('[data-folder-search*="Distractions"]')
-    for link in page.select('.workbench-library-nav a, .workbench-folder-link, .catalog-quick-nav a, .catalog-explore-link, .catalog-clear, .catalog-home-topics a, [data-command-item][href]'):
+    assert page.select_one('[data-quick-explore] [data-explore-choice]')
+    for link in page.select('.workbench-library-nav a, .workbench-folder-link, .catalog-quick-nav a, .catalog-explore-link, .catalog-clear, [data-quick-explore] a, [data-command-item][href]'):
         assert params(link['href'])['channel'] == [channel]
     assert page.select_one('[data-workbench-range=all] small').text == '4'
     assert page.select_one('[data-workbench-range=favorites] small').text == '1'
@@ -263,3 +388,39 @@ def test_channel_empty_results_and_invalid_channels_do_not_widen_scope(channel_l
     assert client.get('/api/catalog/items?channel=invalid').status_code == 400
     management = soup(client, '/resources/?' + urlencode({'return_to': '/navigator/?channel=video'}))
     assert [a.text.strip() for a in management.select('.nav-links [aria-current=page]')] == ['管理收藏']
+
+
+@pytest.mark.parametrize("channel_library", ["video"], indirect=True)
+def test_video_channel_cards_share_watch_page_and_keep_the_original_return(channel_library):
+    app, db, ids, _, _, _ = channel_library
+    client = app.test_client()
+    source = '/navigator/?channel=video&view=list&shape=square&ui=workbench'
+    page = soup(client, source)
+    cards = page.select('.gallery-card')
+    assert len(cards) == 4
+    for card in cards:
+        item_id = card['data-navigator-item']
+        cover = card.select_one('.gallery-card-media')
+        assert cover['href'] == card.select_one('h3 a')['href']
+        assert urlsplit(cover['href']).path == f'/watch/{item_id}/'
+        assert params(cover['href'])['return_to'] == [f'{source}#item-{item_id}']
+        assert card.select_one('[data-video-duration]').text == '1:00'
+        assert cover.has_attr('data-video-preview-src') == (card['data-card-source'] in {'local', 'eagle'})
+        watch = soup(client, cover['href'])
+        assert watch.select_one('.video-watch-back')['href'] == f'{source}#item-{item_id}'
+        assert watch.select_one('html')['data-ui'] == 'workbench'
+        assert watch.select_one('.nav-links [aria-current=page]').text == '影片'
+        assert all(urlsplit(a['href']).path.startswith('/watch/') for a in watch.select('[data-related-item]'))
+        assert bool(watch.select_one('.video-watch-stage video')) == (card['data-card-source'] in {'local', 'eagle'})
+    assert client.get(f'/watch/{ids["local-h-video"]}/').status_code == 404
+    assert client.get(f'/watch/{ids["local-non-h-image"]}/').status_code == 404
+
+    item_id = CatalogSyncService(db)._url_identity('https://www.youtube.com/watch?v=M7lc1UVf-VE')[0]
+    with db.write_transaction() as conn:
+        item_id = CatalogSyncService(db)._upsert(conn, identity_key=item_id, source_kind='bookmarks',
+            source_key='official-youtube-demo', item_type='bookmark', title='YouTube demo',
+            original_url='https://www.youtube.com/watch?v=M7lc1UVf-VE')
+    watch = soup(client, f'/watch/{item_id}/')
+    assert watch.select_one('[data-video-embed]')['data-video-embed'] == 'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE'
+    assert watch.select_one('.media-reading-actions a')['href'].startswith('https://www.youtube.com/watch?')
+    assert watch.select_one('iframe') is None

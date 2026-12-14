@@ -825,14 +825,14 @@ def test_new_chrome_source_revives_a_previously_deleted_catalog_projection(seede
         assert conn.execute(text("SELECT count(*) FROM bookmark_bindings WHERE status='matched'")).scalar()==2
 
 
-def test_mirror_bulk_fts_refresh_preserves_content_without_per_bookmark_scans(seeded, monkeypatch, tmp_path):
+def test_mirror_bulk_fts_refresh_preserves_content_with_rowid_lookups(seeded, monkeypatch, tmp_path):
     from sqlalchemy import event
 
     seed = seeded(tuple(f'https://example.com/document-{i}' for i in range(12)))
     enable_mirror(seed, monkeypatch, tmp_path)
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
     with seed.db.write_transaction() as conn:
-        # A large unrelated catalog must be scanned once, not for every bookmark.
+        # A large unrelated catalog must stay out of the per-bookmark lookups.
         conn.exec_driver_sql(
             'INSERT INTO catalog_fts(catalog_item_id,title,extracted_text) VALUES(?,?,?)',
             [(f'unrelated-{i}', f'Unrelated {i}', 'unrelated content') for i in range(20_000)],
@@ -853,7 +853,9 @@ def test_mirror_bulk_fts_refresh_preserves_content_without_per_bookmark_scans(se
         assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
     finally:
         event.remove(seed.db.engine, 'before_cursor_execute', capture)
-    assert sum(sql.startswith('SELECT rowid,catalog_item_id,') for sql in statements) == 1
+    catalog_reads = [sql for sql in statements if sql.startswith('SELECT') and 'catalog_fts' in sql]
+    assert len(catalog_reads) == 12
+    assert all('doc.rowid = ref.fts_rowid' in sql for sql in catalog_reads)
     assert sum(sql.startswith('SELECT rowid,resource_id,title FROM resource_fts') for sql in statements) == 1
     assert not any('FROM catalog_fts WHERE catalog_item_id=' in sql for sql in statements)
     assert not any(sql.startswith('UPDATE resource_fts') and 'WHERE resource_id=' in sql for sql in statements)

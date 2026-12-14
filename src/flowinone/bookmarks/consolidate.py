@@ -15,6 +15,7 @@ from sqlalchemy import text
 from .backfill import digest, read_bookmarks
 from .identity import origin_key
 from .mirror import _refresh_titles_tags
+from src.flowinone.catalog.fts import CatalogSearchIndex
 from src.flowinone.resource_library.canonical import hash_url, normalize_resource_url
 from src.flowinone.resource_library.models import utc_now_text
 
@@ -45,10 +46,11 @@ def _capture(conn, cid, rid):
         "contents": "SELECT * FROM resource_contents WHERE resource_id=:rid",
         "relations": "SELECT * FROM item_relations WHERE source_item_id=:cid OR target_item_id=:cid",
         "history": "SELECT h.* FROM bookmark_url_history h JOIN bookmark_bindings b ON b.id=h.binding_id WHERE b.catalog_item_id=:cid OR b.resource_id=:rid",
-        "catalog_fts": "SELECT * FROM catalog_fts WHERE catalog_item_id=:cid",
         "resource_fts": "SELECT * FROM resource_fts WHERE resource_id=:rid",
     }
-    return {key: sorted(_rows(conn, sql, p), key=digest) for key, sql in queries.items()}
+    captured = {key: sorted(_rows(conn, sql, p), key=digest) for key, sql in queries.items()}
+    captured["catalog_fts"] = sorted(map(dict, CatalogSearchIndex(conn).documents(cid)), key=digest)
+    return captured
 
 
 def _check_member(member, cid, rid, record):
@@ -198,7 +200,8 @@ def apply_plan(conn, plan: dict, bookmarks: Path) -> dict:
             indexed_at=:now WHERE id=:id"""), {"id": p["keep_c"], "meta": json.dumps(case["metadata_after"], ensure_ascii=False),
                                               "description": case["description_after"], "now": now})
         conn.execute(text("DELETE FROM catalog_origins WHERE catalog_item_id=:old_c AND source_kind='resources' AND source_key=:old_r"), p)
-        for table, field, key in (("catalog_fts", "catalog_item_id", "old_c"), ("resource_fts", "resource_id", "old_r"),
+        CatalogSearchIndex(conn).delete(p["old_c"])
+        for table, field, key in (("resource_fts", "resource_id", "old_r"),
                                   ("resources", "id", "old_r"), ("catalog_items", "id", "old_c")):
             conn.execute(text(f"DELETE FROM {table} WHERE {field}=:id"), {"id": p[key]})
     # Rebuild folder-derived tags from every surviving placement, retaining all

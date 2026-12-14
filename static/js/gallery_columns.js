@@ -4,9 +4,10 @@
     const grid = root?.querySelector('[data-gallery-view]');
     if (!grid) return null;
     const buttons = [...root.querySelectorAll('[data-gallery-columns-option]')];
-    const valid = value => ['4','5','7'].includes(String(value));
+    const valid = value => ['2', '4', '5', '7'].includes(String(value));
     const ui = () => root.documentElement.dataset.ui === 'workbench' ? 'workbench' : 'baseline';
-    const key = () => `flowinone-gallery-columns:${ui()}`;
+    const album = grid.closest?.('[data-album-detail]') ? ':album' : '';
+    const key = () => `flowinone-gallery-columns:${ui()}${album}`;
     const choices = {};
     const read = () => {
       if (choices[ui()]) return choices[ui()];

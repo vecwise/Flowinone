@@ -497,13 +497,13 @@ def test_legacy_knowledge_view_uses_list_and_content_clues_are_always_available(
         card["data-navigator-item"] for card in knowledge.select(".gallery-card")
     ] == [first]
     assert knowledge.select_one(".gallery-grid")["data-gallery-view"] == "list"
-    assert knowledge.select_one('form.navigator-query input[name="view"]')["value"] == "list"
+    assert knowledge.select_one('form.navigator-query input[name="view"]') is None
     card = knowledge.select_one(".gallery-card")
     assert card.select_one(".navigator-content-excerpt").get_text(strip=True) == "catalog search projection"
     assert card.select_one(".gallery-card-open")["href"] == "https://example.com/one"
     assert grid.select_one(".navigator-content-excerpt").get_text(strip=True) == "catalog search projection"
     assert {button["data-gallery-view-option"] for button in knowledge.select("[data-gallery-view-option]")} == {"grid", "list"}
-    assert "view=list" in knowledge.select_one(".navigator-topic-list a")["href"]
+    assert "view=list" not in knowledge.select_one(".navigator-topic-list a")["href"]
 
 
 def test_source_overview_uses_catalog_facets_and_keeps_source_pages(tmp_path):

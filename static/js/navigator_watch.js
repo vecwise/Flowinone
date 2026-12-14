@@ -3,7 +3,7 @@
 
   const LABELS = {
     idle: ['尚未觀測', '—'],
-    watching: ['正在監看', '來源指紋未變更'],
+    watching: ['正在監看', '等待來源變更'],
     changed: ['等待變更穩定', '等待去抖動後排程'],
     queued: ['已排程', '等待背景 worker 同步'],
     running: ['同步中', '背景 worker 正在同步'],
@@ -26,8 +26,13 @@
       panel.dataset.enabled = String(enabled);
       toggle.setAttribute('aria-pressed', String(enabled));
       toggle.textContent = enabled ? '暫停偵測' : '啟用自動偵測';
+      const schedule = status.chrome_only
+        ? `僅監看 Chrome 書籤，每 ${status.poll_interval_seconds} 秒檢查`
+        : status.local_detection === 'events'
+        ? `本機使用檔案事件，其他來源每 ${status.poll_interval_seconds} 秒檢查`
+        : `每 ${status.poll_interval_seconds} 秒檢查一次`;
       summary.textContent = enabled
-        ? `每 ${status.poll_interval_seconds} 秒檢查一次，變更會在 ${status.debounce_seconds} 秒後排程`
+        ? `${schedule}。變更穩定 ${status.debounce_seconds} 秒後排程`
         : '目前關閉；不會讀取來源';
       rows.forEach((row, source) => {
         const sourceState = status?.sources?.[source] || {};

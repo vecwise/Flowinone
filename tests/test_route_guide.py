@@ -54,7 +54,9 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     assert not {"INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP"}.intersection(statements)
     page = BeautifulSoup(response.data, "html.parser")
     assert page.select_one('main[data-page-family="manage"]')
-    assert "3 種模板" in page.get_text()
+    album_route = page.select_one('[data-route-endpoint="catalog.album_page"]')
+    assert album_route.select_one('.route-guide-template code').get_text() == 'album_detail.html'
+    assert '缺少樣本' in album_route.get_text()
     assert page.select_one("#routes-compare") is None
     assert page.select_one('.app-settings a[aria-current="page"]')["href"] == "/route-guide/"
     assert page.select_one('main form[method="post"]') is None

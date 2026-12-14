@@ -209,7 +209,7 @@ def test_direct_image_folders_are_albums_with_stable_covers_and_no_copied_member
     assert work["thumbnail_ref"].endswith("?page=1")
     assert catalog.list(CatalogQuery.create(media="image"))["total_estimate"] == 102
     assert catalog.list(CatalogQuery.create(media="video"))["total_estimate"] == 1
-    assert catalog.list(CatalogQuery.create())["total_estimate"] == 105
+    assert catalog.list(CatalogQuery.create())["total_estimate"] == 3
     with db.engine.connect() as conn:
         origin = conn.execute(text("SELECT metadata_json FROM catalog_origins WHERE catalog_item_id=:id"), {"id": work["id"]}).scalar()
     metadata = json.loads(origin)
@@ -229,9 +229,38 @@ def test_chinese_title_search_finds_one_album_before_pagination(albums, query):
     assert api.status_code == 200 and api.json["total_estimate"] == 1
 
 
+def test_mixed_search_keeps_only_matching_albums_and_standalone_results(albums):
+    _app, client, _db, sync, catalog, _source, folders, items, *_ = albums
+    folders["work"]["name"] = "Overlap album"
+    for item in items:
+        if item["id"] in {"page-1", "video", "loose", "child-page"}:
+            item["name"] = f"Overlap {item['id']}"
+    sync.sync(["eagle"])
+
+    target = "/navigator/?q=overlap&source=eagle&limit=1&sort=title"
+    titles = []
+    while target:
+        page = BeautifulSoup(client.get(target).data, "html.parser")
+        assert page.select_one("#navigator-results-heading").text == "3 個項目"
+        titles.extend(card.h3.text for card in page.select(".gallery-card"))
+        next_link = page.select_one("[data-browse-next]")
+        target = next_link["href"] if next_link else None
+    assert titles == ["Overlap album", "Overlap child-page", "Overlap loose"]
+
+    api = client.get("/api/catalog/items", query_string={"q": "overlap", "source": "eagle"})
+    assert api.json["total_estimate"] == 3
+    assert {item["title"] for item in api.json["items"]} == set(titles)
+    query = CatalogQuery.create(q="overlap", sources=["eagle"])
+    assert {catalog.get(item_id)["title"] for item_id in catalog.image_sequence(query)} == set(titles[1:])
+    member_only = catalog.list(CatalogQuery.create(q="page-1", sources=["eagle"]))
+    assert [item["title"] for item in member_only["items"]] == ["Overlap page-1"]
+    videos = catalog.list(CatalogQuery.create(q="overlap", sources=["eagle"], channel="video"))
+    assert [item["title"] for item in videos["items"]] == ["Overlap video"]
+
+
 def test_album_card_opens_images_and_videos_without_outer_filters_and_returns_to_search(albums):
     _app, client, _db, _sync, catalog, _source, _folders, _items, signature, _calls = albums
-    response = client.get("/navigator/", query_string={"q": TITLE, "media": "album", "source": "eagle", "tags": "nature", "sort": "title", "view": "list"})
+    response = client.get("/navigator", query_string={"q": TITLE, "media": "album", "source": "eagle", "tags": "nature", "sort": "title", "view": "list"})
     assert response.status_code == 200
     soup = BeautifulSoup(response.data, "html.parser")
     assert len(soup.select('[data-navigator-item]')) == 1
@@ -245,12 +274,19 @@ def test_album_card_opens_images_and_videos_without_outer_filters_and_returns_to
     assert not {"q", "tags", "favorite", "cursor", "type"} & params.keys()
     assert "media" not in params and params["sort"] == ["page_order"]
     assert params["target"] == [f"eagle_folder:{signature}:work"]
+    assert params["channel"] == ["album"] and params["album_reading"] == ["1"]
     seen = []
     while target:
         contents = client.get(target)
         assert contents.status_code == 200
         page = BeautifulSoup(contents.data, "html.parser")
         assert page.select_one('h1').get_text(strip=True) == TITLE
+        search = page.select_one('form:has(#globalSearch)')
+        assert not search.select_one('[name=q]').get('value')
+        assert search.select_one('[name=channel]')['value'] == 'album'
+        assert not search.select_one('[name=media]')
+        assert not search.select_one('[name=tags], [name=album_reading], [name=target], [name=return_to], [name=cursor]')
+        assert not page.select_one('#album-filter-query, .navigator-advanced')
         assert page.select_one('[data-album-return]') is not None
         seen.extend(item.select_one('h3').get_text(strip=True) for item in page.select('[data-navigator-item]'))
         next_link = page.select_one('.gallery-pagination a')
@@ -275,6 +311,78 @@ def test_rename_and_member_changes_keep_identity_and_refresh_derived_tags_cover_
     assert catalog.list(CatalogQuery.create(q=TITLE, media="album"))["total_estimate"] == 0
     assert catalog.list(CatalogQuery.create(q="更名", media="album"))["total_estimate"] == 1
     assert json.loads(updated["origins"][0]["metadata_json"])["image_count"] == 98
+
+
+@pytest.mark.parametrize("full_rescan", [False, True], ids=["incremental", "full"])
+def test_album_resync_preserves_manual_metadata_in_search_and_filters(albums, full_rescan):
+    _app, client, db, sync, catalog, _source, folders, items, *_ = albums
+    folders["work"]["description"] = "出演者：Original Person\n題材：Original Topic"
+    page = next(row for row in items if row["id"] == "page-2")
+    page.update(tags=["nature", "Saved Label"], modified_at="2")
+    assert sync.sync(["eagle"])["eagle"]["status"] == "complete"
+    original = album(catalog)
+    assert original["classification"]["fields"]["people"]["values"] == ["Original Person"]
+    assert original["classification"]["fields"]["topics"]["values"] == ["Original Topic"]
+    book = original["id"]
+
+    def get_soup(url, *, query_string=None):
+        response = client.get(url, query_string=query_string)
+        assert response.status_code == 200
+        return BeautifulSoup(response.data, "html.parser")
+
+    detail_url = f"/albums/{book}/?channel=album&source=eagle"
+    form = get_soup(detail_url).select_one("[data-album-editor]")
+    response = client.post(form["action"], data={
+        "csrf_token": form.select_one("[name=csrf_token]")["value"],
+        "mode_people": "user", "value_people": "Saved Person",
+        "mode_topics": "user", "value_topics": "Saved Topic",
+        "personal_tags": "Saved Label",
+    })
+    assert response.status_code == 303
+
+    browse_url = "/navigator/?channel=album&source=eagle"
+    scope = {"channel": "album", "source": "eagle"}
+
+    def assert_book(result):
+        assert result.select_one("#navigator-results-heading").get_text(strip=True) == "1 本圖集"
+        assert [card["data-navigator-item"] for card in result.select("[data-navigator-item]")] == [book]
+
+    def assert_findable():
+        browse = get_soup(browse_url)
+        for row, label in (("people", "Saved Person"), ("tags", "Saved Label")):
+            choice = browse.select_one(f'[data-explore-row="{row}"] [data-explore-choice="{label}"]')
+            assert choice["data-explore-count"] == "1"
+            assert_book(get_soup(choice["href"]))
+        topic = browse.select_one('#navigator-field-topics option[value="topics=Saved Topic"]')
+        assert topic is not None
+        assert_book(get_soup("/navigator/", query_string={**scope, "attribute": topic["value"]}))
+        for label in ("Saved Person", "Saved Label", "Saved Topic"):
+            assert_book(get_soup("/navigator/", query_string={**scope, "q": label}))
+
+    assert_findable()
+    folders["work"].update(name="Renamed Album", description="出演者：Updated Person\n題材：Updated Topic")
+    page.update(tags=["new-source-tag"], modified_at="3")
+    result = sync.sync(["eagle"], full_rescan=full_rescan)["eagle"]
+    assert result["status"] == "complete", result
+    assert result["full_rescan"] is full_rescan
+
+    updated = catalog.get(book)
+    assert updated["title"] == "Renamed Album"
+    classification = updated["classification"]
+    for key, value in (("people", "Saved Person"), ("topics", "Saved Topic")):
+        assert classification["fields"][key]["values"] == [value]
+        assert classification["fields"][key]["user_override"]
+    assert classification["user_tags"] == ["Saved Label"]
+    with db.engine.connect() as conn:
+        source_fields = dict(conn.execute(text("""SELECT field_key, json_extract(values_json,'$[0]')
+            FROM catalog_field_values WHERE catalog_item_id=:id AND source LIKE 'eagle:folder:%'
+            AND field_key IN ('people', 'topics')"""), {"id": book}).all())
+        derived = conn.execute(text("""SELECT t.name FROM catalog_item_tags it
+            JOIN catalog_tags t ON t.id=it.tag_id WHERE it.catalog_item_id=:id
+            AND it.source='eagle_folder_member'"""), {"id": book}).scalars().all()
+    assert source_fields == {"people": "Updated Person", "topics": "Updated Topic"}
+    assert derived == ["new-source-tag"]
+    assert_findable()
 
 
 def test_incremental_sync_skips_unchanged_albums_and_cleanup_keeps_live_folders(albums, monkeypatch):
@@ -427,26 +535,31 @@ def test_album_channel_opens_the_existing_reader_and_returns_to_its_cover(albums
         assert len(folder_page.select('.gallery-card')) == int(link.select_one('small').text)
         assert {card['data-media-category'] for card in folder_page.select('.gallery-card')} == {'album'}
     target = page.select_one('.gallery-card-media')['href']
+    assert urlsplit(target).path.startswith('/albums/')
     values = parse_qs(urlsplit(target).query)
     assert values['channel'] == ['album'] and values['album_reading'] == ['1']
     assert values['target'] == [f'eagle_folder:{signature}:work']
-    assert values['view'] == ['list'] and values['shape'] == ['portrait']
+    assert 'view' not in values and values['shape'] == ['portrait']
     assert 'q' not in values and 'tags' not in values
     seen = []
     while target:
         response = client.get(target)
         assert response.status_code == 200
         reader = BeautifulSoup(response.data, 'html.parser')
+        assert urlsplit(target).path.startswith('/albums/')
+        assert reader.select_one('main[data-page-family=album]')
+        assert reader.select_one('[data-gallery-view=grid]')
+        assert reader.select_one('button.gallery-card-media[data-album-image]')
         assert reader.select_one('.nav-links [aria-current=page]').text == '漫畫／圖集'
-        assert reader.select_one('#navigator-q')['placeholder'] == '搜尋這本圖集內的標題、標籤或內容'
-        assert reader.select_one('[data-workbench-range=all] small').text == '2'
-        assert not reader.select_one('[data-folder-key$=":videos"]')
-        assert reader.select_one('[data-folder-key$=":parent"] .workbench-folder-link small').text == '2'
-        assert reader.select_one('#navigator-query input[name=album_reading]')['value'] == '1'
+        assert reader.select_one('#globalSearch')['placeholder'] == '搜尋漫畫／圖集'
+        assert not reader.select_one('.workbench-sidebar')
+        assert not reader.select_one('#navigator-query')
+        search = reader.select_one('form:has(#globalSearch)')
+        assert search['action'] == '/navigator/'
+        assert search.select_one('input[name=channel]')['value'] == 'album'
+        assert not search.select_one('input[name=album_reading]')
+        assert not reader.select_one('#album-filter-query, .navigator-advanced')
         assert reader.select_one('#navigator-sort-form input[name=album_reading]')['value'] == '1'
-        for link in reader.select('.workbench-library-nav a, .workbench-folder-link'):
-            assert parse_qs(urlsplit(link['href']).query)['channel'] == ['album']
-            assert 'album_reading' not in parse_qs(urlsplit(link['href']).query)
         seen.extend(card.select_one('h3').get_text(strip=True) for card in reader.select('.gallery-card'))
         link = reader.select_one('[data-browse-next]')
         target = link['href'] if link else None

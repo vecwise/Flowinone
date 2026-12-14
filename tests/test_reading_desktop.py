@@ -1,14 +1,103 @@
 """Desktop album continuation and real HTML video seek/pause persistence."""
 import os
 from pathlib import Path
+import re
 import subprocess
 from threading import Thread
-from urllib.parse import urlencode
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from werkzeug.serving import make_server
 from playwright.sync_api import sync_playwright,expect
 from test_eagle_albums import albums
 from test_reading_progress import book_data
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
+def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui):
+    app, _, _, _, _, book, pages = book_data(albums)
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    album_url = f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}'
+    first, second = [row['id'] for row in pages[:2]]
+    last_in_batch, next_batch = [row['id'] for row in pages[47:49]]
+    requests = []
+    pending = []
+
+    def deliver(route):
+        route.fulfill(content_type='image/svg+xml', headers={'Cache-Control': 'no-store'},
+                      body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"/>')
+
+    def capture(route):
+        item_id = route.request.url.split('/items/')[1].split('/')[0]
+        requests.append(item_id)
+        if item_id == second and not pending:
+            pending.append(route)
+        else:
+            deliver(route)
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.route(re.compile(r'/catalog/items/[^/]+/image\?'), capture)
+            page.goto(album_url)
+            start = page.get_by_role('button', name='從第一張看')
+            resume = page.get_by_role('link', name='繼續看')
+            first_cover = page.locator(f'#item-{first} button.gallery-card-media')
+            expect(start).to_be_in_viewport()
+            expect(resume).to_have_count(0)
+            assert first_cover.bounding_box()['y'] < 300
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                page.screenshot(path=str(Path(review) / f'album-start-{width}.png'))
+
+            with page.expect_request(lambda request: f'/items/{second}/image?' in request.url):
+                start.click()
+            viewer = page.get_by_role('dialog', name='圖集圖片')
+            position = viewer.locator('[data-album-image-position]')
+            expect(position).to_have_text('第 1／100 張')
+            original = viewer.locator('img')
+            expect(original).to_have_attribute('src', re.compile(first))
+            expect(viewer.get_by_role('button', name='上一張')).to_be_disabled()
+            viewer.get_by_role('button', name='下一張').click()
+            expect(original).to_have_attribute('src', re.compile(first))
+            expect(position).to_have_text('第 1／100 張')
+            deliver(pending[0])
+            expect(position).to_have_text('第 2／100 張')
+            expect(original).to_have_attribute('src', re.compile(second))
+            assert requests.count(second) == 1
+            page.keyboard.press('Escape')
+            second_cover = page.locator(f'#item-{second} button.gallery-card-media')
+            expect(second_cover).to_be_focused()
+            expect(resume).to_be_visible()
+            expect(page.locator('[data-reading-status]')).to_have_text('已保存第 2／100 頁')
+
+            page.reload()
+            resume.press('Enter')
+            expect(position).to_have_text('第 2／100 張')
+            page.keyboard.press('Escape')
+            expect(second_cover).to_be_focused()
+
+            page.locator(f'#item-{last_in_batch} button.gallery-card-media').click()
+            expect(position).to_have_text('第 48／100 張')
+            page.keyboard.press('ArrowRight')
+            expect(position).to_have_text('第 49／100 張')
+            assert page.locator(f'#item-{next_batch}').count() == 0
+            page.keyboard.press('Escape')
+            next_cover = page.locator(f'#item-{next_batch} button.gallery-card-media')
+            expect(next_cover).to_be_focused()
+            expect(next_cover).to_be_in_viewport()
+            expect(viewer).not_to_be_visible()
+            target = urlsplit(page.url)
+            assert target.fragment == f'item-{next_batch}'
+            assert parse_qs(target.query)['cursor']
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
 
 
 @pytest.mark.parametrize('width',[1280,1440])
@@ -22,9 +111,8 @@ def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkey
     subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','color=c=blue:s=64x64:r=5',
                     '-t','20','-c:v','libx264','-pix_fmt','yuv420p',str(clip)],check=True)
     app.config['FLOWINONE_MEDIA_ROOTS']=[str(tmp_path)]
-    from types import SimpleNamespace
     monkeypatch.setattr('src.flowinone.catalog.api.get_eagle_image_details',lambda _: (
-        {},SimpleNamespace(source_url='/static/default_thumbnail.svg')))
+        {}, SimpleNamespace(source_url='/static/default_thumbnail.svg')))
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_video_details',lambda _: (
         {'name':'Continuation test clip','fileName':'continuation.mp4','ext':'mp4'},
         {'source_url':'/serve_video/'+str(clip).lstrip('/'),'mime_type':'video/mp4'}))
@@ -45,14 +133,34 @@ def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkey
                                  {'name':'flowinone_browse_mode','value':'non-h','url':base}])
             page=context.new_page();errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))
+            page.add_init_script("localStorage.setItem('flowinone-gallery-view', 'list'); localStorage.setItem('flowinone-gallery-view-album', 'list');")
             page.goto(base+f'/catalog/items/{book}/resume/?ui='+ui,wait_until='networkidle')
-            expect(page.locator(f'#item-{pages[79]["id"]}')).to_be_in_viewport()
+            grid = page.locator('[data-gallery-view]')
+            expect(grid).to_have_attribute('data-gallery-view', 'grid')
+            cover = page.locator(f'#item-{pages[79]["id"]} button.gallery-card-media')
+            expect(cover).to_be_in_viewport()
             expect(page.locator('[data-album-reader]')).not_to_be_in_viewport()
+            reader_url = page.url
+            cover.press('Enter')
+            viewer = page.get_by_role('dialog', name='圖集圖片')
+            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 80／100 張')
+            expect(viewer.locator('img')).to_be_visible()
+            page.keyboard.press('ArrowRight')
+            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 81／100 張')
+            expect(page.locator('[data-reading-status]')).to_have_text('已保存第 81／100 頁')
+            page.keyboard.press('ArrowLeft')
+            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 80／100 張')
+            expect(page.locator('[data-reading-status]')).to_have_text('已保存第 80／100 頁')
+            if review:page.screenshot(path=str(review/f'album-image-{ui}-{width}.png'))
+            page.keyboard.press('Escape')
+            expect(viewer).not_to_be_visible()
+            expect(cover).to_be_focused()
+            assert page.url == reader_url
             page.locator('[data-reading-complete]').scroll_into_view_if_needed()
             page.locator('[data-reading-complete]').click()
             expect(page.locator('[data-reading-status]')).to_have_text('已讀完')
-            assert page.locator('[data-reading-next]').count()==1
-            # One-page search captures the actual reader controls without a 30k-pixel book screenshot.
+            assert page.locator('.album-related [data-reading-next]').count()==1
+            # One-page search captures the reader controls.
             from urllib.parse import urlsplit,parse_qsl
             current=urlsplit(page.url)
             pairs=[(k,v) for k,v in parse_qsl(current.query) if k not in {'cursor','q','resume_page'}]+[('q','80.jpg')]

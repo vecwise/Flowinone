@@ -5,15 +5,23 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlsplit, urlencode, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlsplit, urlencode, urlunsplit
 
-from flask import has_request_context, request
+from flask import g, has_request_context, request
 
+from src.file_handler.models import AccessDenied
+from src.file_handler.paths import (
+    DEFAULT_THUMBNAIL_ROUTE, DEFAULT_VIDEO_THUMBNAIL_ROUTE,
+    _build_thumbnail_route, _safe_relative_path,
+)
 from src.file_handler.thumbnails.store import get_thumbnail_store
 from src.file_handler.thumbnails.retry import resolve_bookmark_ids
 
+from .albums import album_content_query, album_detail_link
 from .browse import CatalogService
+from .folders import local_root
 from .query import CatalogQuery
+from .query_params import query_pairs
 
 SOURCE_LABELS = {
     "local": "本機",
@@ -27,6 +35,32 @@ BOOKMARK_THUMBNAIL_ROUTE = re.compile(r"^/api/bookmark-thumbnails/([0-9a-f]{40})
 def _card_description(value: object, folder_path: str = "") -> str:
     description = " ".join(str(value or "").split())
     return description[:180] if description and description != folder_path else ""
+
+
+def _card_thumbnail(item, origin, metadata):
+    reference = metadata.get("thumbnail_ref") or item.get("thumbnail_ref")
+    source = origin["source_kind"]
+    kind = item.get("item_type")
+    if source == "eagle" and reference and reference.startswith("/serve_image/"):
+        path = reference.removeprefix("/serve_image/")
+        # Older Eagle records store either the raw original path or a guessed MP4 poster.
+        if kind == "video" and path.endswith("_thumbnail.png"):
+            path = path.removesuffix("_thumbnail.png") + ".mp4"
+        return _build_thumbnail_route(path)
+    if source != "local" or kind not in {"image", "video"}:
+        return reference
+    if kind == "image" and reference and reference.startswith("/serve_image/"):
+        path = unquote(reference.removeprefix("/serve_image/"))
+        return _build_thumbnail_route(path)
+    if reference and reference not in {DEFAULT_THUMBNAIL_ROUTE, DEFAULT_VIDEO_THUMBNAIL_ROUTE}:
+        return reference
+    try:
+        relative = _safe_relative_path(origin.get("source_path") or "")
+        selected = parse_qs(urlsplit(origin.get("detail_uri") or "").query).get("src", ["external"])[0]
+    except (AccessDenied, ValueError):
+        return reference
+    root = local_root(selected) if relative else None
+    return _build_thumbnail_route(root / relative, fallback_to_original=False) if root else reference
 
 
 def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -> list[dict]:
@@ -73,14 +107,14 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         )
         item["original_uri"] = chosen.get("original_url") if source in {"bookmarks", "resources"} else None
         item["resource_detail_uri"] = (available.get("resources") or {}).get("detail_uri")
-        item["thumbnail_ref"] = metadata.get("thumbnail_ref") or item.get("thumbnail_ref")
+        item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata)
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
             item["media_uri"] = f"/catalog/items/{quote(item['id'], safe='')}/{item['item_type']}?{urlencode({'source': source})}"
             # Native new-tab and no-script navigation bypass the preview's
             # context decoration, so the HTML link must carry it as well.
-            if has_request_context() and request.path.rstrip('/') == '/navigator':
+            if has_request_context() and (request.path.rstrip('/') == '/navigator' or request.path.startswith('/albums/')):
                 destination = urlsplit(item['launch_uri'] or '')
-                return_to = request.full_path.rstrip('?')
+                return_to = getattr(g, 'album_reader_url', None) or request.full_path.rstrip('?')
                 if (not destination.scheme and not destination.netloc
                         and destination.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/'))
                         and len(return_to) <= 4000):
@@ -109,19 +143,22 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["is_eagle_album"] = source == "eagle" and metadata.get("source_object") == "folder" and item["item_type"] == "album"
         if item["is_eagle_album"]:
             item["image_count"] = int(metadata.get("image_count") or 0)
-            pairs = [("scope", "all"), *(("source", value) for value in query.sources),
-                     ("target", f"eagle_folder:{metadata['library_signature']}:{metadata['folder_id']}"),
-                     ("sort", "page_order")]
-            if query.channel == 'album':
-                pairs.extend([('channel', query.channel), ('album_reading', '1'), ('mode', query.mode)])
+            pairs = query_pairs(album_content_query(
+                metadata["library_signature"], metadata["folder_id"], sources=query.sources, mode=query.mode,
+            ))
             if has_request_context():
-                pairs.extend((key, request.args[key]) for key in ("view", "shape", "names") if request.args.get(key))
-                if request.path.rstrip("/") == "/navigator":
-                    outer = [(key, value) for key, value in request.args.items(multi=True) if key not in {"return_to", "resume_scroll"}]
-                    return_to = request.path + ("?" + urlencode(outer) if outer else "") + f"#item-{item['id']}"
-                    if len(return_to) <= 4000:
-                        pairs.append(("return_to", return_to))
+                pairs.extend((key, request.args[key]) for key in ("shape", "names") if request.args.get(key))
             item["launch_uri"] = "/navigator/?" + urlencode(pairs)
+        if item.get('media_category') == 'album':
+            return_to = None
+            if has_request_context() and request.path.rstrip('/') == '/navigator' and not query.album_reading:
+                outer = [(key, value) for key, value in request.args.items(multi=True)
+                         if key not in {'return_to', 'resume_scroll'}]
+                return_to = '/navigator/' + ('?' + urlencode(outer) if outer else '') + f"#item-{item['id']}"
+                item['album_list_uri'] = return_to if len(return_to) <= 4000 else None
+            item['album_detail_uri'] = album_detail_link(item, query, return_to=return_to)
+            if item['is_eagle_album']:
+                item['launch_uri'] = item['album_detail_uri']
         item["card_description"] = _card_description(item.get("description"), item["folder_path"])
         item["site_domain"] = ""
         item["site_mark"] = ""
@@ -148,6 +185,19 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item['member_tag_matches'] = [tag for tag in item.get('classification', {}).get('tags', {}).get('members', [])
             if item.get('is_eagle_album') and tag['name'].casefold() in query.tags and tag['count'] < tag['total']]
         visible_items.append(item)
+    if (query.channel == 'video' and has_request_context()
+            and request.endpoint in {'catalog.navigator_page', 'catalog.navigator_saved_view'}):
+        from .video_durations import video_duration_label
+        from .video_playback import video_option, video_watch_url
+        from src.flowinone.web.ui import safe_browse_return
+
+        for item in visible_items:
+            if item.get('media_category') != 'video':
+                continue
+            back = safe_browse_return(request.full_path.rstrip('?') + f"#item-{item['id']}")
+            item['watch_uri'] = video_watch_url(item['id'], query.mode, back)
+            item['video_option'] = video_option(item, query.mode)
+            item['duration_label'] = video_duration_label(item.get('duration_seconds'))
     if bookmark_thumbnails:
         statuses = {status['id']: status for status in get_thumbnail_store().get_statuses(
             media_id for _, media_id in bookmark_thumbnails

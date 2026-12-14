@@ -1,3 +1,4 @@
+    {% set filter_form = 'navigator-query' %}
     <details class="navigator-advanced{% if collection %} compact-menu{% endif %}">
       <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}{% if not collection and source_summary != '全部來源' %}<small>{{ source_summary }}</small>{% endif %}</summary>
       <div class="compact-menu-panel catalog-filter-panel">
@@ -7,12 +8,12 @@
       </details>
       <div class="navigator-advanced-grid">
         {% for field in classification_fields %}{% if field.key == 'country' %}
-          {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form='navigator-query' %}{% include 'components/_country_filter.html' %}{% endwith %}
-        {% else %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="navigator-query" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endif %}{% endfor %}
-        <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="navigator-query" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
+          {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form=filter_form %}{% include 'components/_country_filter.html' %}{% endwith %}
+        {% else %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="{{ filter_form }}" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endif %}{% endfor %}
+        <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="{{ filter_form }}" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
         <div class="gallery-select-field">
           <label for="navigator-type">精確類型</label>
-          <select form="navigator-query" id="navigator-type" name="type">
+          <select form="{{ filter_form }}" id="navigator-type" name="type">
             <option value="">全部類型</option>
             {% for item_type, count in payload.facets.types.items() if item_type != 'bookmark' %}
             <option value="{{ item_type }}" {% if query.item_type == item_type %}selected{% endif %}>{{ item_type_labels.get(item_type, item_type) }} ({{ count }})</option>
@@ -22,19 +23,19 @@
         {% if query.scope == 'gallery' %}<p class="navigator-scope-note">目前連結只包含本機、Eagle 與書籤。<a href="{{ all_sources_url }}">包含所有收藏</a></p>{% endif %}
         <div class="gallery-search-field">
           <label for="navigator-tags">標籤（逗號分隔）</label>
-          <input form="navigator-query" id="navigator-tags" name="tags" value="{{ query.tags|join(',') }}" placeholder="例如：reference, motion">
+          <input form="{{ filter_form }}" id="navigator-tags" name="tags" value="{{ query.tags|join(',') }}" placeholder="例如：reference, motion">
         </div>
         <div class="gallery-select-field">
           <label for="navigator-tag-mode">標籤規則</label>
-          <select form="navigator-query" id="navigator-tag-mode" name="tag_mode"><option value="any" {% if query.tag_mode == 'any' %}selected{% endif %}>符合任一</option><option value="all" {% if query.tag_mode == 'all' %}selected{% endif %}>符合全部</option></select>
+          <select form="{{ filter_form }}" id="navigator-tag-mode" name="tag_mode"><option value="any" {% if query.tag_mode == 'any' %}selected{% endif %}>符合任一</option><option value="all" {% if query.tag_mode == 'all' %}selected{% endif %}>符合全部</option></select>
         </div>
-        <label class="source-option"><input form="navigator-query" type="checkbox" name="favorite" value="1" {% if query.favorite %}checked{% endif %}><span><strong>只看最愛</strong></span></label>
-        <label class="source-option"><input form="navigator-query" type="checkbox" name="unviewed" value="1" {% if query.unviewed %}checked{% endif %}><span><strong>尚未瀏覽</strong></span></label>
-        <div class="gallery-select-field"><label for="navigator-duration-min">最短秒數</label><input form="navigator-query" id="navigator-duration-min" type="number" min="0" name="duration_min" value="{{ query.duration_min if query.duration_min is not none else '' }}"></div>
-        <div class="gallery-select-field"><label for="navigator-duration-max">最長秒數</label><input form="navigator-query" id="navigator-duration-max" type="number" min="0" name="duration_max" value="{{ query.duration_max if query.duration_max is not none else '' }}"></div>
+        <label class="source-option"><input form="{{ filter_form }}" type="checkbox" name="favorite" value="1" {% if query.favorite %}checked{% endif %}><span><strong>只看最愛</strong></span></label>
+        <label class="source-option"><input form="{{ filter_form }}" type="checkbox" name="unviewed" value="1" {% if query.unviewed %}checked{% endif %}><span><strong>尚未瀏覽</strong></span></label>
+        <div class="gallery-select-field"><label for="navigator-duration-min">最短秒數</label><input form="{{ filter_form }}" id="navigator-duration-min" type="number" min="0" name="duration_min" value="{{ query.duration_min if query.duration_min is not none else '' }}"></div>
+        <div class="gallery-select-field"><label for="navigator-duration-max">最長秒數</label><input form="{{ filter_form }}" id="navigator-duration-max" type="number" min="0" name="duration_max" value="{{ query.duration_max if query.duration_max is not none else '' }}"></div>
       </div>
       <div class="navigator-query-actions">
-        <button class="action-button primary" type="submit" form="navigator-query">套用篩選</button>
+        <button class="action-button primary" type="submit" form="{{ filter_form }}">套用篩選</button>
         <a class="action-button" href="{{ reset_url }}">{{ '清除頁內篩選' if collection else '清除篩選' }}</a>
       </div>
       <details class="navigator-explore" {% if query.folder %}open{% endif %}>

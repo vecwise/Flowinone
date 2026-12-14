@@ -11,7 +11,7 @@
       const value = pending; pending = null;
       const itemId = config.item_id;
       try {
-        const response = await fetch(`/api/catalog/items/${encodeURIComponent(config.item_id)}/progress`, {
+        const response = await fetch(config.progress_url || `/api/catalog/items/${encodeURIComponent(config.item_id)}/progress`, {
           method: 'POST', credentials: 'same-origin', keepalive: true,
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({...value, query: config.query, context: config.context}),
@@ -59,10 +59,11 @@
     const complete = album.querySelector('[data-reading-complete]');
     let member = config.progress?.member_id || config.pages[0], timer;
     let touched = false;
-    let resuming = Boolean(config.resume_page);
+    let resuming = Boolean(config.resume_page && !history.state?.albumMetadataReturn);
     const save = writer(config, status, progress => {
       status.textContent = progress.completed ? '已讀完' : `已保存第 ${progress.position}／${progress.duration} 頁`;
       complete.textContent = progress.completed ? '標記未讀完' : '標記讀完';
+      album.dispatchEvent(new CustomEvent('flowinone:album-progress-saved', {detail: progress.member_id}));
     });
     const current = () => {
       const middle = innerHeight * .55;
@@ -71,8 +72,12 @@
       });
     };
     const flush = () => { clearTimeout(timer); if (touched) save({member_id: member}); };
+    root.addEventListener('flowinone:album-image-shown', (event) => {
+      if (!config.pages.includes(event.detail)) return;
+      member = event.detail; touched = true; flush();
+    });
     addEventListener('scroll', () => {
-      if (resuming) return;
+      if (resuming || root.querySelector('[data-album-image-dialog][open]')) return;
       if (root.querySelector('[data-gallery-view]')?.dataset.galleryView !== 'list') return;
       const card = current();
       if (!card || !config.pages.includes(card.dataset.navigatorItem)) return;
@@ -81,14 +86,15 @@
     }, {passive: true});
     root.querySelector('[data-gallery-view]')?.addEventListener('click', event => {
       const card = event.target.closest('[data-navigator-item]');
-      if (card && event.target.closest('a[data-gallery-detail-open],button[data-gallery-detail-open],.gallery-card-media')) {
+      if (card && !event.target.closest('[data-album-image]')
+          && event.target.closest('a[data-gallery-detail-open],button[data-gallery-detail-open],.gallery-card-media')) {
         member = card.dataset.navigatorItem; touched = true; flush();
       }
     });
     complete.addEventListener('click', () => save({member_id: member, completed: !config.progress?.completed}));
     addEventListener('pagehide', flush);
     root.addEventListener('visibilitychange', () => { if (root.hidden) flush(); });
-    if (config.resume_page) {
+    if (resuming) {
       const align = () => requestAnimationFrame(() => {
         if (!resuming) return;
         const card = root.getElementById(`item-${config.resume_page}`);
@@ -105,6 +111,7 @@
 
   const bound = new WeakMap();
   function bindVideo(video, provided) {
+      if (video.hasAttribute('data-video-hover')) return;
       if (bound.has(video)) { if (provided) bound.get(video)(provided); return; }
       const stage = video.closest('[data-video-reader]');
       let settings = provided || parse(stage?.dataset.videoReader);

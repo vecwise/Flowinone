@@ -18,9 +18,9 @@ from .paths import (
     _build_file_route,
     _build_folder_url,
     _build_image_url,
+    _build_thumbnail_route,
     _build_video_url,
     _collect_directory_entries,
-    _find_directory_thumbnail,
     _find_video_thumbnail,
     _human_readable_size,
     _is_image_file,
@@ -34,7 +34,7 @@ from .paths import (
 def _build_folder_entry(display_name, abs_path, rel_path, src):
     return MediaEntry(
         name=display_name,
-        thumbnail_route=_find_directory_thumbnail(abs_path, src),
+        thumbnail_route=DEFAULT_THUMBNAIL_ROUTE,
         url=_build_folder_url(rel_path, src),
         item_path=os.path.abspath(abs_path),
         media_type="folder",
@@ -42,11 +42,10 @@ def _build_folder_entry(display_name, abs_path, rel_path, src):
 
 
 def _build_image_entry(display_name, abs_path, rel_path, src):
-    file_route = _build_file_route(abs_path, src)
     ext = os.path.splitext(display_name)[1].lstrip(".").lower()
     return MediaEntry(
         name=display_name,
-        thumbnail_route=file_route,
+        thumbnail_route=_build_thumbnail_route(abs_path),
         url=_build_image_url(rel_path, src),
         item_path=os.path.abspath(abs_path),
         media_type="image",
@@ -58,7 +57,7 @@ def _build_video_entry(display_name, abs_path, rel_path, src):
     ext = os.path.splitext(display_name)[1].lstrip(".").lower()
     return MediaEntry(
         name=display_name,
-        thumbnail_route=_find_video_thumbnail(abs_path, src),
+        thumbnail_route=_build_thumbnail_route(abs_path),
         url=_build_video_url(rel_path, src),
         item_path=os.path.abspath(abs_path),
         media_type="video",
@@ -85,15 +84,13 @@ def get_all_folders_info(src):
         thumbnail_route=DEFAULT_THUMBNAIL_ROUTE,
         filesystem_path=os.path.abspath(base_dir),
     )
-
     data = _collect_directory_entries(
-        base_dir,
-        "",
-        normalized_src,
+        base_dir, "", normalized_src,
         folder_builder=_build_folder_entry,
         image_builder=_build_image_entry,
-        video_builder=_build_video_entry
+        video_builder=_build_video_entry,
     )
+
     metadata.folders = [{
         "name": "Root",
         "url": _build_folder_url("", normalized_src)
@@ -113,24 +110,22 @@ def get_folder_images(folder_path, src=None):
     target_dir = os.path.join(base_dir, safe_folder_path) if safe_folder_path else base_dir
     if not os.path.isdir(target_dir):
         raise FolderNotFound(target_dir)
-    
+
     metadata = PageMetadata(
         name=os.path.basename(safe_folder_path.rstrip("/")) if safe_folder_path else os.path.basename(os.path.normpath(base_dir)),
         category="folder",
         tags=[],
         path=_build_folder_url(safe_folder_path, normalized_src),
-        thumbnail_route=_find_directory_thumbnail(target_dir, normalized_src),
+        thumbnail_route=DEFAULT_THUMBNAIL_ROUTE,
         filesystem_path=os.path.abspath(target_dir)
     )
-
     data = _collect_directory_entries(
-        base_dir,
-        safe_folder_path,
-        normalized_src,
+        base_dir, safe_folder_path, normalized_src,
         folder_builder=_build_folder_entry,
         image_builder=_build_image_entry,
-        video_builder=_build_video_entry
+        video_builder=_build_video_entry,
     )
+
     return metadata, data
 
 

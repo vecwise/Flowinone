@@ -6,7 +6,7 @@ import base64
 import json
 import re
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
 from typing import Any
 from weakref import WeakKeyDictionary
@@ -18,8 +18,10 @@ from src.flowinone.resource_library.models import new_id, utc_now_text
 
 from .eagle_sync import EAGLE_SYNC_CURSOR_VERSION
 from .eagle_library import EagleLibraryService
+from .fts import CatalogSearchIndex
 from .locking import database_is_locked
 from .media import media_category, media_category_sql, media_override_sql
+from .site_domains import EAGLE_ALBUM_SITE_DOMAINS_SQL, SITE_DOMAIN_SQL
 from .user_state import write_user_action, user_state_transaction
 from .query import CatalogQuery, _fts_query, _json, _search_terms
 from .targets import BrowseTargetService
@@ -58,6 +60,7 @@ class _CachedFacets:
 class _BrowseCacheEntry:
     total: int | None = None
     facets: _CachedFacets | None = None
+    explore_choices: tuple[tuple[str, int], ...] | None = None
 
 
 class _CatalogBrowseCache:
@@ -67,11 +70,13 @@ class _CatalogBrowseCache:
         self.max_entries = max(1, max_entries)
         self._entries: OrderedDict[str, _BrowseCacheEntry] = OrderedDict()
         self._revision = ""
+        self._album_site_domains: dict[str, str] | None = None
         self._lock = RLock()
 
     def _prepare(self, revision: str) -> None:
         if revision != self._revision:
             self._entries.clear()
+            self._album_site_domains = None
             self._revision = revision
 
     def _entry(self, key: str) -> _BrowseCacheEntry:
@@ -111,9 +116,34 @@ class _CatalogBrowseCache:
             self._prepare(revision)
             self._entry(key).facets = facets
 
+    def get_explore_choices(self, key, revision):
+        with self._lock:
+            self._prepare(revision)
+            entry = self._entries.get(key)
+            if entry is not None:
+                self._entries.move_to_end(key)
+                return entry.explore_choices
+        return None
+
+    def store_explore_choices(self, key, revision, choices):
+        with self._lock:
+            self._prepare(revision)
+            self._entry(key).explore_choices = choices
+
+    def album_site_domains(self, revision):
+        with self._lock:
+            self._prepare(revision)
+            return self._album_site_domains
+
+    def store_album_site_domains(self, revision, domains):
+        with self._lock:
+            self._prepare(revision)
+            self._album_site_domains = domains
+
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
+            self._album_site_domains = None
 
 
 _BROWSE_CACHES: WeakKeyDictionary[ResourceDatabase, _CatalogBrowseCache] = (
@@ -181,10 +211,9 @@ class CatalogService:
         )
         _browse_cache_for(database).clear()
 
-    def _browse_cache_context(self, query: CatalogQuery) -> tuple[str, str]:
-        """Return a filter key and the durable Catalog mutation revision."""
+    def _browse_revision(self) -> str:
         with self.database.engine.connect() as conn:
-            revision = str(
+            return str(
                 conn.execute(
                     text(
                         "SELECT metadata_json FROM runtime_state "
@@ -194,7 +223,21 @@ class CatalogService:
                 ).scalar()
                 or ""
             )
-        return query.filter_signature() + f":eagle={self._eagle_allowed()}", revision
+
+    def _browse_cache_context(self, query: CatalogQuery) -> tuple[str, str]:
+        """Return a filter key and the durable Catalog mutation revision."""
+        return query.filter_signature() + f":eagle={self._eagle_allowed()}", self._browse_revision()
+
+    def eagle_album_site_domains(self, query: CatalogQuery, *, eagle_allowed: bool) -> dict[str, str]:
+        if not eagle_allowed or query.media not in {'', 'album'}:
+            return {}
+        revision = self._browse_revision()
+        domains = self._browse_cache.album_site_domains(revision)
+        if domains is None:
+            with self.database.engine.connect() as conn:
+                domains = dict(conn.execute(text(EAGLE_ALBUM_SITE_DOMAINS_SQL)).tuples().all())
+            self._browse_cache.store_album_site_domains(revision, domains)
+        return domains
 
     def count(self) -> int:
         visibility = self._visibility_sql()
@@ -300,6 +343,26 @@ class CatalogService:
         return f"{prefix} SELECT DISTINCT i.id FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}", params
 
     @staticmethod
+    def _album_collapse_scope(query, *, browse_results, eagle_allowed):
+        mixed_eagle = (browse_results and eagle_allowed and 'eagle' in query.sources
+                       and not (query.media or query.item_type or query.channel)
+                       and not query.target.startswith('eagle_folder:'))
+        if not query.album_reading and (query.presentation == 'works' or mixed_eagle):
+            return replace(query, presentation='', channel='', media='', item_type='album', cursor='')
+        return None
+
+    def quick_explore_choices(self, query, field):
+        from .quick_explore import count_choices
+
+        key, revision = self._browse_cache_context(query)
+        key += f':explore={field}'
+        choices = self._browse_cache.get_explore_choices(key, revision)
+        if choices is None:
+            choices = count_choices(self, query, field)
+            self._browse_cache.store_explore_choices(key, revision, choices)
+        return choices
+
+    @staticmethod
     def keyword_membership_query(keywords):
         """Union topic searches with one FTS pass and one Chinese text pass.
 
@@ -324,7 +387,7 @@ class CatalogService:
                 SELECT 1 FROM json_each(:keyword_chinese) phrase WHERE NOT EXISTS (
                     SELECT 1 FROM json_each(phrase.value) word WHERE instr(t.body,word.value)=0))''', params
 
-    def _selection_plan(self, query, candidate_ids=None, *, topic_search=False):
+    def _selection_plan(self, query, candidate_ids=None, *, topic_search=False, browse_results=False):
         params: dict[str, Any] = {"limit": query.limit + 1, "seed": query.seed or 1}
         joins = ["LEFT JOIN item_user_state us ON us.catalog_item_id=i.id"]
         conditions = ["i.is_deleted=0", "COALESCE(us.hidden,0)=0"]
@@ -369,6 +432,15 @@ class CatalogService:
         if query.media:
             params["media"] = query.media
             conditions.append(f"({media_category_sql(reviewed=True)})=:media")
+        if query.site_domain:
+            params['site_domain'] = query.site_domain
+            album_ids = [item_id for item_id, domain in self.eagle_album_site_domains(
+                query, eagle_allowed=eagle_allowed).items() if domain == query.site_domain]
+            site_clause = f'{SITE_DOMAIN_SQL}=:site_domain'
+            if album_ids:
+                params['site_album_ids'] = json.dumps(album_ids)
+                site_clause = f'({site_clause} OR i.id IN (SELECT value FROM json_each(:site_album_ids)))'
+            conditions.append(site_clause)
         if query.item_type:
             params["item_type"] = query.item_type
             if query.item_type == "bookmark":
@@ -440,17 +512,15 @@ class CatalogService:
             clause, bindings = filter_sql(query.attribute, query.attribute_scope, query.country_mode)
             conditions.append(clause)
             params.update(bindings)
-        if query.presentation == 'works' and not query.album_reading:
-            from dataclasses import replace
-            # A type tab must not reintroduce pages of a visible album. Search,
-            # source, mode and Collection conditions still constrain its parent.
-            parent_query = replace(query, presentation='', channel='', media='', item_type='', cursor='')
+        parent_query = self._album_collapse_scope(query, browse_results=browse_results, eagle_allowed=eagle_allowed)
+        if parent_query is not None:
+            # Find matching albums before pagination. Works tabs also suppress
+            # pages when the matching album belongs to another tab.
             parent_sql, parent_params = self.membership_query(parent_query, topic_search=topic_search)
             parent_sql = re.sub(r':([a-zA-Z_]\w*)', lambda match: ':works_' + match[1], parent_sql)
             params.update({'works_' + key: value for key, value in parent_params.items()})
             conditions.append('''i.id NOT IN (WITH work_scope AS MATERIALIZED (''' + parent_sql + ''')
-                SELECT am.member_id FROM catalog_album_members am JOIN work_scope ws ON ws.id=am.album_id
-                JOIN catalog_items wa ON wa.id=am.album_id WHERE wa.item_type='album')''')
+                SELECT am.member_id FROM work_scope ws JOIN catalog_album_members am ON am.album_id=ws.id)''')
         rank_expression = "0.0"
         match_select = """
             NULL AS fts_matched_title,
@@ -459,54 +529,86 @@ class CatalogService:
             NULL AS fts_matched_content,
         """
         search_prefix = ""
-        if query.q and not _fts_query(query.q):
+        fts = _fts_query(query.q)
+        album_search = query.channel == 'album' and not query.album_reading
+        metadata_search = query.channel == 'video' or album_search
+        if query.q and not (fts or metadata_search):
             conditions.append("0=1")
-        if query.q and _fts_query(query.q):
-            fts = _fts_query(query.q)
+        if query.q and (fts or metadata_search):
             from .aliases import AliasMap, normalized
             with self.database.engine.connect() as conn:
                 aliases=AliasMap(conn)
-            alias_kinds=[kind for kind in ('tag','people') if (kind,normalized(query.q)) in aliases.lookup
-                         or (kind,normalized(query.q)) in aliases.names]
-            alias_union=''
+            alias_kinds = [kind for kind in ('tag', 'people') if aliases.known(kind, query.q)]
+            extra_matches = []
             if alias_kinds:
                 variants={v for kind in alias_kinds for v in aliases.variants(kind,query.q)}
                 fts=' OR '.join('('+_fts_query(v)+')' for v in sorted(variants) if _fts_query(v))
-                alias_clauses=[]
-                if 'tag' in alias_kinds:
-                    params['search_alias_tags']=json.dumps(aliases.variants('tag',query.q))
-                    alias_clauses.append('''EXISTS(SELECT 1 FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id
-                        WHERE it.catalog_item_id=i.id AND t.normalized_name IN (SELECT value FROM json_each(:search_alias_tags)))''')
-                if 'people' in alias_kinds:
-                    from .classification import filter_sql
-                    from .aliases import PEOPLE_FIELDS
-                    for field in PEOPLE_FIELDS:
-                        clause,bindings=filter_sql([field+'='+query.q])
-                        for key in sorted(bindings,key=len,reverse=True):
-                            name='search_alias_'+field+'_'+key
-                            clause=clause.replace(':'+key,':'+name)
-                            params[name]=bindings[key]
-                        alias_clauses.append(clause)
-                    params['search_alias_people']=json.dumps(aliases.variants('people',query.q))
-                    alias_clauses.append('''EXISTS(SELECT 1 FROM item_people ip JOIN people p ON p.id=ip.person_id
-                        WHERE ip.catalog_item_id=i.id AND flowinone_label(p.display_name)
-                        IN (SELECT value FROM json_each(:search_alias_people)))''')
-                alias_union=' UNION SELECT i.id FROM catalog_items i WHERE '+' OR '.join(alias_clauses)
-            params["fts"] = fts
-            if alias_kinds or re.search(r"[\u3400-\u9fff]", query.q):
+            if metadata_search or 'tag' in alias_kinds:
+                params['search_tags'] = json.dumps(aliases.variants('tag', query.q))
+                extra_matches.append('''SELECT it.catalog_item_id FROM catalog_tags t
+                    JOIN catalog_item_tags it ON it.tag_id=t.id
+                    WHERE t.normalized_name IN (SELECT value FROM json_each(:search_tags))''')
+            if 'people' in alias_kinds:
+                from .classification import filter_sql
+                from .aliases import PEOPLE_FIELDS
+                for field in PEOPLE_FIELDS:
+                    clause, bindings = filter_sql([field + '=' + query.q])
+                    for key in sorted(bindings, key=len, reverse=True):
+                        name = 'search_alias_' + field + '_' + key
+                        clause = clause.replace(':' + key, ':' + name)
+                        params[name] = bindings[key]
+                    extra_matches.append('SELECT i.id FROM catalog_items i WHERE ' + clause)
+                params['search_alias_people'] = json.dumps(aliases.variants('people', query.q))
+                extra_matches.append('''SELECT ip.catalog_item_id FROM item_people ip JOIN people p ON p.id=ip.person_id
+                    WHERE flowinone_label(p.display_name) IN (SELECT value FROM json_each(:search_alias_people))''')
+            if metadata_search:
+                params['search_metadata'] = normalized(query.q)
+                # Imported classifications live separately from the FTS document.
+                extra_matches.append('''SELECT v.catalog_item_id FROM catalog_field_values v, json_each(v.values_json) j
+                    WHERE v.field_key IN ('people', 'topics') AND j.type='text'
+                    AND flowinone_label(j.value)=:search_metadata
+                    AND (v.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values u
+                        WHERE u.catalog_item_id=v.catalog_item_id AND u.field_key=v.field_key AND u.source='user'))''')
+            if album_search:
+                from .classification import filter_sql
+                # Check matching member values against the same effective-field
+                # rules used by album details and filters.
+                for field in ('people', 'topics'):
+                    bind = f'search_common_{field}'
+                    predicate, _ = filter_sql((), choice=(field, 'candidate.value'), item='candidate.album_id')
+                    predicate = predicate.replace(':classification_choice_key', ':' + bind)
+                    params[bind] = field
+                    extra_matches.append(f'''SELECT candidate.album_id FROM (
+                        SELECT DISTINCT m.album_id, j.value FROM catalog_field_values v
+                        JOIN catalog_album_members m ON m.member_id=v.catalog_item_id
+                        JOIN json_each(v.values_json) j
+                        WHERE v.field_key=:{bind} AND j.type='text' AND flowinone_label(j.value)=:search_metadata
+                    ) candidate WHERE {predicate}''')
+            params["fts"] = fts or '""'
+            words = _search_terms(query.q.lower()) if re.search(r'[\u3400-\u9fff]', query.q) else []
+            substring_cte = ''
+            title_fallback = "''"
+            if words:
                 # unicode61 treats uninterrupted Chinese as one token. Keep
                 # album substring matching, and allow topic resources to find
                 # Chinese phrases inside longer titles/descriptions/tags.
-                words = _search_terms(query.q.lower()) if re.search(r'[\u3400-\u9fff]',query.q) else []
-                title_conditions = [] if words else ['0=1']
+                title_conditions = []
+                broad_substring = topic_search or query.target.startswith('collection:')
+                searchable = ("COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' || "
+                              "COALESCE((SELECT group_concat(ct.name,' ') FROM catalog_item_tags cit "
+                              "JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=a.id),'')"
+                              if broad_substring else "a.title")
                 for number, word in enumerate(words):
                     params[f"album_word_{number}"] = word
-                    searchable = ("COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' || "
-                                  "COALESCE((SELECT group_concat(ct.name,' ') FROM catalog_item_tags cit "
-                                  "JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=a.id),'')"
-                                  if (topic_search or query.target.startswith('collection:')) else "a.title")
                     title_conditions.append(f"instr(lower({searchable}),:album_word_{number})>0")
-                substring_scope = "1=1" if (topic_search or query.target.startswith('collection:')) else "a.item_type='album'"
+                if not broad_substring:
+                    title_conditions.append("a.item_type='album'")
+                substring_cte = ("substring_matches AS MATERIALIZED (SELECT a.id FROM catalog_items a WHERE "
+                                 + " AND ".join(title_conditions) + "), ")
+                extra_matches.append("SELECT id FROM substring_matches")
+                if not alias_kinds:
+                    title_fallback = "CASE WHEN i.id IN (SELECT id FROM substring_matches) THEN char(1)||i.title||char(2) END"
+            if extra_matches:
                 search_prefix = """
                     WITH search_matches AS MATERIALIZED (
                         SELECT catalog_item_id,bm25(catalog_fts) AS rank,
@@ -515,23 +617,20 @@ class CatalogService:
                                highlight(catalog_fts,3,char(1),char(2)) AS tags_match,
                                snippet(catalog_fts,4,char(1),char(2),'…',20) AS content_match
                         FROM catalog_fts WHERE catalog_fts MATCH :fts
-                    ), search_ids AS (
+                    ), """ + substring_cte + """search_ids AS (
                         SELECT catalog_item_id FROM search_matches
-                        UNION SELECT a.id FROM catalog_items a
-                        WHERE """ + substring_scope + " AND " + " AND ".join(title_conditions) + alias_union + ") "
+                        UNION """ + " UNION ".join(extra_matches) + ") "
                 joins.extend([
                     "JOIN search_ids si ON si.catalog_item_id=i.id",
                     "LEFT JOIN search_matches sm ON sm.catalog_item_id=i.id",
                 ])
                 params["album_exact"] = query.q.lower()
                 rank_expression = "CASE WHEN i.item_type='album' AND lower(i.title)=:album_exact THEN -1000000 ELSE COALESCE(sm.rank,0) END"
-                match_select = """
-                    COALESCE(sm.title_match,char(1)||i.title||char(2)) AS fts_matched_title,
+                match_select = f"""
+                    COALESCE(sm.title_match,{title_fallback}) AS fts_matched_title,
                     sm.description_match AS fts_matched_description,
                     sm.tags_match AS fts_matched_tags,sm.content_match AS fts_matched_content,
                 """
-                if alias_kinds:
-                    match_select=match_select.replace('char(1)||i.title||char(2)',"''")
             else:
                 joins.append("JOIN catalog_fts f ON f.catalog_item_id=i.id")
                 conditions.append("catalog_fts MATCH :fts")
@@ -609,7 +708,9 @@ class CatalogService:
         if profile and cursor and cursor.get('preference_revision') != profile.revision:
             from .preferences import PreferenceChanged
             raise PreferenceChanged('偏好已更新，請從第一批重新瀏覽。')
-        joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(query, candidate_ids)
+        joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(
+            query, candidate_ids, browse_results=candidate_ids is None,
+        )
         sort_expression, direction, secondary_expression, id_direction = self._ordering(query, rank_expression, params, profile, eagle_allowed)
         filter_conditions = conditions
         page_conditions = conditions.copy()
@@ -675,7 +776,7 @@ class CatalogService:
         """Snapshot image order with the exact browse membership and ordering plan."""
         if 'eagle' not in query.sources or not self._eagle_allowed():
             return []
-        joins, conditions, params, rank, match_select, prefix, _ = self._selection_plan(query)
+        joins, conditions, params, rank, match_select, prefix, _ = self._selection_plan(query, browse_results=True)
         conditions.append("i.item_type='image'")
         conditions.append("EXISTS (SELECT 1 FROM catalog_origins eo WHERE eo.catalog_item_id=i.id AND eo.source_kind='eagle' AND eo.stale=0)")
         profile = None
@@ -862,21 +963,8 @@ class CatalogService:
         """Read short extracted-text previews for the current Catalog page."""
         if not item_ids:
             return {}
-        params = {f"item_{index}": item_id for index, item_id in enumerate(item_ids)}
-        placeholders = ",".join(f":item_{index}" for index in range(len(item_ids)))
-        params["length"] = length
         with self.database.engine.connect() as conn:
-            rows = conn.execute(
-                text(
-                    "SELECT catalog_item_id, substr(extracted_text, 1, :length) excerpt "
-                    f"FROM catalog_fts WHERE catalog_item_id IN ({placeholders})"
-                ),
-                params,
-            ).mappings()
-            return {
-                row["catalog_item_id"]: " ".join((row["excerpt"] or "").split())
-                for row in rows
-            }
+            return CatalogSearchIndex(conn).excerpts(item_ids, length=length)
 
     def get_origin(self, item_id: str, source_kind: str, *, include_stale: bool = False) -> dict[str, Any] | None:
         """Return the source-owned launch metadata for one canonical item.

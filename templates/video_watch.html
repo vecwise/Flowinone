@@ -1,0 +1,62 @@
+{% extends "base_template.html" %}
+{% block custom_style %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/detail_reading.css') }}">
+{% endblock %}
+{% block surface_style %}<link rel="stylesheet" href="{{ url_for('static', filename='css/video_browse.css') }}">{% endblock %}
+{% block page_content %}
+<main id="main-content" class="container gallery-page detail-page media-reading-page video-watch-page" data-page-family="detail" data-video-watch="{{ item.id }}">
+  <a class="detail-back video-watch-back" href="{{ back_url }}">← 返回影片列表</a>
+  <div class="video-watch-layout">
+    <article class="media-reading-content" aria-labelledby="media-reading-title">
+      {% if option.source or option.embed or option.original or item.thumbnail_ref %}
+      <div class="media-reading-stage video-watch-stage"{% if media_reader %} data-video-reader='{{ media_reader|tojson }}'{% endif %}>
+        {% if option.source %}
+        <video src="{{ option.source }}" controls preload="metadata" playsinline aria-label="{{ item.title }}"{% if item.thumbnail_ref %} poster="{{ item.thumbnail_ref }}"{% endif %}></video>
+        {% else %}
+        {% if item.thumbnail_ref %}<img src="{{ item.thumbnail_ref }}" alt="" decoding="async">{% endif %}
+        {% if option.embed %}<button type="button" class="action-button primary video-watch-play" data-video-embed="{{ option.embed }}" data-title="{{ item.title }}" disabled>播放 YouTube 影片</button>
+        {% elif option.original %}<a class="action-button primary video-watch-play" data-original-video href="{{ option.original }}" target="_blank" rel="noopener noreferrer">前往原站播放 ↗</a>{% endif %}
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if option.source %}
+      <div class="video-timeline" data-video-timeline hidden>
+        <label for="video-timeline-position">預覽時間軸</label>
+        <input id="video-timeline-position" type="range" min="0" max="0" step="any" value="0" disabled>
+        <div class="video-timeline-tooltip" data-timeline-tooltip hidden aria-hidden="true">
+          <canvas width="168" height="94" hidden></canvas><time></time>
+        </div>
+      </div>
+      <p class="reading-video-status" data-reading-status role="status">播放後會自動保存時間</p>
+      {% endif %}
+      {% if not option.source and not option.embed and not option.original %}<p role="status">這部收藏目前沒有可用的播放連結。</p>{% endif %}
+      <section class="media-reading-info">
+        <div class="media-reading-heading">
+          <div>
+            <p class="media-reading-source">{{ item.site_domain or item.launch_source_label }}{% if duration_label %} · {{ duration_label }}{% endif %}</p>
+            <h1 id="media-reading-title">{{ item.title }}</h1>
+          </div>
+          <div class="action-row media-reading-actions">
+            {% if option.original and (option.embed or option.source) %}<a class="action-button" data-original-video href="{{ option.original }}" target="_blank" rel="noopener noreferrer">開啟原站 ↗</a>{% endif %}
+            {% if item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">收藏詳情</a>{% endif %}
+          </div>
+        </div>
+        {% if item.card_description %}<p class="media-reading-description">{{ item.card_description }}</p>{% endif %}
+        {% include 'components/_video_metadata.html' %}
+      </section>
+    </article>
+    <aside class="video-watch-related" aria-labelledby="video-related-heading">
+      <h2 id="video-related-heading">接著看</h2>
+      {% for card in related %}
+      <a class="video-watch-related-card" href="{{ card.watch_uri }}" data-related-item="{{ card.id }}">
+        <span class="video-watch-related-cover"><img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="160" height="90" loading="lazy">{% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}</span>
+        <span><strong>{{ card.title }}</strong><small>{{ card.recommendation_reason }}</small></span>
+      </a>
+      {% else %}<p>目前瀏覽範圍內沒有相關影片。</p>{% endfor %}
+    </aside>
+  </div>
+</main>
+<script src="{{ url_for('static', filename='js/video_browse.js') }}" defer></script>
+{% if option.source %}<script src="{{ url_for('static', filename='js/video_timeline.js') }}" defer></script>{% endif %}
+{% endblock %}

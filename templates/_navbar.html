@@ -18,14 +18,14 @@
   </form>
   {% if request.endpoint == 'catalog.navigator_page' and not collection %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
   {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home', 'catalog.collection_directory'] %}
-  <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label><input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q"><input type="hidden" name="scope" value="all">{% if browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
+  <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label><input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q">{% if album_detail %}<input type="hidden" name="mode" value="{{ browse_mode }}">{% endif %}<input type="hidden" name="scope" value="all">{% if browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
   {% endif %}
   <details class="app-settings compact-menu">
     <summary>設定</summary>
     <div class="compact-menu-panel">
       <h2>外觀</h2>
       {% include 'components/_ui_switcher.html' %}
-      {% if request.endpoint not in ['catalog.navigator_page','catalog.collection_home','catalog.collection_directory'] %}
+      {% if (query is defined and query.album_reading) or request.endpoint not in ['catalog.navigator_page','catalog.collection_home','catalog.collection_directory'] %}
       <h2>瀏覽來源</h2>{% include 'components/_browse_sources.html' %}
       {% endif %}
       <h2>開發工具</h2>

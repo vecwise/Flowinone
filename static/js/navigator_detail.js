@@ -11,6 +11,7 @@
     if (!dialog || !page) return null;
 
     const query = JSON.parse(page.dataset.navigatorQueryPayload || '{}');
+    const albumSearchUrl = page.dataset.albumSearchUrl;
     const params = new URLSearchParams();
     if (query.mode) params.set('mode', query.mode);
     if (query.channel) params.set('channel', query.channel);
@@ -23,7 +24,7 @@
     if (query.archive === 'archived') params.set('archive', 'archived');
     const itemSuffix = params.toString() ? `?${params}` : '';
     const relatedParams = new URLSearchParams(params);
-    ['q', 'scope', 'type', 'media', 'target', 'tag_mode', 'duration_min', 'duration_max', 'added_from', 'added_to'].forEach((key) => {
+    ['q', 'scope', 'type', 'media', 'target', 'tag_mode', 'site_domain', 'duration_min', 'duration_max', 'added_from', 'added_to'].forEach((key) => {
       if (query[key] !== null && query[key] !== undefined && query[key] !== '') {
         relatedParams.set(key, query[key]);
       }
@@ -63,8 +64,9 @@
     const trail = [];
 
     const filterUrl = (key, value) => {
-      const url = new URL(global.location.href);
+      const url = new URL(albumSearchUrl || global.location.href, global.location.href);
       url.searchParams.delete('cursor');
+      url.searchParams.delete('view');
       if (key === 'tags') {
         url.searchParams.delete('folder');
         url.searchParams.set('tags', value);
@@ -85,7 +87,7 @@
         const destination = new URL(entry.url, global.location.href);
         const current = new URL(global.location.href);
         // Enter another set with its own membership; carry only display choices.
-        ['view', 'shape', 'names'].forEach((key) => {
+        ['shape', 'names'].forEach((key) => {
           if (current.searchParams.has(key)) destination.searchParams.set(key, current.searchParams.get(key));
         });
         chip.href = destination.pathname + destination.search;
@@ -141,7 +143,12 @@
     const renderItem = (item) => {
       imageReader = item.item_type === 'image' && item.launch_source === 'eagle';
       const thumbnail = item.thumbnail_ref || '/static/default_thumbnail.svg';
-      image.src = thumbnail;
+      const original = item.item_type === 'image' && item.media_uri;
+      image.onerror = original ? () => {
+        image.onerror = null;
+        image.src = thumbnail;
+      } : null;
+      image.src = original || thumbnail;
       image.alt = item.title;
       const playable = item.item_type === 'video' && Boolean(item.playback_uri);
       image.hidden = playable;
@@ -188,7 +195,7 @@
         tags.append(chip);
       });
       const targets = item.browse_targets || [];
-      if (item.browse_targets) renderTargets(tags, targets.filter((entry) => entry.kind === 'tag' && (item.item_type !== 'album' || (item.tags || []).includes(entry.label))));
+      if (item.browse_targets && !albumSearchUrl) renderTargets(tags, targets.filter((entry) => entry.kind === 'tag' && (item.item_type !== 'album' || (item.tags || []).includes(entry.label))));
       const personTargets = targets.filter((entry) => entry.kind === 'person');
       const folderTargets = targets.filter((entry) => entry.kind === 'eagle_folder');
       renderTargets(people, personTargets);

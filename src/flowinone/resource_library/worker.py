@@ -68,6 +68,7 @@ class ResourceWorker:
                     sources,
                     refresh_local_index=bool(payload.get("refresh_local_index")),
                     full_rescan=bool(payload.get("full_rescan")),
+                    local_delta=payload.get("local_delta"),
                 )
                 failures = [
                     f"{source}: {state.get('error') or 'sync failed'}"

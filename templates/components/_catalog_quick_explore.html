@@ -1,0 +1,34 @@
+<nav class="catalog-quick-explore" aria-labelledby="catalog-quick-explore-heading" data-quick-explore>
+  <div class="catalog-quick-explore-heading">
+    <h3 id="catalog-quick-explore-heading" tabindex="-1">快速探索</h3>
+    {% if explore_clear_url %}<a class="catalog-quick-explore-clear" href="{{ explore_clear_url }}" data-explore-clear>清除快選</a>{% endif %}
+  </div>
+  {% for row in explore_rows %}
+  <div class="catalog-quick-explore-row" role="group" aria-labelledby="explore-{{ row.key }}-label" data-explore-row="{{ row.key }}">
+    <span id="explore-{{ row.key }}-label">{{ row.label }}</span>
+    <div class="catalog-quick-explore-options">
+      {% for choice in row.choices %}
+      <a class="catalog-quick-explore-choice" href="{{ choice.url }}" title="{{ choice.label }}" data-explore-choice="{{ choice.label }}" data-explore-count="{{ choice.count }}"{% if choice.active %} aria-current="true"{% endif %}>
+        <span>{{ choice.label }}</span><small>{{ '{:,}'.format(choice.count) }}</small>
+      </a>
+      {% else %}
+      <span class="catalog-quick-explore-empty">目前沒有可選項目</span>
+      {% endfor %}
+      {% if row.more %}
+      <details class="catalog-quick-explore-more compact-menu" data-explore-more data-choice-url="{{ row.more_url }}" hidden>
+        <summary aria-label="更多{{ row.label }}">更多</summary>
+        <div class="compact-menu-panel">
+          <label for="explore-search-{{ row.key }}">搜尋{{ row.label }}</label>
+          <input id="explore-search-{{ row.key }}" type="search" autocomplete="off">
+          <div class="catalog-quick-explore-options" data-explore-extra></div>
+          <p data-explore-no-matches hidden>沒有符合的選項</p>
+          <button type="button" class="action-button" data-explore-next hidden>顯示更多</button>
+        </div>
+        <script type="application/json">{{ row.more|tojson }}</script>
+      </details>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</nav>
+<script defer src="{{ url_for('static', filename='js/catalog_quick_explore.js') }}"></script>

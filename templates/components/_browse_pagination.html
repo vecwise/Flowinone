@@ -1,0 +1,4 @@
+{% if browse.previous_url or browse.next_url %}<nav class="gallery-pagination" aria-label="批次載入">
+    {% if browse.previous_url %}<a class="action-button" data-browse-link href="{{ browse.previous_url|ui_href }}">上一批</a>{% endif %}
+    {% if browse.next_url %}<a class="action-button primary" data-browse-link data-browse-next href="{{ browse.next_url|ui_href }}">載入下一批</a><span data-browse-load-status role="status"></span>{% endif %}
+  </nav>{% endif %}

@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 from threading import Thread
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from sqlalchemy import text
@@ -124,15 +124,47 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
             assert parse_qs(urlsplit(page.url).query)['media']==['album']
             page.get_by_role('link',name='開啟圖集 '+TITLE,exact=True).click()
             assert parse_qs(urlsplit(page.url).query)['sort']==['page_order']
+            album_target = parse_qs(urlsplit(page.url).query)['target']
+            expect(page.get_by_role('heading', name=TITLE, exact=True)).to_be_visible()
             assert page.locator('[data-navigator-item] h3').first.inner_text()=='1.jpg'
-            page.locator('#navigator-q').fill('100.jpg')
-            with page.expect_navigation(wait_until='networkidle'):
-                page.locator('#navigator-query').get_by_role('button',name='搜尋',exact=True).click()
-            assert page.locator('[data-navigator-item]').count()==1
+            expect(page.locator('.navigator-advanced, #album-filter-query')).to_have_count(0)
             page.locator('[data-album-return]').click()
-            assert parse_qs(urlsplit(page.url).query)['target']==['collection:'+saved_key]
-            page.locator('[data-collection-home-return]').click()
-            expect(page.locator(f'[data-collection="{saved_key}"]')).to_be_visible()
+            assert parse_qs(urlsplit(page.url).query)['target'] == ['collection:' + saved_key]
+            page.get_by_role('link', name='開啟圖集 '+TITLE, exact=True).click()
+            page.locator('#globalSearch').fill('Portrait book 0')
+            page.locator('#globalSearch').press('Enter')
+            expect(page.get_by_role('link', name='開啟圖集 Portrait book 0', exact=True)).to_be_visible()
+            collection_search = parse_qs(urlsplit(page.url).query)
+            assert collection_search['channel'] == ['album'] and collection_search['mode'] == ['h']
+            assert collection_search['source'] == ['eagle']
+            assert not {'target', 'album_reading', 'return_to', 'presentation', 'tags'} & collection_search.keys()
+            for channel in ('', 'album'):
+                params = {'mode': 'h', 'source': 'eagle', 'q': TITLE, 'ui': ui}
+                if channel:
+                    params['channel'] = channel
+                page.goto(base+'/navigator/?'+urlencode(params), wait_until='networkidle')
+                cover = page.get_by_role('link', name='開啟圖集 '+TITLE, exact=True)
+                cover.focus()
+                cover.press('Enter')
+                reader_params = parse_qs(urlsplit(page.url).query)
+                assert reader_params['album_reading'] == ['1'] and reader_params['target'] == album_target
+                expect(page.get_by_role('heading', name=TITLE, exact=True)).to_be_visible()
+                search = page.locator('#globalSearch')
+                expect(search).to_have_value('')
+                if review:
+                    page.screenshot(path=str(review/f'album-search-{channel or "mixed"}-{ui}-{width}.png'))
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                page.locator('[data-album-return]').click()
+                assert parse_qs(urlsplit(page.url).query)['q'] == [TITLE]
+                expect(cover).to_be_in_viewport()
+                cover.click()
+                search.fill('另一章')
+                search.press('Enter')
+                expect(page.locator('[data-navigator-item] h3').filter(has_text='另一章')).to_have_count(1)
+                result_params = parse_qs(urlsplit(page.url).query)
+                assert result_params['channel'] == ['album']
+                assert 'album_reading' not in result_params and 'target' not in result_params
+            page.goto(base+'/home/h/?ui='+ui, wait_until='networkidle')
             # Source and UI persist; the other modes never reuse H entries.
             page.locator('[data-global-source-all]').click()
             with page.expect_navigation(wait_until='networkidle'):

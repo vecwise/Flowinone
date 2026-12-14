@@ -34,11 +34,16 @@ def test_album_resume_lands_in_later_batch_and_returns_to_collection(albums):
     target=urlsplit(response.location)
     args=parse_qs(target.query)
     assert args['sort']==['page_order'] and args['resume_page']==[pages[79]['id']]
-    assert args['cursor'] and args['view']==['list']
+    assert args['cursor'] and 'view' not in args
     assert parse_qs(urlsplit(args['return_to'][0]).query)['target']==['collection:non-h-all']
     page=BeautifulSoup(client.get(response.location).data,'html.parser')
     assert page.select_one(f'[data-navigator-item="{pages[79]["id"]}"]')
     assert page.select_one('[data-album-reader]')
+    focus = client.get(f'/catalog/items/{book}/resume/', query_string={'focus_thumbnail': pages[48]['id']})
+    assert urlsplit(focus.location).fragment == f'item-{pages[48]["id"]}'
+    assert parse_qs(urlsplit(focus.location).query)['focus_thumbnail'] == ['1']
+    assert other.get(book)['position'] == 80
+    assert client.get(f'/catalog/items/{book}/resume/?focus_thumbnail=unrelated').status_code == 404
     other.database.engine.dispose()
 
 

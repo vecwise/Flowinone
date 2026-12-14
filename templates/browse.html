@@ -3,9 +3,9 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 {% endblock %}
-{% block surface_style %}{% if collection %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/home_discovery.css') }}">{% endif %}{% endblock %}
+{% block surface_style %}{% if query and query.channel == "video" %}<link rel="stylesheet" href="{{ url_for('static', filename='css/video_browse.css') }}">{% endif %}{% if collection %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/home_discovery.css') }}">{% endif %}{% endblock %}
 {% block page_content %}
-<main id="main-content" class="container gallery-page browse-page workbench-browse{% if browse.kind == 'catalog' %} navigator-page{% endif %}{% if collection %} collection-browse{% endif %}" data-page-family="browse"
+<main id="main-content" class="container gallery-page browse-page workbench-browse{% if browse.kind == 'catalog' %} navigator-page{% endif %}{% if collection %} collection-browse{% endif %}{% if album_index %} album-index{% endif %}{% if query and query.channel == "video" and not collection %} video-browse{% endif %}" data-page-family="browse"
 {% if browse.kind == 'catalog' %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
   {% if not collection %}{% include 'components/_workbench_sidebar.html' %}{% endif %}
   {% if request.args.get('folder_reset') == '1' %}<p class="workbench-folder-reset" role="status">已取消該資料夾來源，保留其他收藏條件。</p>{% endif %}
@@ -25,9 +25,19 @@
   {% if browse.error %}
     <section class="gallery-empty" role="alert"><h2>無法載入來源</h2><p>{{ browse.error }}</p><a class="action-button primary" href="{{ request.full_path.rstrip('?') }}">重試載入</a><a class="action-button" href="{{ url_for('local.source_management') }}">檢查來源與同步</a></section>
   {% elif browse.kind == 'catalog' %}
+    {% if query.channel == 'video' and not collection %}
+      {% include 'components/_catalog_filters.html' %}
+    {% elif album_index %}
+    {% include 'components/_catalog_filters.html' %}
+    <div class="album-index-filters">
+      {% include 'components/_catalog_source_shortcuts.html' %}
+      {% include 'components/_catalog_quick_nav.html' %}
+    </div>
+    {% else %}
     {% include 'components/_catalog_source_shortcuts.html' %}
     {% include 'components/_catalog_filters.html' %}
     {% include 'components/_catalog_quick_nav.html' %}
+    {% endif %}
   {% else %}
     <div class="browse-toolbar">
       <div class="gallery-search-field"><label for="browse-filter">搜尋這批項目</label><input id="browse-filter" type="search" data-browse-filter placeholder="標題或說明"></div>
@@ -39,24 +49,35 @@
   </div>
   <div class="browse-content">
   {% for message in get_flashed_messages(category_filter=['catalog']) %}<p class="catalog-metrics-note" role="status">{{ message }}</p>{% endfor %}
-  {% if album_return_url %}<a class="detail-back" data-album-return href="{{ album_return_url }}">← 返回搜尋結果</a>{% endif %}
+  {% if album_return_url %}<a class="detail-back" data-album-return href="{{ album_return_url }}">← 返回列表</a>{% endif %}
   {% if not browse.error %}<section class="browse-results" aria-labelledby="navigator-results-heading">
+    {% set result_unit = '本圖集' if browse.kind == 'catalog' and query.channel == 'album' and not query.album_reading else '個項目' %}
     <div class="gallery-results-heading">
       {% if collection %}
-      <h2 id="navigator-results-heading" class="collection-results-count">{{ '搜尋結果' if query.q else '瀏覽結果' }} <span>{{ '{:,}'.format(browse.total) }} 個項目</span></h2>
+      <h2 id="navigator-results-heading" class="collection-results-count">{{ '搜尋結果' if query.q else '瀏覽結果' }} <span>{{ '{:,}'.format(browse.total) }} {{ result_unit }}</span></h2>
       {% else %}
       {% if browse.kind == 'catalog' %}<div class="catalog-result-title"><h1>{{ gallery_heading }}</h1>{% endif %}
-      <h2 id="navigator-results-heading">{{ '這批 ' if browse.batch_only else '' }}{{ browse.total }} 個項目</h2>
-      {% if browse.kind == 'catalog' %}<span class="catalog-source-summary">{% if query.channel %}{{ browse_channel_label }}專區 · {% endif %}來源：{{ source_summary }}</span></div>{% endif %}
+      <h2 id="navigator-results-heading">{{ '這批 ' if browse.batch_only else '' }}{{ browse.total }} {{ result_unit }}</h2>
+      {% if browse.kind == 'catalog' %}
+      <span class="catalog-source-summary">{% if query.album_reading %}Eagle 圖集{% elif query.channel %}{{ browse_channel_label }}專區 · 來源：{{ source_summary }}{% else %}來源：{{ source_summary }}{% endif %}</span>
+      </div>
+      {% endif %}
       {% endif %}
       <div class="browse-display-controls">
+      {% if album_sort_links %}
+      <nav class="album-sort-links" aria-label="圖集排序">
+        {% for sort in album_sort_links %}
+        <a href="{{ sort.url }}" data-browse-link{% if sort.key == 'website_views' %} title="依原站觀看次數排序"{% endif %}{% if query.sort == sort.key and not query.reverse %} aria-current="true"{% endif %}>{{ sort.label }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
       {% if collection %}
       {% if not query.channel %}{% include 'components/_catalog_media_select.html' %}{% endif %}
       {% include 'components/_catalog_advanced_filters.html' %}
-      {% else %}
+      {% elif not query or query.channel != 'video' %}
       {% include 'components/_gallery_columns.html' %}
       {% endif %}
-      {% if browse.kind == 'catalog' %}{% include 'components/_catalog_sort.html' %}{% endif %}
+      {% if browse.kind == 'catalog' and not album_index %}{% include 'components/_catalog_sort.html' %}{% endif %}
       {% if browse.kind != 'catalog' %}
       <span class="browse-media-hint" data-gallery-shape-hint role="status"></span>
       <label class="browse-shape-control" for="browse-shape" title="依內容：圖片原比例、影片 16:9、圖集 3:4。切換比例不會篩掉項目；圖片完整顯示，影片與圖集封面可能裁切。">縮圖
@@ -67,15 +88,16 @@
         </select>
       </label>
       {% endif %}
-      {% if browse['items'] %}<div class="navigator-view-switch" role="group" aria-label="結果檢視方式">
-        <button type="button" data-gallery-view-option="grid" aria-pressed="{{ 'true' if view == 'grid' else 'false' }}">網格</button>
-        <button type="button" data-gallery-view-option="list" aria-pressed="{{ 'true' if view == 'list' else 'false' }}">連續</button>
-      </div>{% endif %}
+      {% include 'components/_browse_view_switch.html' %}
       {% if browse.kind == 'catalog' %}{% include 'components/_catalog_result_options.html' %}{% endif %}
       {% if browse.kind != 'catalog' %}{% include 'components/_gallery_names.html' %}{% endif %}
       </div>
     </div>
     {% if browse.kind == 'catalog' %}
+      {% if query.channel == 'video' and not collection %}
+        {% include 'components/_video_browse_controls.html' %}
+      {% endif %}
+      {% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}
       {% include 'components/_catalog_context.html' %}
       {% include 'components/_reading_controls.html' %}
       {% if query.sort == 'personalized' %}
@@ -87,6 +109,7 @@
       </div>
       {% endif %}
       {% if query.sort == 'website_views' %}
+      {% if album_index %}<details class="album-metrics"><summary>原站觀看次數 {{ payload.website_metrics_known or 0 }}／{{ browse.total }} 本已知</summary>{% endif %}
       <div class="catalog-metrics-note" data-website-metrics>
         <p>已知觀看次數 {{ payload.website_metrics_known or 0 }}／{{ browse.total }} 筆。依原站累計次數排序，未知值排在最後；不同網站的計算方式可能不同。</p>
         {% if browse['items'] %}<form method="post" action="{{ metrics_refresh_url }}">
@@ -97,12 +120,10 @@
           <span>背景取得，完成後請重新整理。</span>
         </form>{% endif %}
       </div>
+      {% if album_index %}</details>{% endif %}
       {% endif %}
-      {% if gallery_home and topics %}<nav class="catalog-home-topics" aria-label="探索主題"><span>探索主題</span>{% for topic in topics %}<a href="{{ topic.url }}">{{ topic.name }}</a>{% endfor %}</nav>{% endif %}
     {% endif %}
-    <div class="gallery-grid" data-gallery-view="{{ view }}" data-gallery-names="{{ request.args.get('names', 'auto') if request.args.get('names', 'auto') in ['auto', 'show', 'hide'] else 'auto' }}" data-gallery-shape="{{ request.args.get('shape', 'auto') if request.args.get('shape', 'auto') in ['auto','landscape','portrait','square'] else 'auto' }}" data-media-scope="{{ media_scope }}">
-      {% for item in browse['items'] %}{% include 'components/_item_card.html' %}{% endfor %}
-    </div>
+    {% include 'components/_browse_grid.html' %}
     {% if not browse['items'] %}<section class="gallery-empty"><h3>{{ '目前沒有符合的內容' if query and query.album_reading else '目前沒有符合的' ~ browse_channel_label if browse.kind == 'catalog' and query.channel else '目前沒有符合的項目' }}</h3>
       {% if browse.kind == 'catalog' and (query.folder or query.archive == 'archived') and 'bookmarks' not in query.sources %}
       <p>目前來源未包含書籤，請加入書籤來源以瀏覽{% if query.archive == 'archived' %}已封存書籤{% else %}此資料夾{% endif %}。</p>
@@ -112,16 +133,15 @@
       <p>目前來源未包含 EAGLE，請在篩選面板加入 EAGLE 來源，或清除資料夾條件。</p>
       {% elif browse.kind == 'catalog' and browse_target and browse_target.kind in ['eagle_folder','eagle_tree'] and not eagle_available %}
       <p>EAGLE 來源目前無法使用，請開啟對應的資源庫並檢查來源與同步。</p>
+      {% elif browse.kind == 'catalog' and query.album_reading and query.q %}<p>試試其他關鍵字，或清除頁內篩選。</p>
       {% elif collection %}<p>{% if query.q %}「{{ query.q }}」在這個 Collection 與目前來源中沒有符合的資源。{% else %}目前來源還沒有符合「{{ collection.label }}」收錄條件的資源。{% endif %}可清除頁內篩選、在篩選面板調整來源，或新增相關網址。</p><a class="action-button" href="{{ url_for('resource_library.resource_index') }}">新增相關網址</a>
+      {% elif query and query.channel == 'video' and (query.duration_min is not none or query.duration_max is not none) %}<p>片長篩選只會顯示已有片長資料的影片。可改選「不限片長」。</p>
       {% else %}<p>可調整篩選，或在篩選面板變更來源。</p>{% endif %}
       {% if reset_url %}<a class="action-button" href="{{ reset_url }}">清除頁內篩選</a>{% endif %}
     </section>{% endif %}
     <p data-browse-empty hidden role="status">這批項目沒有符合的結果。</p>
   </section>{% endif %}
-  {% if browse.previous_url or browse.next_url %}<nav class="gallery-pagination" aria-label="批次載入">
-    {% if browse.previous_url %}<a class="action-button" data-browse-link href="{{ browse.previous_url|ui_href }}">上一批</a>{% endif %}
-    {% if browse.next_url %}<a class="action-button primary" data-browse-link data-browse-next href="{{ browse.next_url|ui_href }}">載入下一批</a><span data-browse-load-status role="status"></span>{% endif %}
-  </nav>{% endif %}
+  {% include 'components/_browse_pagination.html' %}
   </div>
 {% if browse.kind == 'catalog' %}
 {% if gallery_home and recent_sessions %}
@@ -150,4 +170,5 @@
 <script src="{{ url_for('static', filename='js/browse_presentation.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browse_thumbnails.js') }}"></script>
 <script src="{{ url_for('static', filename='js/gallery_media.js') }}"></script>
+{% if query and query.channel == 'video' %}<script src="{{ url_for('static', filename='js/video_browse.js') }}" defer></script>{% endif %}
 {% endblock %}

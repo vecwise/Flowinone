@@ -22,7 +22,7 @@ class Element {
   click(event = {}) { return this.listeners.click?.(event); }
 }
 
-function harness(firstItem = {}, secondItem = {}, queryOverrides = {}) {
+function harness(firstItem = {}, secondItem = {}, queryOverrides = {}, albumSearchUrl) {
   const names = [
     'status', 'content', 'image', 'video', 'source', 'folder', 'title', 'description', 'tags',
     'launch', 'read', 'related', 'back', 'close', 'people', 'people-group', 'folders', 'folders-group', 'management',
@@ -34,7 +34,7 @@ function harness(firstItem = {}, secondItem = {}, queryOverrides = {}) {
   dialog.close = () => { dialog.open = false; dialog.listeners.close?.(); };
   const link = new Element();
   link.closest = () => ({dataset: {navigatorItem: 'first'}});
-  const page = new Element({navigatorQueryPayload: JSON.stringify({scope: 'gallery', sources: ['bookmarks'], q: 'old', media: 'video', tags: ['design'], tag_mode: 'all', attribute: ['country=日本', 'country=台灣'], country_mode: 'any', favorite: true, ...queryOverrides})});
+  const page = new Element({albumSearchUrl, navigatorQueryPayload: JSON.stringify({scope: 'gallery', sources: ['bookmarks'], q: 'old', media: 'video', tags: ['design'], tag_mode: 'all', attribute: ['country=日本', 'country=台灣'], country_mode: 'any', favorite: true, ...queryOverrides})});
   const document = {
     querySelector: (selector) => selector === '[data-gallery-detail]' ? dialog : page,
     querySelectorAll: () => [link],
@@ -67,6 +67,19 @@ function harness(firstItem = {}, secondItem = {}, queryOverrides = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test('image previews prefer the original and fall back to the card thumbnail', async () => {
+  const {parts, link} = harness({
+    item_type: 'image', launch_source: 'local',
+    media_uri: '/catalog/items/first/image?source=local', thumbnail_ref: '/serve_thumbnail/cover.jpg',
+  });
+  link.click({button: 0, preventDefault() {}});
+  await flush();
+  assert.equal(parts.image.src, '/catalog/items/first/image?source=local');
+  parts.image.onerror();
+  assert.equal(parts.image.src, '/serve_thumbnail/cover.jpg');
+  assert.equal(parts.image.onerror, null);
+});
+
 test('optional preview hides empty descriptions and folds management again for the next item', async () => {
   const {parts, link} = harness({}, {description: 'An acoustic performance.'});
   parts.management.open = true;
@@ -95,7 +108,10 @@ for (const channel of ['video', 'album']) test(`${channel} previews and recommen
 
 test('album member previews retain the reading target in both requests', async () => {
   const target = 'eagle_folder:library:book';
-  const {link, requests} = harness({item_type: 'image'}, {}, {channel: 'album', album_reading: true, target, media: ''});
+  const {link, requests, parts, window} = harness(
+    {item_type: 'image', browse_targets: [{kind: 'tag', label: 'design', url: '/navigator/?target=tag:design'}]},
+    {}, {channel: 'album', album_reading: true, target, media: ''}, '/navigator/?channel=album&mode=h&source=eagle');
+  window.location.href = 'http://localhost/albums/book/?q=old&tags=old&album_reading=1&target=eagle_folder:library:book';
   link.click({button: 0, preventDefault() {}});
   await flush();
   for (const request of requests.filter((entry) => !entry.options)) {
@@ -104,6 +120,9 @@ test('album member previews retain the reading target in both requests', async (
     assert.equal(params.get('album_reading'), '1');
     assert.equal(params.get('target'), target);
   }
+  const tag = new URL(parts.tags.children[0].href, window.location.href);
+  assert.equal(tag.pathname, '/navigator/');
+  assert.deepEqual(Object.fromEntries(tag.searchParams), {channel: 'album', mode: 'h', source: 'eagle', tags: 'design'});
 });
 
 test('related cards use the same server reason as standalone details', async () => {
@@ -209,7 +228,7 @@ test('typed destinations switch sets, carry display choices, and reset when anot
     assert.equal(destination.pathname, '/navigator/');
     assert.equal(destination.searchParams.get('target'), expected);
     assert.equal(destination.searchParams.get('source'), 'eagle');
-    assert.equal(destination.searchParams.get('view'), 'list');
+    assert.equal(destination.searchParams.get('view'), null);
     assert.equal(destination.searchParams.get('shape'), 'square');
     ['q', 'tags', 'cursor', 'folder'].forEach((key) => assert.equal(destination.searchParams.has(key), false));
   }

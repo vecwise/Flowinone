@@ -1,3 +1,3 @@
 <div class="gallery-columns-control" role="group" aria-label="每列項目數">
-  <span>每列</span>{% for count in [4,5,7] %}<button type="button" data-gallery-columns-option="{{ count }}" aria-pressed="{{ 'true' if count == 4 else 'false' }}">{{ count }}<span class="sr-only"> 個項目</span></button>{% endfor %}
+  <span>每列</span>{% for count in [2,4,5,7] %}<button type="button" data-gallery-columns-option="{{ count }}" aria-pressed="{{ 'true' if count == 4 else 'false' }}">{{ count }}<span class="sr-only"> 個項目</span></button>{% endfor %}
 </div>

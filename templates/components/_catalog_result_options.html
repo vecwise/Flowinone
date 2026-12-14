@@ -1,7 +1,13 @@
 <details class="compact-menu catalog-result-options">
-  <summary aria-label="結果顯示與更多操作">{{ '檢視選項' if collection else '⋯' }}</summary>
+  <summary aria-label="結果顯示與更多操作">{{ '檢視選項' if collection or album_detail or album_index or query.channel == 'video' else '⋯' }}</summary>
   <div class="compact-menu-panel">
-    {% if collection %}{% include 'components/_gallery_columns.html' %}{% endif %}
+    {% if album_detail or album_index %}{% include 'components/_catalog_sort.html' %}{% endif %}
+    {% if collection or query.channel == 'video' %}{% include 'components/_gallery_columns.html' %}{% endif %}
+    {% if query.channel == 'video' %}
+    {% include 'components/_catalog_source_shortcuts.html' %}
+    {% if capture_collection_url %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
+    <a class="action-button" href="{{ random_url }}">隨機探索</a>
+    {% endif %}
     {% include 'components/_gallery_names.html' %}
     {% include 'components/_thumbnail_tools.html' %}
     <label class="browse-shape-control" for="browse-shape">縮圖比例
@@ -13,12 +19,12 @@
     <a class="action-button" href="{{ history_url }}">依最近瀏覽</a>
     <a class="action-button" href="{{ personal_views_url }}">依我的開啟次數</a>
     <button class="action-button" type="button" data-command-palette-open>快速開啟 ⌘ K</button>
-    <button class="action-button" type="button" data-save-search-open>儲存條件</button>
+    {% if not query.album_reading %}<button class="action-button" type="button" data-save-search-open>儲存條件</button>{% endif %}
     <div class="catalog-share-context">
       <div class="current-context-controls">
-        <label class="current-context-share"><span class="sr-only">目前條件的連結</span><input data-context-share-url value="{{ current_context.share_url if current_context else request.url }}" readonly></label>
+        <label class="current-context-share"><span class="sr-only">{{ '目前圖集的連結' if query.album_reading else '目前條件的連結' }}</span><input data-context-share-url value="{{ current_context.share_url if current_context else request.url }}" readonly></label>
         <button class="action-button" type="button" data-copy-context>複製連結</button>
-        {% if current_context %}<a href="{{ reset_url }}">清除條件</a>{% endif %}
+        {% if current_context and not query.album_reading %}<a href="{{ reset_url }}">清除條件</a>{% endif %}
       </div>
       <span data-context-copy-status role="status"></span>
     </div>

@@ -140,10 +140,12 @@ class ResourceDatabase:
     def _configure_connection(dbapi_connection, _connection_record) -> None:
         from src.flowinone.ordering import natural_sort_key
         from src.flowinone.catalog.modes import mode_hostname
+        from src.flowinone.catalog.site_domains import site_domain_from_url
         dbapi_connection.create_function("flowinone_natural_key", 1, natural_sort_key, deterministic=True)
         from src.flowinone.catalog.aliases import normalized
         dbapi_connection.create_function('flowinone_label',1,normalized,deterministic=True)
         dbapi_connection.create_function('flowinone_mode_hostname', 1, mode_hostname, deterministic=True)
+        dbapi_connection.create_function('flowinone_site_domain', 1, site_domain_from_url, deterministic=True)
         from src.flowinone.catalog.preferences import similarity_score
         dbapi_connection.create_function('flowinone_preference_score', 4, similarity_score, deterministic=True)
         cursor = dbapi_connection.cursor()

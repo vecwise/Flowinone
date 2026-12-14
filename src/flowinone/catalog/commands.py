@@ -56,6 +56,17 @@ def register_catalog_commands(app: Flask) -> None:
             )
         )
 
+    @app.cli.command('catalog-video-durations')
+    @click.option('--source', 'sources', multiple=True, type=click.Choice(('local', 'eagle')), default=('local', 'eagle'))
+    def catalog_video_durations(sources):
+        """Fill missing lengths for indexed Local and Eagle videos using ffprobe."""
+        from shutil import which
+        from .video_durations import backfill_video_durations
+
+        if not which('ffprobe'):
+            raise click.ClickException('請先安裝 ffprobe。')
+        click.echo(backfill_video_durations(_database(), sources=sources))
+
     @app.cli.command("catalog-relations-rebuild")
     def catalog_relations_rebuild() -> None:
         click.echo(DiscoveryService(_database()).rebuild_item_relations())

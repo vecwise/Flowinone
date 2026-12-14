@@ -27,6 +27,7 @@
       {% for value in filters.get('attribute', []) %}<input type="hidden" name="attribute" value="{{ value }}">{% endfor %}<input type="hidden" name="attribute_scope" value="{{ filters.get('attribute_scope','effective') }}">
       <input type="hidden" name="country_mode" value="{{ filters.get('country_mode','') }}">
       {% if filters.attribute %}<p>保留從收藏搜尋帶入的分類條件：{{ filters.attribute|join('、') }}。<label><input type="checkbox" name="clear_attributes" value="1">移除這些分類條件</label></p>{% endif %}
+      {% if filters.site_domain %}<input type="hidden" name="site_domain" value="{{ filters.site_domain }}"><label><input type="checkbox" name="clear_site_domain" value="1">移除原始網站條件（{{ filters.site_domain }}）</label>{% endif %}
     </details>
     <div class="smart-actions"><button class="action-button" type="submit" name="action" value="preview">預覽符合數量</button><button class="action-button primary" type="submit" name="action" value="save">儲存 Collection</button>{% if editing %}<a href="{{ url_for('catalog.collection_home', mode=editing.mode) }}">查看對應首頁</a><a href="{{ url_for('catalog.collection_entry', collection_key=editing.key) }}">瀏覽集合</a>{% endif %}</div>
   </form>

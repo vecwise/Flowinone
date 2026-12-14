@@ -1,6 +1,6 @@
 """Scoped progress endpoints and adapters for the existing media readers."""
 from dataclasses import replace
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from flask import abort, redirect, request
 from pydantic import Field, StrictBool, StrictStr
 from werkzeug.datastructures import MultiDict
@@ -32,14 +32,17 @@ def scope(query=None,*,keep_cursor=False):
 def return_context():
     from src.flowinone.web.ui import safe_browse_return
     parsed=urlsplit(safe_browse_return(request.args.get('return_to')) or '')
-    if parsed.path!='/navigator/':
+    if parsed.path != '/navigator/' and not parsed.path.startswith('/albums/'):
         return None
     params=MultiDict(parse_qsl(parsed.query))
     if str(params.get('target','')).startswith('eagle_folder:'):
         outer=urlsplit(safe_browse_return(params.get('return_to')) or '')
         if outer.path=='/navigator/':
             params=MultiDict(parse_qsl(outer.query))
-    query=query_from_params(params)
+    try:
+        query=query_from_params(params)
+    except ValueError:
+        return None
     return scope(query,keep_cursor=True)
 
 
@@ -70,6 +73,8 @@ def reading_progress_update(item_id):
 
 @bp.get('/catalog/items/<item_id>/resume/')
 def reading_resume(item_id):
+    from src.flowinone.web.ui import safe_browse_return
+
     service=ReadingService(_database())
     context=return_context()
     if context is None:
@@ -77,18 +82,29 @@ def reading_resume(item_id):
         progress=service.get(item_id)
         context=scope(CatalogQuery.create(**json.loads(progress['context_json'])),keep_cursor=True) if progress else scope()
     try:
-        back='/navigator/?'+urlencode(query_pairs(context,cursor=context.cursor))
-        destination=service.resume_url(item_id,scope(),return_to=back)
+        back = safe_browse_return(request.args.get('return_to'))
+        target = urlsplit(back or '')
+        if target.path != '/navigator/' or dict(parse_qsl(target.query)).get('album_reading'):
+            back = '/navigator/?' + urlencode(query_pairs(context, cursor=context.cursor))
+        focus_thumbnail = request.args.get('focus_thumbnail') or None
+        destination=service.resume_url(item_id,scope(),return_to=back,member_id=focus_thumbnail)
         if not destination:
             abort(404,description='上次的頁面已不在目前範圍，請從圖集重新選擇。')
-        if not destination.startswith('/navigator/'):
+        if context.channel == 'video' and destination.startswith(('/video/', '/EAGLE_video/')):
+            from .video_playback import video_watch_url
+            return redirect(video_watch_url(item_id, context.mode, back))
+        if not destination.startswith(('/navigator/', '/albums/')):
             destination+=('&' if '?' in destination else '?')+urlencode({'return_to':back})
+        elif destination.startswith('/albums/') and (focus_thumbnail or request.args.get('open_viewer') == '1'):
+            target = urlsplit(destination)
+            action = 'focus_thumbnail' if focus_thumbnail else 'open_viewer'
+            destination = urlunsplit(target._replace(query=target.query + f'&{action}=1&resume_scroll=0'))
         return redirect(destination)
     except LookupError as exc:
         abort(404,description=str(exc))
 
 
-def album_reader(query):
+def album_reader(query, context, *, return_to=None):
     service=ReadingService(_database());album=service.album_id(query)
     if not album:
         return None
@@ -96,10 +112,9 @@ def album_reader(query):
         pages=ordered_rows(service.catalog,service.album_query(album,query))
     except (ValueError,LookupError):
         return None
-    context=return_context()
     return {'item_id':album,'query':query.public_dict(),'context':context.public_dict() if context else None,
             'pages':[p['id'] for p in pages],'progress':service.get(album),
-            'next':service.next_album(album,context) if context else None,
+            'next':service.next_album(album,context,return_to=return_to) if context else None,
             'resume_page':request.args.get('resume_page','')}
 
 

@@ -1,4 +1,4 @@
-{% if current_context %}
+{% if current_context and (query.channel != 'video' or filter_chips or current_context.named or collection) %}
 <div class="current-context catalog-context" aria-label="目前瀏覽條件">
   {% if collection %}
   <strong class="collection-applied-label">已套用條件</strong>

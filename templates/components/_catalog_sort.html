@@ -1,4 +1,4 @@
-<form class="catalog-sort" id="navigator-sort-form" method="get" aria-label="結果排序">
+<form class="catalog-sort" id="navigator-sort-form" method="get" {% if album_reader_path %}action="{{ album_reader_path|ui_href }}"{% endif %} aria-label="結果排序">
   <label class="{{ 'collection-sort-label' if collection else 'sr-only' }}" for="navigator-sort">結果排序</label>
   <select id="navigator-sort" name="sort" data-catalog-sort>
     {% if query.target.startswith('eagle_folder:') or query.sort == 'page_order' %}<option value="page_order" {% if query.sort == 'page_order' %}selected{% endif %}>頁碼／檔名順序</option>{% endif %}

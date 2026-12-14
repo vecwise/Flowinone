@@ -69,12 +69,9 @@ def classification_settings_update():
     return redirect(url_for('catalog.classification_settings'))
 
 
-@bp.post('/library/items/<item_id>/classification/')
-def classification_edit(item_id):
-    service = ClassificationService(_database())
+def save_classification_form(service, item_id, field_keys, *, default_tags=None):
     values, reset = {}, []
-    for field in service.settings()['fields']:
-        key = field['key']
+    for key in field_keys:
         mode = request.form.get('mode_' + key, 'keep')
         if mode == 'source':
             reset.append(key)
@@ -82,8 +79,16 @@ def classification_edit(item_id):
             values[key] = request.form.get('value_' + key, '').splitlines()
         elif mode != 'keep':
             abort(400, description='未知的欄位模式。')
+    tags = request.form.get('personal_tags', default_tags)
+    service.update(item_id, values, reset=reset, tags=tags.splitlines() if tags is not None else None)
+
+
+@bp.post('/library/items/<item_id>/classification/')
+def classification_edit(item_id):
+    service = ClassificationService(_database())
     try:
-        service.update(item_id, values, reset=reset, tags=request.form.get('personal_tags', '').splitlines())
+        save_classification_form(service, item_id,
+                                 (field['key'] for field in service.settings()['fields']), default_tags='')
     except LookupError:
         abort(404)
     except ValueError as exc:

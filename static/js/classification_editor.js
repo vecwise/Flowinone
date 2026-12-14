@@ -13,6 +13,15 @@
     if (!form.matches('[data-classification-editor], .mode-rules-form') && !form.closest('.classification-settings')) return;
     if (submitting.has(form)) { event.preventDefault(); return; }
     submitting.add(form);
+    if (form.hasAttribute('data-album-editor')) {
+      const current = new URL(window.location.href);
+      const destination = new URL(form.action);
+      for (const name of ['view', 'shape', 'names']) {
+        if (current.searchParams.has(name)) destination.searchParams.set(name, current.searchParams.get(name));
+        else destination.searchParams.delete(name);
+      }
+      form.action = destination.href;
+    }
     const submitter = event.submitter;
     const action = submitter?.value || form.elements.namedItem('action')?.value;
     if (submitter?.name) {

@@ -5,6 +5,7 @@
   const isPagePath = (path) => path === '/' || path === '/search' || path === '/item_db'
     || /^\/(navigator(?:\/views\/[^/]+)?|library(?:\/(?:overview|sources|classification|modes|preferences|items\/[^/]+))?|route-guide|ui-lab|folders|both(?:\/.*)?|grid(?:\/.*)?|slide(?:\/.*)?|chrome(?:\/.*)?|chrome_youtube|image\/.*|video\/.*|catalog\/duplicate-review|EAGLE_(?:folders|folder\/[^/]+|tags|tag\/[^/]+|smart_folders|smart_folder\/[^/]+|stream|image\/[^/]+|video\/[^/]+))\/?$/.test(path)
     || /^\/resources\/(?:[^/]+\/(?:versions\/)?)?$/.test(path)
+    || /^\/(?:albums|watch)\/[^/]+\/?$/.test(path)
     || /^\/catalog\/items\/[^/]+\/resume\/$/.test(path)
     || /^\/(?:home(?:\/(?:non-h|h|music))?(?:\/collections)?|collections\/[^/]+|library\/collections(?:\/(?:new|home|[^/]+\/(?:edit|home)))?)\/?$/.test(path);
 

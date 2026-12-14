@@ -17,6 +17,7 @@ from .paths import (
     VIDEO_EXTENSIONS,
     _human_readable_size,
     _build_file_route,
+    _build_thumbnail_route,
     _normalize_slashes,
 )
 
@@ -110,7 +111,8 @@ def get_eagle_folders():
 
         folder_response = EG.EAGLE_list_items(folders=[folder_id], limit=1, fields=["id", "name", "ext"])
         image_items = folder_response.get("data", [])
-        thumbnail_path = _eagle_item_media_path(image_items[0], _get_eagle_library_path()) if image_items else DEFAULT_THUMBNAIL_ROUTE
+        thumbnail_path = (_build_thumbnail_route(_eagle_item_path(image_items[0], _get_eagle_library_path()))
+                          if image_items else DEFAULT_THUMBNAIL_ROUTE)
 
         data.append(MediaEntry(
             name=folder_name,
@@ -434,12 +436,7 @@ def get_eagle_catalog_page(offset=0, limit=1000):
             # reject the record and refuse deletion cleanup if totals diverge.
             items.append({"id": "", "name": name, "ext": ext})
             continue
-        media_path = _eagle_item_media_path(item, library_path)
-        thumbnail = (
-            f"/serve_image/{library_path}/images/{item_id}.info/{name}_thumbnail.png"
-            if ext == "mp4"
-            else media_path
-        )
+        thumbnail = _build_thumbnail_route(_eagle_item_path(item, library_path))
         items.append(
             {
                 "id": item_id,
@@ -703,11 +700,11 @@ def _find_eagle_video_thumbnail(item_dir, media_path):
     return DEFAULT_VIDEO_THUMBNAIL_ROUTE
 
 
-def _eagle_item_media_path(item, library_path):
+def _eagle_item_path(item, library_path):
     item_id = item.get("id")
     item_name = item.get("name") or "unknown"
     item_ext = item.get("ext") or "jpg"
-    return f"/serve_image/{library_path}/images/{item_id}.info/{item_name}.{item_ext}"
+    return os.path.join(library_path, "images", f"{item_id}.info", f"{item_name}.{item_ext}")
 
 
 def _sort_eagle_items(items, sort_by, reverse=False):
@@ -738,21 +735,16 @@ def _format_eagle_items(image_items, *, sort_by="name", reverse=False, library_p
             continue
         image_name = image.get("name", "unknown")
         image_ext = image.get("ext", "jpg")
-        image_path = _eagle_item_media_path(image, base)
-
+        media_path = _eagle_item_path(image, base)
         normalized_ext = (image_ext or "").lower()
         is_video = normalized_ext in VIDEO_EXTENSIONS
-        if normalized_ext == "mp4":
-            thumbnail_route = f"/serve_image/{base}/images/{image_id}.info/{image_name}_thumbnail.png"
-        else:
-            thumbnail_route = image_path
 
         data.append(MediaEntry(
             id=image_id,
             name=image_name,
-            url=image_path,
-            thumbnail_route=thumbnail_route,
-            item_path=os.path.abspath(os.path.join(base, "images", f"{image_id}.info", f"{image_name}.{image_ext}")),
+            url=_build_file_route(media_path, "external"),
+            thumbnail_route=_build_thumbnail_route(media_path),
+            item_path=os.path.abspath(media_path),
             media_type="video" if is_video else "image",
             ext=normalized_ext or None
         ))
@@ -782,7 +774,7 @@ def get_subfolders_info(folder_id):
         thumbnail_route = DEFAULT_THUMBNAIL_ROUTE
         if folder_response.get("status") == "success" and folder_response.get("data"):
             first_img = folder_response["data"][0]
-            thumbnail_route = _eagle_item_media_path(first_img, base)
+            thumbnail_route = _build_thumbnail_route(_eagle_item_path(first_img, base))
 
         result.append(MediaEntry(
             name=sub_name,

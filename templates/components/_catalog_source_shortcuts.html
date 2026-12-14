@@ -6,5 +6,5 @@
     <button type="submit" name="{{ 'source_action' if key == 'all' else 'source' }}" value="{{ key }}" data-source-shortcut aria-pressed="{{ 'true' if (key == 'all' and query.sources|length == browse_source_options|length) or (query.sources|list == [key]) else 'false' }}">{{ label }}</button>
     {% endfor %}
   </div>
-  <span class="catalog-source-hint" data-source-shortcuts-status role="status">目前：{{ source_summary }} · 搜尋與接著看沿用此範圍</span>
+  <span class="catalog-source-hint{% if album_index or query.channel == 'video' %} sr-only{% endif %}" data-source-shortcuts-status role="status">目前：{{ source_summary }} · 搜尋與接著看沿用此範圍</span>
 </form>

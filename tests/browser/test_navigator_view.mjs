@@ -15,11 +15,10 @@ function harness(storedView = null, {href = 'http://localhost/navigator/?scope=a
   }));
   const values = new Map(storedView ? [['flowinone-gallery-view', storedView]] : []);
   const location = {href, origin: 'http://localhost', assign(value) { this.href = value; this.assigned = value; }};
-  const viewInput = {value: ''};
   const readingLink = {href: 'http://localhost/resources/resource-1/?return_to=%2Fnavigator%2F%3Fscope%3Dall%26tags%3DML%23item-example'};
   const window = {
     document: {
-      querySelector: (selector) => selector === '[data-gallery-view]' ? gallery : viewInput,
+      querySelector: (selector) => selector === '[data-gallery-view]' ? gallery : null,
       querySelectorAll: (selector) => selector === '[data-gallery-view-option]' ? buttons : [readingLink, ...extraLinks],
     },
     location,
@@ -30,19 +29,20 @@ function harness(storedView = null, {href = 'http://localhost/navigator/?scope=a
     },
   };
   vm.runInNewContext(source, {window, URL});
-  return {gallery, buttons, values, location, viewInput, readingLink};
+  return {gallery, buttons, values, location, readingLink};
 }
 
-test('switching presentation keeps the same result nodes and saves the preference', () => {
-  const {gallery, buttons, values} = harness();
+test('switching presentation keeps the same result nodes and only changes the current URL', () => {
+  const {gallery, buttons, values, location} = harness();
   const sameGallery = gallery;
   buttons[1].click();
   assert.equal(gallery, sameGallery);
   assert.equal(gallery.dataset.galleryView, 'list');
   assert.equal(buttons[1].attrs['aria-pressed'], 'true');
   assert.equal(buttons[0].attrs['aria-pressed'], 'false');
-  assert.equal(values.get('flowinone-gallery-view'), 'list');
-  assert.equal(harness('list').gallery.dataset.galleryView, 'list');
+  assert.equal(values.size, 0);
+  assert.equal(new URL(location.href).searchParams.get('view'), 'list');
+  assert.equal(harness(null, {href: location.href}).gallery.dataset.galleryView, 'list');
 });
 
 test('an unknown saved mode falls back to the grid', () => {
@@ -62,16 +62,15 @@ test('legacy modes migrate without loading a different page or losing the query'
     assert.equal(url.hash, '#item-example');
     assert.equal(url.searchParams.get('view'), expected === 'list' ? 'list' : null);
   }
-  assert.equal(harness('knowledge').gallery.dataset.galleryView, 'list');
+  assert.equal(harness('knowledge').gallery.dataset.galleryView, 'grid');
   assert.equal(harness('shelf').gallery.dataset.galleryView, 'grid');
 });
 
-test('an explicit grid link overrides a saved list preference', () => {
+test('grid is the default even when a browser has an older list preference', () => {
+  assert.equal(harness('list').gallery.dataset.galleryView, 'grid');
   const result = harness('list', {href: 'http://localhost/navigator/?scope=all&view=grid'});
   assert.equal(result.gallery.dataset.galleryView, 'grid');
-  assert.equal(result.viewInput.value, '');
-  assert.equal(result.values.get('flowinone-gallery-view'), 'grid');
-  assert.equal(harness(result.values.get('flowinone-gallery-view'), {href: result.location.href}).gallery.dataset.galleryView, 'grid');
+  assert.equal(result.values.get('flowinone-gallery-view'), 'list');
 });
 
 test('reading links return to the same layout and theme', () => {
@@ -87,7 +86,7 @@ test('album reading links update their own layout while preserving the outer cov
   const outer = '/navigator/?channel=album&q=cover&view=list#item-cover';
   const reading = new URL('http://localhost/navigator/?channel=album&album_reading=1&target=eagle_folder%3Alibrary%3Abook&view=list');
   reading.searchParams.set('return_to', outer);
-  const batch = {href: `${reading.href}&cursor=next`};
+  const batch = {href: `${reading.href}&cursor=next`, hasAttribute: (name) => name === 'data-browse-link'};
   const cover = {href: `http://localhost${outer}`, hasAttribute: (name) => name === 'data-album-return'};
   const result = harness(null, {href: reading.href, extraLinks: [batch, cover]});
   result.buttons[0].click();
@@ -102,27 +101,27 @@ test('album reading links update their own layout while preserving the outer cov
   assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('return_to'), outer);
 });
 
-test('opening an album after switching the cover layout captures that current layout', () => {
+test('an album opens in grid while its return URL captures the cover layout', () => {
   const cover = '/navigator/?channel=album&q=cover#item-cover';
-  const book = {href: `http://localhost/navigator/?channel=album&album_reading=1&return_to=${encodeURIComponent(cover)}`};
+  const book = {href: `http://localhost/albums/book/?return_to=${encodeURIComponent(cover)}`};
   const result = harness(null, {href: `http://localhost${cover}`, extraLinks: [book]});
   result.buttons[1].click();
   const url = new URL(book.href, 'http://localhost');
-  assert.equal(url.searchParams.get('view'), 'list');
+  assert.equal(url.searchParams.get('view'), null);
   const back = new URL(url.searchParams.get('return_to'), 'http://localhost');
   assert.equal(back.searchParams.get('view'), 'list');
   assert.equal(back.hash, '#item-cover');
 });
 
-test('source folders, pagination and media return links keep reading mode and source parameters', () => {
+test('new source folders use grid while pagination and media return retain the current view', () => {
   const folder = {href: 'http://localhost/both/nested/?src=internal'};
-  const batch = {href: 'http://localhost/EAGLE_stream/?offset=24&limit=24'};
+  const batch = {href: 'http://localhost/EAGLE_stream/?offset=24&limit=24', hasAttribute: (name) => name === 'data-browse-link'};
   const media = {href: 'http://localhost/image/a.jpg?src=internal&return_to=%2Fboth%2Fnested%2F%3Fsrc%3Dinternal'};
   const external = {href: 'https://example.com/article'};
   const result = harness(null, {href: 'http://localhost/both/nested/?src=internal', extraLinks: [folder, batch, media, external]});
   result.buttons[1].click();
   assert.equal(new URL(folder.href, 'http://localhost').searchParams.get('src'), 'internal');
-  assert.equal(new URL(folder.href, 'http://localhost').searchParams.get('view'), 'list');
+  assert.equal(new URL(folder.href, 'http://localhost').searchParams.get('view'), null);
   assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('offset'), '24');
   assert.equal(new URL(batch.href, 'http://localhost').searchParams.get('view'), 'list');
   const returnUrl = new URL(new URL(media.href, 'http://localhost').searchParams.get('return_to'), 'http://localhost');

@@ -1,0 +1,3 @@
+<div class="gallery-grid" data-gallery-view="{{ view }}" data-gallery-names="{{ request.args.get('names', 'auto') if request.args.get('names', 'auto') in ['auto', 'show', 'hide'] else 'auto' }}" data-gallery-shape="{{ request.args.get('shape', 'auto') if request.args.get('shape', 'auto') in ['auto','landscape','portrait','square'] else 'auto' }}" data-media-scope="{{ media_scope }}">
+      {% for item in browse['items'] %}{% include 'components/_item_card.html' %}{% endfor %}
+    </div>

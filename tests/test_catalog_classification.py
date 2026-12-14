@@ -56,6 +56,32 @@ def test_existing_crawler_envelopes_typed_tags_and_absent_facts(classified):
         assert parse_description(conn, '{"models":["Doe, Jane"]}', '')[0]['people'] == ['Doe, Jane']
 
 
+def test_eagle_video_refresh_preserves_existing_fields_and_404_is_note_only(classified):
+    db, service, item = classified
+    service.update(item, {"people": ["手動人物"]}, tags=["手動標籤"])
+    url = "https://example.com/video/1"
+    original = "國家：日本\n有無碼：有碼"
+    refresh = json.dumps({"metadata": {"fieldCoverage": {"version": 1, "statuses": {
+        "country": "found", "censorship": "found", "people": "found", "uploader_account": "found",
+    }, "values": {"country": ["台灣"], "censorship": ["無碼"], "people": ["來源人物"],
+                   "uploader_account": {"kind": "id", "value": "23"}}}}})
+    missing = json.dumps({"metadata": {"sourceStatus": "http_404", "fieldCoverage": {"version": 1}}})
+    with db.write_transaction() as conn:
+        import_metadata(conn, item, source="eagle:one", description=original, url=url)
+        import_metadata(conn, item, source="eagle-refresh:one", description=refresh, url=url)
+        before = own_fields(conn, [item])[item]
+        assert set(before["country"]["values"]) == {"日本", "台灣"}
+        assert before["censorship"]["values"] == ["有碼"]
+        assert before["people"]["values"] == ["手動人物"]
+        assert before["uploader_account"]["values"] == ["example.com:id:23"]
+        import_metadata(conn, item, source="eagle:one", description=missing, url=url)
+        assert own_fields(conn, [item])[item] == before
+        assert dict(conn.execute(text("SELECT source,raw_description FROM catalog_metadata_inputs")).all()) == {
+            "eagle:one": original, "eagle-refresh:one": refresh, "eagle-refresh-404:one": missing,
+        }
+        assert conn.execute(text("SELECT count(*) FROM catalog_item_tags WHERE source='user'")).scalar() == 1
+
+
 def test_user_values_empty_override_and_reset_survive_source_changes(classified):
     db, service, item = classified
     with db.write_transaction() as conn:

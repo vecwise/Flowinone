@@ -3,7 +3,13 @@
   const root = global.document;
   const gallery = root.querySelector('[data-gallery-view]');
   if (!gallery) return;
+  const initialUrl = new URL(global.location.href);
+  const albumReader = initialUrl.pathname.startsWith('/albums/') || initialUrl.searchParams.has('album_reading');
+  const returningToMetadata = albumReader && global.history.state?.albumMetadataReturn;
+  const namesKey = albumReader ? 'flowinone-gallery-names-album' : 'flowinone-gallery-names';
   const continuous = () => gallery.dataset.galleryView === 'list';
+  const videoChannel = Boolean(gallery.closest('.video-browse'));
+  const autoGrid = () => videoChannel && !continuous();
   const names = root.querySelector('[data-gallery-names-option]');
   const next = root.querySelector('[data-browse-next]');
   const status = root.querySelector('[data-browse-load-status]');
@@ -13,6 +19,9 @@
   let loading = false;
   let failed = false;
   let restoring = false;
+  let readyToLoad = false;
+  let selectedCard;
+  let restoredScroll;
   let layoutFrame = 0;
 
   function updateShareLink() {
@@ -31,7 +40,7 @@
     const choice = ['auto', 'show', 'hide'].includes(value) ? value : 'auto';
     gallery.dataset.galleryNames = choice;
     if (names) names.value = choice;
-    try { global.localStorage.setItem('flowinone-gallery-names', choice); } catch (_) { /* optional */ }
+    try { global.localStorage.setItem(namesKey, choice); } catch (_) { /* optional */ }
     const update = (url) => {
       if (choice === 'auto') url.searchParams.delete('names');
       else url.searchParams.set('names', choice);
@@ -40,13 +49,17 @@
     update(current);
     global.history.replaceState(global.history.state, '', current);
     root.querySelectorAll('a[href]').forEach((link) => {
-      if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return')) return;
+      if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
       const url = new URL(link.href, current);
       if (url.origin !== current.origin) return;
-      const browseLink = url.pathname === '/navigator/' || url.pathname.startsWith('/navigator/views/');
-      if (url.searchParams.has('return_to') && (!browseLink || !current.searchParams.has('album_reading'))) {
+      const browseLink = url.pathname === '/navigator/' || url.pathname.startsWith('/navigator/views/')
+        || /^\/albums\/[^/]+\/$/.test(url.pathname);
+      if (url.searchParams.has('return_to') && (!browseLink || !albumReader)) {
         const back = new URL(url.searchParams.get('return_to'), current);
         if (back.origin !== current.origin) return;
+        if (videoChannel && link.closest('.gallery-card') && back.hash.startsWith('#item-')) {
+          back.searchParams.delete('resume_scroll');
+        }
         update(back);
         url.searchParams.set('return_to', back.pathname + back.search + back.hash);
       }
@@ -86,7 +99,7 @@
   function loadMedia(media) {
     if (!continuous() || media.getAttribute('src')) return;
     media.hidden = false;
-    media.parentElement.querySelector('[role="status"]').hidden = true;
+    media.closest('[data-continuous-media]').querySelector('[role="status"]').hidden = true;
     media.src = media.dataset.mediaSrc;
     if (media.tagName === 'VIDEO') { media.preload = 'metadata'; media.load(); }
   }
@@ -124,7 +137,7 @@
         });
         media.addEventListener('error', () => {
           media.hidden = true;
-          media.parentElement.querySelector('[role="status"]').hidden = false;
+          media.closest('[data-continuous-media]').querySelector('[role="status"]').hidden = false;
         });
         media.addEventListener('play', () => {
           gallery.querySelectorAll('video').forEach((other) => { if (other !== media) other.pause(); });
@@ -160,9 +173,13 @@
     savedPosition = JSON.parse(global.sessionStorage.getItem(storageKey) || 'null');
     for (const [id, ratio] of savedPosition?.ratios || []) rememberedRatios.set(id, ratio);
   } catch (_) { /* optional */ }
+  // An appended batch still belongs to the browse session when scroll is zero.
+  let pendingRestore = (savedPosition?.scroll > 0 || savedPosition?.pages?.length)
+    && savedPosition.view === gallery.dataset.galleryView && initialUrl.searchParams.get('resume_scroll') !== '0'
+    && catalogPage?.dataset.resumeScroll !== '0' ? savedPosition : null;
   const savePosition = () => {
-    if (restoring) return;
-    const anchor = [...gallery.children].find((card) => card.getBoundingClientRect().bottom > 0 && !card.hidden);
+    if (restoring || pendingRestore) return;
+    const anchor = selectedCard || [...gallery.children].find((card) => card.getBoundingClientRect().bottom > 0 && !card.hidden);
     try {
       const ratios = [...gallery.children].map((card) => {
         const image = card.querySelector('.gallery-card-media img');
@@ -173,7 +190,7 @@
     } catch (_) { /* Browsing also works without storage. */ }
   };
 
-  async function loadNext() {
+  async function loadNext({keyboard = false} = {}) {
     if (loading || !next || next.hidden) return false;
     loading = true;
     failed = false;
@@ -188,8 +205,15 @@
       const page = new global.DOMParser().parseFromString(await response.text(), 'text/html');
       const batch = page.querySelector('[data-gallery-view]');
       if (!batch) throw new Error('batch missing');
+      if (videoChannel && page.querySelector('[data-navigator-query]')?.dataset.navigatorQuery !== catalogPage?.dataset.navigatorQuery) {
+        throw new Error('batch scope changed');
+      }
       const ids = new Set([...gallery.children].map((card) => card.id));
-      const cards = [...batch.children].filter((card) => card.matches('.gallery-card') && !ids.has(card.id));
+      const cards = [...batch.children].filter((card) => {
+        if (!card.matches('.gallery-card') || ids.has(card.id)) return false;
+        ids.add(card.id);
+        return true;
+      });
       // A fetched batch carries its cursor in server-rendered return links.
       // Reading an appended card must return to the owning page so its stored
       // batch chain can be replayed, rather than opening only that later batch.
@@ -198,7 +222,9 @@
       cards.forEach((card) => card.querySelectorAll('a[href]').forEach((link) => {
         const destination = new URL(link.href, owner);
         if (destination.origin !== owner.origin || !destination.searchParams.has('return_to')) return;
-        destination.searchParams.set('return_to', owner.pathname + owner.search + owner.hash);
+        const cardReturn = new URL(destination.searchParams.get('return_to'), owner);
+        const hash = cardReturn.hash === '#' + card.id ? cardReturn.hash : owner.hash;
+        destination.searchParams.set('return_to', owner.pathname + owner.search + hash);
         link.href = destination.pathname + destination.search + destination.hash;
       }));
       gallery.append(...cards);
@@ -213,6 +239,13 @@
       const search = root.querySelector('[data-browse-filter]');
       if (search?.value) search.dispatchEvent(new global.Event('input'));
       if (continuous()) observeMedia();
+      if (autoGrid()) {
+        // The new cards initially span one masonry row. Measure them before
+        // deciding whether the pagination control is still in the viewport.
+        global.cancelAnimationFrame(layoutFrame);
+        layout();
+      }
+      if (keyboard && root.activeElement === next) cards[0]?.querySelector('.gallery-card-media')?.focus();
       return true;
     } catch (_) {
       failed = true;
@@ -222,18 +255,28 @@
       loading = false;
       next.removeAttribute('aria-disabled');
       gallery.removeAttribute('aria-busy');
-      if (!restoring) maybeLoad();
+      if (!restoring) global.requestAnimationFrame(maybeLoad);
     }
   }
   function maybeLoad() {
-    if (!restoring && !failed && continuous() && next && !next.hidden && next.getBoundingClientRect().top < global.innerHeight + 800) void loadNext();
+    if (global.location.hash === '#album-related-heading') return;
+    if (!readyToLoad || restoring || failed || !next || next.hidden || root.hidden) return;
+    // Restoration itself can fire scroll and intersection events at the footer.
+    if (autoGrid() && restoredScroll === global.scrollY && root.activeElement !== next) return;
+    restoredScroll = undefined;
+    const {top, bottom} = next.getBoundingClientRect();
+    if (continuous() ? top < global.innerHeight + 800 : autoGrid() && top < global.innerHeight && bottom > 0) {
+      void loadNext({keyboard: autoGrid() && next.matches(':focus-visible')});
+    }
   }
   const nextObserver = new global.IntersectionObserver(maybeLoad, {rootMargin: '800px 0px'});
   if (next) {
     nextObserver.observe(next);
     next.addEventListener('click', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault(); void loadNext();
+      event.preventDefault();
+      if (pendingRestore) void restore();
+      else void loadNext({keyboard: autoGrid() && event.detail === 0});
     });
   }
   function observeMedia() {
@@ -247,32 +290,56 @@
   root.addEventListener('flowinone:columns-changed', scheduleLayout);
   global.addEventListener('scroll', maybeLoad, {passive: true});
   global.addEventListener('pagehide', savePosition);
-  root.addEventListener('click', (event) => { if (event.target.closest('.gallery-card a')) savePosition(); }, true);
+  root.addEventListener('click', (event) => {
+    const link = event.target.closest('.gallery-card a');
+    if (!link) return;
+    const destination = new URL(link.href, global.location.href);
+    if (autoGrid() && destination.origin === global.location.origin && destination.pathname.startsWith('/watch/')
+        && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      selectedCard = link.closest('.gallery-card');
+    }
+    savePosition();
+  }, true);
+  global.addEventListener('pageshow', (event) => { if (event.persisted) selectedCard = undefined; });
   names?.addEventListener('change', () => setNames(names.value));
-  let initial = new URL(global.location.href).searchParams.get('names');
-  try { initial ||= global.localStorage.getItem('flowinone-gallery-names'); } catch (_) { /* optional */ }
+  let initial = initialUrl.searchParams.get('names');
+  try { initial ||= global.localStorage.getItem(namesKey); } catch (_) { /* optional */ }
   setNames(initial || 'auto');
   bindCards(); observeMedia();
 
   async function restore() {
-    const saved = savedPosition;
+    if (restoring) return;
+    const saved = pendingRestore;
     const url = new URL(global.location.href);
-    // An appended batch still belongs to the browse session when scroll is zero.
-    if ((saved?.scroll > 0 || saved?.pages?.length) && saved.view === gallery.dataset.galleryView && url.searchParams.get('resume_scroll') !== '0'
-        && root.querySelector('[data-resume-scroll]')?.dataset.resumeScroll !== '0') {
+    if (saved) {
       restoring = true;
       // Only replay the existing next chain; stored URLs cannot introduce new destinations.
-      for (let index = 0; index < (saved.pages?.length || 0); index += 1) {
+      while (loadedPages.length < (saved.pages?.length || 0) && next && !next.hidden) {
         if (!await loadNext()) break;
       }
       await new Promise((resolve) => global.requestAnimationFrame(resolve));
       layout();
       await new Promise((resolve) => global.requestAnimationFrame(resolve));
-      const anchor = root.getElementById(saved.anchor);
-      global.scrollTo({top: anchor ? global.scrollY + anchor.getBoundingClientRect().top - saved.offset : saved.scroll, behavior: 'instant'});
+      if (!returningToMetadata) {
+        const anchor = root.getElementById(saved.anchor);
+        global.scrollTo({top: anchor ? global.scrollY + anchor.getBoundingClientRect().top - saved.offset : saved.scroll, behavior: 'instant'});
+        const destination = url.hash && root.getElementById(url.hash.slice(1));
+        if (destination) {
+          const bounds = destination.getBoundingClientRect();
+          if (url.hash.startsWith('#album-')) destination.scrollIntoView({block: 'start'});
+          else if (bounds.bottom <= 0 || bounds.top >= global.innerHeight) destination.scrollIntoView({block: 'nearest'});
+          if (autoGrid() && destination.id === saved.anchor) {
+            destination.querySelector('.gallery-card-media')?.focus({preventScroll: true});
+          }
+        }
+      }
       restoring = false;
+      if (autoGrid()) restoredScroll = global.scrollY;
+      // A manual retry can finish replaying the remaining batches.
+      if (!failed || !autoGrid()) pendingRestore = null;
     }
-    maybeLoad();
+    readyToLoad = true;
+    if (!saved || continuous()) maybeLoad();
   }
   if (root.readyState === 'loading') root.addEventListener('DOMContentLoaded', restore, {once: true});
   else void restore();

@@ -2,6 +2,7 @@
   'use strict';
   const shapes = ['auto', 'landscape', 'portrait', 'square'];
   const isBrowsePath = (path) => path === '/navigator/' || path.startsWith('/navigator/views/')
+    || /^\/albums\/[^/]+\/$/.test(path)
     || /^\/(both|folders|chrome|chrome_youtube|EAGLE_folders|EAGLE_tags|EAGLE_smart_folders|EAGLE_smart_folder|EAGLE_folder|EAGLE_tag|EAGLE_stream)\//.test(path);
 
   function createBrowsePresentation(root = global.document) {
@@ -31,11 +32,12 @@
           : '不影響篩選';
       }
       root.querySelectorAll('a[href]').forEach((link) => {
-        if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return')) return;
+        if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
         const target = new URL(link.href, global.location.href);
         if (target.origin !== url.origin) return;
         if (target.searchParams.has('return_to')
-            && (!isBrowsePath(target.pathname) || !url.searchParams.has('album_reading'))) {
+            && (!isBrowsePath(target.pathname)
+              || (!url.pathname.startsWith('/albums/') && !url.searchParams.has('album_reading')))) {
           const back = new URL(target.searchParams.get('return_to'), url);
           if (back.origin !== url.origin || !isBrowsePath(back.pathname)) return;
           applyParam(back, shape);

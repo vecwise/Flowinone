@@ -1,0 +1,15 @@
+{% for group in video_metadata.groups %}
+<div class="media-reading-group navigator-browse-group" aria-label="{{ group.label }}">
+  <h2>{{ group.label }}</h2>
+  <div class="gallery-tags">{% for label, href in group.entries %}<a href="{{ href|ui_href }}">{{ label }}</a>{% endfor %}</div>
+</div>
+{% endfor %}
+{% if video_metadata.facts %}
+<details class="media-reading-metadata">
+  <summary>其他作品資料</summary>
+  <dl>{% for field in video_metadata.facts %}<dt>{{ field.label }}</dt><dd>{{ field['values']|join('、') }}</dd>{% endfor %}</dl>
+</details>
+{% endif %}
+{% if video_metadata.note_url %}
+<p class="media-reading-facts">Eagle 更新註記：原站回傳 404 <a href="{{ video_metadata.note_url|ui_href }}">查看收藏紀錄</a></p>
+{% endif %}

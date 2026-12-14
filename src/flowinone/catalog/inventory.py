@@ -184,10 +184,12 @@ class InventoryService:
                 raise LookupError(item_id)
             item = self._decorate(conn, [row])[0]
             item["tags"] = list(conn.execute(text("SELECT DISTINCT t.name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=:id ORDER BY t.name"), {"id": item_id}).scalars())
-            from .classification import decorate_items
+            from .classification import EAGLE_REFRESH_NOTE_PREFIX, decorate_items
             decorate_items(conn, [item])
             item['metadata_inputs'] = [{**dict(row), 'unrecognized': metadata(row['unrecognized_json'])} for row in conn.execute(
                 text('SELECT * FROM catalog_metadata_inputs WHERE catalog_item_id=:id ORDER BY source'), {'id': item_id}).mappings()]
+            item['eagle_refresh_notes'] = [row for row in item['metadata_inputs']
+                                           if row['source'].startswith(EAGLE_REFRESH_NOTE_PREFIX)]
             from .modes import ModeService
             item['resolved_browse_mode'] = ModeService(self.database).resolved(item_id)
             return item

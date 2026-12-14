@@ -1,5 +1,6 @@
 """Presentation adapters for shared page families; source loaders keep ownership of data."""
 
+from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from flask import render_template, request, url_for
@@ -69,6 +70,29 @@ def source_media_uri(uri, source, kind):
                    src=parse_qs(parsed.query).get("src", ["external"])[0] if source == "local" else None)
 
 
+def _apply_local_folder_covers(database, records, mode):
+    from src.file_handler.item_db import fetch_folder_covers
+    from src.flowinone import config
+    from src.flowinone.catalog.source_records import filter_source_records
+
+    src = "external" if request.args.get("src", "external") == "external" else "internal"
+    base_dir = config.DB_route_external if src == "external" else config.DB_route_internal
+    if not base_dir:
+        return
+    root = Path(base_dir).absolute()
+    folders = {}
+    for record in records:
+        if record.get("media_type") == "folder" and record.get("item_path"):
+            path = Path(record["item_path"])
+            if path.is_relative_to(root) and path != root:
+                folders[path.relative_to(root).as_posix()] = record
+    candidates = fetch_folder_covers(str(root), folders, src)
+    for cover in filter_source_records(database, candidates, "local", mode):
+        folder = folders.pop(cover["cover_for"], None)
+        if folder is not None:
+            folder["thumbnail_route"] = cover["thumbnail_route"]
+
+
 def render_source_browse(*, metadata: dict, data: list[dict]):
     from .database import request_database
     from .browse_sources import current_sources
@@ -82,7 +106,11 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
     source_kind = 'bookmarks' if source == 'chrome' else source
     preferred = source_preference()
     excluded = bool(preferred and source_kind not in preferred)
-    data = [] if excluded else filter_source_records(request_database(), data, source_kind, current_mode())
+    database = request_database()
+    mode = current_mode()
+    data = [] if excluded else filter_source_records(database, data, source_kind, mode)
+    if data and source == "local":
+        _apply_local_folder_covers(database, data, mode)
     filtered = len(data) != original_count
     cards = source_cards(data, source)
     categories = {item["media_category"] for item in cards}
@@ -103,10 +131,10 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
                 "previous_url": None if excluded else pagination.get("previous_url"), "next_url": None if excluded else pagination.get("next_url"),
                 "error": metadata.get("error"), "batch_only": current_batch or metadata.get("category") == "stream"},
         view=browse_view(), item_type_labels=ITEM_TYPE_LABELS, media_scope=media_scope,
-        **sidebar_context(request_database(), CatalogQuery.create(sources=current_sources(),
-            mode=current_mode(),
+        **sidebar_context(database, CatalogQuery.create(sources=current_sources(),
+            mode=mode,
             favorite=request.args.get('favorite'), unviewed=request.args.get('unviewed')),
-            eagle_allowed=bool(get_feature_flags().get('eagle')) and CatalogService(request_database())._eagle_allowed()),
+            eagle_allowed=bool(get_feature_flags().get('eagle')) and CatalogService(database)._eagle_allowed()),
     ), metadata.get("status_code", 200)
 
 
@@ -115,11 +143,19 @@ def render_source_error(message):
 
 
 def render_catalog_browse(**context):
+    return _render_catalog_surface('browse.html', context)
+
+
+def render_album_detail(**context):
+    return _render_catalog_surface('album_detail.html', context)
+
+
+def _render_catalog_surface(template, context):
     for item in context["payload"]["items"]:
         item["catalog_item"] = True
         item["sources"] = context["query"].sources
     return render_template(
-        "browse.html", browse={"kind": "catalog", "heading": "我的收藏",
+        template, browse={"kind": "catalog", "heading": "我的收藏",
         "description": "選個主題，接著逛自己的文章、影片與圖片。", "links": [],
         "items": context["payload"]["items"], "total": context["payload"]["total_estimate"],
         "next_url": context["next_url"], "previous_url": None},
@@ -141,6 +177,14 @@ def render_media_detail(**context):
     if origin:
         from src.flowinone.catalog.reading_web import media_reader
         context['media_reader']=media_reader(origin)
+        if context['media_kind'] == 'video' and context['media_reader']:
+            from src.flowinone.catalog.browse import CatalogService
+            from src.flowinone.catalog.video_metadata import video_metadata_context
+            from .detail_recommendations import detail_query
+
+            catalog = CatalogService(request_database())
+            item = catalog.get(context['media_reader']['item_id'])
+            context['video_metadata'] = video_metadata_context(catalog, item, detail_query(), targets)
     from .image_viewer import image_viewer_context
     context['image_viewer'] = image_viewer_context(origin, context['media_kind'])
     context.setdefault("title", f"{metadata.get('name') or media.get('name') or '項目詳情'} · Flowinone")
@@ -175,7 +219,7 @@ def safe_browse_return(value):
         return None
     if target.scheme or target.netloc or not target.path.startswith("/"):
         return None
-    allowed = ("/navigator/", "/both/", "/chrome/", "/chrome_youtube/", "/EAGLE_", "/folders/", "/library/")
+    allowed = ("/navigator/", "/albums/", "/both/", "/chrome/", "/chrome_youtube/", "/EAGLE_", "/folders/", "/library/")
     return value if target.path == "/" or target.path == "/search" or target.path.startswith(allowed) else None
 
 

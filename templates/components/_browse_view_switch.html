@@ -1,0 +1,4 @@
+{% if browse['items'] %}<div class="navigator-view-switch" role="group" aria-label="結果檢視方式">
+  <button type="button" data-gallery-view-option="grid" aria-pressed="{{ 'true' if view == 'grid' else 'false' }}">網格</button>
+  <button type="button" data-gallery-view-option="list" aria-pressed="{{ 'true' if view == 'list' else 'false' }}">連續</button>
+</div>{% endif %}

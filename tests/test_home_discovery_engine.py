@@ -111,12 +111,12 @@ def test_relative_dates_are_live_and_validated(discovery_library):
     smart=SmartCollectionService(db)
     entry=smart.save('Recent','h','',{**empty_rules(),'relative_days':30})
     query=CatalogQuery.create(mode='h',target='collection:'+entry.key)
-    assert CatalogService(db).list(query)['total_estimate']==16
+    assert CatalogService(db).list(query)['total_estimate']==12
     with db.write_transaction() as conn:
         conn.execute(text('UPDATE catalog_items SET captured_at=:old,indexed_at=:old WHERE id=:id'),
             {'old':(datetime.now(timezone.utc)-timedelta(days=90)).isoformat(),'id':ids['eagle-3']})
     CatalogService.mark_browse_data_changed(db)
-    assert CatalogService(db).list(query)['total_estimate']==15
+    assert CatalogService(db).list(query)['total_estimate']==11
     with pytest.raises(ValueError):
         smart.validate_rules({**empty_rules(),'relative_days':True})
 

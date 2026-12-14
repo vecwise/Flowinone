@@ -213,9 +213,9 @@ def test_source_change_retains_page_filters_and_invalidates_paging(collection):
         "/navigator/?q=Design&tags=design&sort=title&reverse=1&view=list&shape=square&limit=1&cursor=obsolete&resume_scroll=700&context=old#item-old")
     params = parse_qs(urlsplit(response.location).query)
     assert params["source"] == ["bookmarks"]
-    for name, value in {"q": "Design", "tags": "design", "sort": "title", "reverse": "1", "view": "list", "shape": "square", "limit": "1"}.items():
+    for name, value in {"q": "Design", "tags": "design", "sort": "title", "reverse": "1", "shape": "square", "limit": "1"}.items():
         assert params[name] == [value]
-    assert not ({"cursor", "resume_scroll", "context"} & params.keys())
+    assert not ({"cursor", "resume_scroll", "context", "view"} & params.keys())
     assert not urlsplit(response.location).fragment
     soup = page(client, response.location)
     next_link = soup.select_one(".gallery-pagination a")

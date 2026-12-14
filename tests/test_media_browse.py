@@ -332,9 +332,9 @@ def test_removing_one_chip_keeps_other_filters_and_invalidates_paging(media_app)
     soup = BeautifulSoup(client.get('/navigator/?q=Reference&source=local&tags=design&tags=art&tag_mode=all&type=video&sort=title&limit=1&view=list&shape=square').data, 'html.parser')
     target = soup.select_one('a[aria-label="移除條件：art"]')['href']
     params = parse_qs(urlsplit(target).query)
-    for key, value in [('q', 'Reference'), ('source', 'local'), ('tags', 'design'), ('tag_mode', 'all'), ('type', 'video'), ('sort', 'title'), ('limit', '1'), ('view', 'list'), ('shape', 'square')]:
+    for key, value in [('q', 'Reference'), ('source', 'local'), ('tags', 'design'), ('tag_mode', 'all'), ('type', 'video'), ('sort', 'title'), ('limit', '1'), ('shape', 'square')]:
         assert params[key] == [value]
-    assert 'cursor' not in params
+    assert not {'cursor', 'view'} & params.keys()
     assert BeautifulSoup(client.get(target).data, 'html.parser').select_one('.gallery-card')
 
 

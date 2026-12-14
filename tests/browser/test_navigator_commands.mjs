@@ -22,7 +22,8 @@ test('Escape closes a palette containing search text and restores focus',()=>{
 });
 test('saving applied conditions preserves presentation and excludes unsubmitted text',async()=>{
  const h=setup();await h.form.submit({preventDefault(){}});const url=new URL(h.window.location.href,'http://localhost');
- for(const [key,value] of Object.entries({ui:'workbench',view:'list',shape:'square',names:'hide'}))assert.equal(url.searchParams.get(key),value,key);
+ for(const [key,value] of Object.entries({ui:'workbench',shape:'square',names:'hide'}))assert.equal(url.searchParams.get(key),value,key);
+ assert.equal(url.searchParams.has('view'),false);
  assert.equal(h.getPayload().query.q,'Applied');assert.deepEqual(Array.from(h.getPayload().query.tags),['a','b']);assert.equal(url.pathname,'/navigator/views/saved/');
 });
 test('Escape closes the palette when it is opened above the save dialog',()=>{

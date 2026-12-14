@@ -2,26 +2,45 @@
 
 import hashlib
 import json
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 from sqlalchemy import text
 
 from src.file_handler.eagle_integration import _extract_folder_ids
 from src.flowinone.ordering import natural_sort_key
 
-from .fts import CatalogSearchIndex
-from .query import _json
+from .query import CatalogQuery, _json
+from .query_params import query_pairs
 
 
 def album_source_key(library, folder_id):
     return f"folder:{library}:{folder_id}"
 
 
+def album_content_query(library, folder_id, *, sources=("eagle",), mode="", item_type=""):
+    return CatalogQuery.create(
+        channel="album", album_reading=True, target=f"eagle_folder:{library}:{folder_id}",
+        sources=sources, mode=mode, item_type=item_type, sort="page_order",
+    )
+
+
 def album_content_uri(library, folder_id):
-    return "/navigator/?" + urlencode({
-        "scope": "all", "source": "eagle", "sort": "page_order",
-        "target": f"eagle_folder:{library}:{folder_id}",
-    })
+    return "/navigator/?" + urlencode(query_pairs(album_content_query(library, folder_id)))
+
+
+def album_detail_link(item, query, *, return_to=None):
+    if item.get('is_eagle_album'):
+        pairs = [(key, value) for key, value in parse_qsl(urlsplit(item['launch_uri']).query) if key != 'return_to']
+    else:
+        pairs = query_pairs(CatalogQuery.create(channel='album', mode=query.mode,
+                                               sources=query.sources, archive=query.archive))
+    if return_to and len(return_to) <= 4000:
+        pairs.append(('return_to', return_to))
+    return album_page_path(item['id']) + '?' + urlencode(pairs)
+
+
+def album_page_path(item_id):
+    return f"/albums/{quote(item_id, safe='')}/"
 
 
 def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
@@ -57,7 +76,6 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
         "SELECT source_key,catalog_item_id,metadata_json FROM catalog_origins "
         "WHERE source_kind='eagle' AND source_key LIKE 'folder:%'"
     )).mappings()}
-    index = None
     for folder_id, group in groups.items():
         if not group['count']:
             continue
@@ -84,15 +102,13 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
             continue
         if previous:
             conn.execute(text("DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source='eagle_folder_member'"), {"id": previous["catalog_item_id"]})
-        if index is None:
-            index = CatalogSearchIndex(conn)
         album_id = sync._upsert(
             conn, identity_key=f"eagle-folder:{library}:{folder_id}", source_kind="eagle",
             source_key=source_key, item_type="album", title=title, description=description,
             thumbnail_ref=thumbnail, detail_uri=album_content_uri(library, folder_id),
             tags=[(tag, "eagle_folder_member") for tag in sorted(group["tags"])],
             captured_at=group["captured"], metadata=metadata, prefer=True,
-            seen_at=scan_id, content_fingerprint=fingerprint, search_index=index,
+            seen_at=scan_id, content_fingerprint=fingerprint,
         )
         _members(conn, album_id, group['members'])
     # A completed snapshot may have removed every image from a former album.

@@ -25,7 +25,8 @@ def browse_return() -> str | None:
 
 def detail_query() -> CatalogQuery:
     target = urlsplit(browse_return() or "")
-    args = MultiDict(parse_qsl(target.query)) if target.path.rstrip("/") == "/navigator" else request.args
+    is_catalog = target.path.rstrip("/") == "/navigator" or target.path.startswith("/albums/")
+    args = MultiDict(parse_qsl(target.query)) if is_catalog else request.args
     try:
         query = query_from_params(args)
         return apply_source_preference(replace(query, cursor="", limit=48))

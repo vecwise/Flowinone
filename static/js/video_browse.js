@@ -1,0 +1,124 @@
+(() => {
+  'use strict';
+
+  const gallery = document.querySelector('.video-browse [data-gallery-view]');
+  if (gallery) {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let cover, preview, delay, finish;
+
+    function stop() {
+      clearTimeout(delay);
+      clearTimeout(finish);
+      cover = null;
+      if (preview) {
+        preview.pause();
+        preview.removeAttribute('src');
+        preview.load();
+        preview.remove();
+        preview = null;
+      }
+    }
+
+    function start(target) {
+      if (cover === target || reducedMotion.matches || gallery.dataset.galleryView !== 'grid') return;
+      stop();
+      cover = target;
+      delay = setTimeout(() => {
+        if (!target.isConnected || document.hidden) { stop(); return; }
+        const video = document.createElement('video');
+        video.dataset.videoHover = '';
+        video.muted = true;
+        video.playsInline = true;
+        video.hidden = true;
+        video.tabIndex = -1;
+        video.setAttribute('aria-hidden', 'true');
+        preview = video;
+        target.append(video);
+        video.addEventListener('error', () => { if (preview === video) stop(); });
+        video.addEventListener('loadedmetadata', () => {
+          if (preview !== video) return;
+          if (Number.isFinite(video.duration) && video.duration > 0) {
+            const badge = target.querySelector('[data-video-duration]');
+            if (badge?.hidden) {
+              const seconds = Math.max(1, Math.floor(video.duration));
+              const hours = Math.floor(seconds / 3600);
+              const minutes = Math.floor(seconds / 60) % 60;
+              const tail = String(seconds % 60).padStart(2, '0');
+              badge.textContent = hours ? `${hours}:${String(minutes).padStart(2, '0')}:${tail}` : `${minutes}:${tail}`;
+              badge.hidden = false;
+            }
+            video.currentTime = Math.min(video.duration / 3, Math.max(0, video.duration - 4));
+          }
+          video.play().then(() => {
+            if (preview !== video) return;
+            video.hidden = false;
+            clearTimeout(finish);
+            finish = setTimeout(stop, 4000);
+          }).catch(() => { if (preview === video) stop(); });
+        }, {once: true});
+        finish = setTimeout(stop, 6000);
+        video.src = target.dataset.videoPreviewSrc;
+      }, 350);
+    }
+
+    gallery.addEventListener('pointerover', (event) => {
+      const target = event.target.closest('[data-video-preview-src]');
+      if (event.pointerType === 'mouse' && target && !target.contains(event.relatedTarget)) start(target);
+    });
+    gallery.addEventListener('pointerout', (event) => {
+      if (cover?.contains(event.target) && !cover.contains(event.relatedTarget)) stop();
+    });
+    gallery.addEventListener('focusin', (event) => {
+      if (event.target.matches('[data-video-preview-src]:focus-visible')) start(event.target);
+    });
+    gallery.addEventListener('focusout', (event) => {
+      if (event.target === cover) stop();
+    });
+    gallery.addEventListener('keydown', (event) => { if (event.key === 'Escape') stop(); });
+    gallery.addEventListener('click', stop);
+    window.addEventListener('blur', stop);
+    window.addEventListener('pagehide', stop);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+    reducedMotion.addEventListener('change', stop);
+    new MutationObserver(stop).observe(gallery, {attributes: true, attributeFilter: ['data-gallery-view']});
+  }
+
+  const watch = document.querySelector('[data-video-watch]');
+  if (!watch) return;
+
+  let recorded = false;
+  function recordOpen() {
+    if (recorded) return;
+    recorded = true;
+    void fetch(`/api/catalog/items/${encodeURIComponent(watch.dataset.videoWatch)}/events`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({event_type: 'open'}),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  watch.querySelectorAll('[data-original-video]').forEach((link) => link.addEventListener('click', recordOpen));
+  const embed = watch.querySelector('[data-video-embed]');
+  embed?.addEventListener('click', () => {
+    recordOpen();
+    const frame = document.createElement('iframe');
+    frame.title = embed.dataset.title;
+    frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    frame.allowFullscreen = true;
+    frame.tabIndex = 0;
+    frame.src = embed.dataset.videoEmbed + '?autoplay=1';
+    const stage = embed.parentElement;
+    stage.replaceChildren(frame);
+    frame.focus();
+  });
+  if (embed) embed.disabled = false;
+
+  const watchVideo = watch.querySelector('.video-watch-stage > video');
+  watchVideo?.addEventListener('play', recordOpen, {once: true});
+  watchVideo?.addEventListener('error', () => {
+    const status = document.querySelector('.video-watch-page [data-reading-status]');
+    if (status) status.textContent = '影片無法播放。請確認來源檔案仍可使用，或重新整理重試。';
+  });
+})();

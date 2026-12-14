@@ -18,6 +18,108 @@ from src.flowinone.resource_library.models import utc_now_text
 from .tag_rules import classify_tags, description_tags
 
 PARSER_VERSION = "4"
+EAGLE_REFRESH_PREFIX = "eagle-refresh:"
+EAGLE_REFRESH_NOTE_PREFIX = "eagle-refresh-404:"
+EAGLE_VIDEO_FIELDS = {
+    "uploader_name": ("發布者名稱", "multi", []),
+    "uploader_account": ("發布者 ID 或帳號", "multi", []),
+    "participation": ("參與形式", "select", ["單人", "雙人", "多人"]),
+    "activity": ("行為標籤", "multi", []),
+}
+
+
+def eagle_refresh_data(description):
+    if '"fieldCoverage"' not in description:
+        return None
+    try:
+        data = json.loads(description).get("metadata")
+    except (ValueError, AttributeError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("fieldCoverage"), dict) else None
+
+
+def import_eagle_refresh(conn, item_id, *, source, description, url, data, refresh_index=True):
+    """Record the refresh separately and merge only confirmed values."""
+    coverage = data["fieldCoverage"]
+    missing = data.get("sourceStatus") == "http_404"
+    if missing:
+        source = EAGLE_REFRESH_NOTE_PREFIX + source.removeprefix(EAGLE_REFRESH_PREFIX)
+    fields = {field["key"]: field for field in definitions(conn)}
+    now = utc_now_text()
+    conn.execute(text("""INSERT INTO catalog_metadata_inputs VALUES(:id,:source,:url,:raw,:version,'{}')
+        ON CONFLICT(catalog_item_id,source) DO UPDATE SET original_url=excluded.original_url,
+        raw_description=excluded.raw_description,parser_version=excluded.parser_version"""),
+        dict(id=item_id, source=source, url=url, raw=description, version=PARSER_VERSION))
+    if missing or coverage.get("version") != 1:
+        return
+    statuses, values = coverage.get("statuses"), coverage.get("values")
+    if not isinstance(statuses, dict) or not isinstance(values, dict):
+        return
+    for key in (*EAGLE_VIDEO_FIELDS, "people", "country", "topics", "censorship", "tags"):
+        if statuses.get(key) != "found":
+            continue
+        value = values.get(key)
+        if key == "tags":
+            if isinstance(value, list):
+                if _add_eagle_refresh_tags(conn, item_id, value, now) and refresh_index:
+                    _refresh_tag_indexes(conn, item_id)
+            continue
+        if key == "uploader_account":
+            if not isinstance(value, dict) or not all(
+                isinstance(value.get(part), str) and value[part].strip() for part in ("kind", "value")
+            ):
+                continue
+            try:
+                value = [f"{domain_name(url)}:{value['kind'].strip()}:{value['value'].strip()}"]
+            except ValueError:
+                continue
+        if not isinstance(value, list):
+            continue
+        field = fields.get(key)
+        if field is None:
+            if key not in EAGLE_VIDEO_FIELDS:
+                continue
+            label, kind, options = EAGLE_VIDEO_FIELDS[key]
+            field = dict(label=label, kind=kind, options=options)
+        try:
+            incoming = clean_values(field, value)
+        except ValueError:
+            continue
+        if not incoming:
+            continue
+        if key not in fields:
+            conn.execute(text("INSERT OR IGNORE INTO catalog_fields VALUES(:key,:label,:kind,:options)"),
+                         dict(key=key, label=field["label"], kind=field["kind"], options=dumps(field["options"])))
+        current = list(conn.execute(text("""SELECT source,values_json FROM catalog_field_values
+            WHERE catalog_item_id=:id AND field_key=:key"""), dict(id=item_id, key=key)).mappings())
+        previous = [v for row in current if row["source"] == source for v in json.loads(row["values_json"])]
+        if field["kind"] != "multi" and any(
+            row["source"] == "user" or json.loads(row["values_json"]) for row in current
+        ):
+            continue
+        combined = list(dict.fromkeys(previous + incoming))
+        if combined and combined != previous:
+            conn.execute(text("""INSERT INTO catalog_field_values VALUES(:id,:key,:source,:values,:now)
+                ON CONFLICT(catalog_item_id,field_key,source) DO UPDATE SET values_json=excluded.values_json,
+                updated_at=excluded.updated_at"""), dict(id=item_id, key=key, source=source, values=dumps(combined), now=now))
+
+
+def _add_eagle_refresh_tags(conn, item_id, values, now):
+    from .query import _normalize_tag
+    from src.flowinone.resource_library.models import new_id
+
+    changed = False
+    for name in values:
+        if not isinstance(name, str) or not (name := name.strip()) or len(name) > 160:
+            continue
+        normalized = _normalize_tag(name)
+        conn.execute(text("INSERT OR IGNORE INTO catalog_tags VALUES(:id,:name,:normalized,:now)"),
+                     dict(id=new_id(), name=name, normalized=normalized, now=now))
+        inserted = conn.execute(text("""INSERT OR IGNORE INTO catalog_item_tags
+            SELECT :item,id,'eagle-refresh',NULL,:now FROM catalog_tags WHERE normalized_name=:normalized"""),
+            dict(item=item_id, normalized=normalized, now=now))
+        changed |= bool(inserted.rowcount)
+    return changed
 
 
 def dumps(value):
@@ -175,6 +277,15 @@ def parse_description(conn, description, url):
 
 
 def import_metadata(conn, item_id, *, source, description, url='', tags=None):
+    if source.startswith(EAGLE_REFRESH_NOTE_PREFIX):
+        return
+    if source.startswith(("eagle:", EAGLE_REFRESH_PREFIX)):
+        data = eagle_refresh_data(description)
+        if data is not None:
+            refresh = source if source.startswith(EAGLE_REFRESH_PREFIX) else EAGLE_REFRESH_PREFIX + source.removeprefix("eagle:")
+            return import_eagle_refresh(conn, item_id, source=refresh, description=description, url=url, data=data)
+        if source.startswith(EAGLE_REFRESH_PREFIX):
+            return
     parsed, unknown = parse_description(conn, description, url)
     if source.startswith('eagle:'):
         if tags is None:
@@ -339,16 +450,22 @@ def country_filter_mode(value, attributes=()):
     return 'all' if value == 'all' else 'any'
 
 
-def filter_sql(attributes, scope='effective', country_mode=None):
+def filter_sql(attributes, scope='effective', country_mode=None, *, choice=None, item='i.id'):
     """Bound predicates match the same precedence used by describe_many."""
     clauses, countries, params = [], [], {}
     attributes = parse_attributes(attributes)
     country_mode = country_filter_mode(country_mode, attributes)
+    fields = []
     for number, attribute in enumerate(attributes):
         key, value = attribute.split('=', 1)
         prefix = f'classification_{number}'
         params[prefix + '_key'], params[prefix + '_value'] = key, value
-        fk, fv = ':' + prefix + '_key', ':' + prefix + '_value'
+        fields.append((key, ':' + prefix + '_key', ':' + prefix + '_value'))
+    if choice:
+        key, value_expression = choice
+        params['classification_choice_key'] = key
+        fields.append((key, ':classification_choice_key', value_expression))
+    for key, fk, fv in fields:
 
         def resolved(item):
             return f'''SELECT v.values_json FROM catalog_field_values v
@@ -368,21 +485,21 @@ def filter_sql(attributes, scope='effective', country_mode=None):
             WHERE a.is_deleted=0 AND child.is_deleted=0
             AND EXISTS(SELECT 1 FROM catalog_origins ao WHERE ao.catalog_item_id=a.id AND ao.source_kind='eagle' AND ao.stale=0)
             AND EXISTS(SELECT 1 FROM catalog_origins co WHERE co.catalog_item_id=child.id AND co.source_kind='eagle' AND co.stale=0)'''
-        children = f'FROM catalog_album_members m {active} AND m.album_id=i.id'
+        children = f'FROM catalog_album_members m {active} AND m.album_id={item}'
         if scope == 'members':
             clause = direct('m.member_id')
         else:
-            own_exists = f'EXISTS(SELECT 1 FROM catalog_field_values WHERE catalog_item_id=i.id AND field_key={fk})'
+            own_exists = f'EXISTS(SELECT 1 FROM catalog_field_values WHERE catalog_item_id={item} AND field_key={fk})'
             common = f'(EXISTS(SELECT 1 {children}) AND NOT EXISTS(SELECT 1 {children} AND NOT {direct("m.member_id")}))'
-            parents = f'FROM catalog_album_members m {active} AND m.member_id=i.id'
+            parents = f'FROM catalog_album_members m {active} AND m.member_id={item}'
             # A scalar inherited from disagreeing albums is mixed, not a match.
             inherited = f'''(EXISTS(SELECT 1 {parents} AND {direct('m.album_id')})
                 AND ((SELECT kind FROM catalog_fields WHERE key={fk})='multi' OR
                 (SELECT COUNT(DISTINCT j.value) FROM catalog_album_members m
                 JOIN catalog_field_values v ON v.catalog_item_id=m.album_id JOIN json_each(v.values_json) j
-                {active} AND m.member_id=i.id AND v.field_key={fk}
+                {active} AND m.member_id={item} AND v.field_key={fk}
                 AND (v.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values u WHERE u.catalog_item_id=a.id AND u.field_key={fk} AND u.source='user')))<=1))'''
-            clause = f'({direct("i.id")} OR (NOT {own_exists} AND ({common} OR {inherited})))'
+            clause = f'({direct(item)} OR (NOT {own_exists} AND ({common} OR {inherited})))'
         (countries if key == 'country' else clauses).append(clause)
     if countries and scope == 'members' and country_mode == 'all':
         # Each country may belong to a different direct member of this album.
@@ -527,7 +644,7 @@ class ClassificationService:
         _refresh_tag_indexes(conn, item_id)
 
 
-def _refresh_tag_indexes(conn, item_id):
+def _refresh_tag_indexes(conn, item_id, *, find_document=None):
     from .fts import CatalogSearchIndex
     parents = list(conn.execute(text('SELECT album_id FROM catalog_album_members WHERE member_id=:id'), {'id': item_id}).scalars())
     for album in parents:
@@ -536,9 +653,11 @@ def _refresh_tag_indexes(conn, item_id):
             SELECT :id,it.tag_id,'eagle_folder_member',NULL,:now FROM catalog_album_members m
             JOIN catalog_items i ON i.id=m.member_id JOIN catalog_item_tags it ON it.catalog_item_id=i.id
             WHERE m.album_id=:id AND i.is_deleted=0 AND it.source!='eagle_folder_member' '''), {'id': album, 'now': utc_now_text()})
-    index = CatalogSearchIndex(conn, {item_id, *parents})
+    index = CatalogSearchIndex(conn)
+    find_document = find_document or index.get
     for target in [item_id, *parents]:
-        previous = index.get(target)
+        previous = find_document(target)
         if previous:
             tags = ' '.join(conn.execute(text('SELECT DISTINCT t.name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=:id'), {'id': target}).scalars())
-            index.replace(target, title=previous['title'], description=previous['description'], tags=tags, extracted_text=previous['extracted_text'])
+            index.replace(target, previous=previous, title=previous['title'], description=previous['description'],
+                          tags=tags, extracted_text=previous['extracted_text'])

@@ -10,14 +10,16 @@
     <label class="sr-only" for="navigator-command-input">篩選快速開啟選項</label>
     <input id="navigator-command-input" class="navigator-command-input" data-command-palette-input type="search" placeholder="搜尋動作或常用條件" autocomplete="off">
     <div class="navigator-command-list" data-command-palette-list aria-label="快速開啟選項">
-      <button type="button" class="navigator-command-item" data-command-item data-command-action="focus-search">搜尋目前範圍</button>
-      <a class="navigator-command-item" data-command-item href="{{ url_for('catalog.navigator_page', scope='all', channel=query.channel or none) }}">{{ '查看全部' ~ browse_channel_label if query.channel else '查看全部收藏' }}</a>
+      <button type="button" class="navigator-command-item" data-command-item data-command-action="focus-search">{{ '搜尋漫畫／圖集' if query.album_reading else '搜尋目前範圍' }}</button>
+      <a class="navigator-command-item" data-command-item href="{{ (album_detail.search_url|ui_href) if album_detail else url_for('catalog.navigator_page', scope='all', channel=query.channel or none) }}">{{ '查看全部' ~ browse_channel_label if query.channel else '查看全部收藏' }}</a>
+      {% if not query.album_reading %}
       <a class="navigator-command-item" data-command-item href="{{ quick_filter_urls.favorites }}">查看我的最愛</a>
       <a class="navigator-command-item" data-command-item href="{{ quick_filter_urls.unviewed }}">查看尚未瀏覽</a>
       <a class="navigator-command-item" data-command-item href="{{ random_url }}">隨機探索</a>
       {% for saved in saved_searches %}
       <a class="navigator-command-item" data-command-item href="{{ saved.url }}">{{ saved.label }} <small>{{ saved.summary }}</small></a>
       {% endfor %}
+      {% endif %}
     </div>
     <p class="navigator-command-empty" data-command-palette-empty hidden>找不到相符的動作或常用條件。</p>
     <p class="navigator-command-hint"><kbd>⌘ K</kbd> 開啟 · <kbd>Esc</kbd> 關閉</p>
@@ -91,8 +93,10 @@
     cleanUrl.searchParams.delete('resume_scroll');
     history.replaceState(history.state, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
   }
-  if (target) requestAnimationFrame(() => target.scrollIntoView({block: 'center'}));
-  else if (restoredScroll) requestAnimationFrame(() => window.scrollTo({top: Number(restoredScroll), behavior: 'instant'}));
+  if (!history.state?.albumMetadataReturn) {
+    if (target) requestAnimationFrame(() => target.scrollIntoView({block: 'center'}));
+    else if (restoredScroll) requestAnimationFrame(() => window.scrollTo({top: Number(restoredScroll), behavior: 'instant'}));
+  }
   let browseSession = sessionStorage.getItem(sessionKey);
   let pendingSave = Promise.resolve();
   const saveSession = (payload) => {

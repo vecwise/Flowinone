@@ -9,6 +9,10 @@ def channel_for_url(value):
     target = urlsplit(value or '')
     if target.scheme or target.netloc:
         return ''
+    if target.path.startswith('/watch/'):
+        return 'video'
+    if target.path.startswith('/albums/'):
+        return 'album'
     if target.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/')) or (
             target.path.startswith('/resources/') and target.path != '/resources/'):
         from .ui import safe_browse_return

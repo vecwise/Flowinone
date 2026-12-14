@@ -1,23 +1,31 @@
+{% macro presentation_fields() %}
+  <input type="hidden" name="resume_scroll" value="0">
+  <input type="hidden" name="shape" value="{{ request.args.get('shape', 'auto') }}" data-shape-input>
+  <input type="hidden" name="names" value="{{ request.args.get('names', 'auto') }}">
+{% endmacro %}
+{% set search_channel_label = browse_channels.get(query.channel, '') %}
 <div class="catalog-toolbar">
   <div class="workbench-search-home" data-workbench-search-home></div>
-  <form id="navigator-query" class="gallery-query navigator-query" method="get" role="search" aria-label="收藏搜尋與篩選">
+  <form id="navigator-query" class="gallery-query navigator-query" method="get" {% if query.album_reading %}action="{{ url_for('catalog.navigator_page') }}"{% endif %} role="search" aria-label="{{ '搜尋漫畫／圖集' if query.album_reading else '收藏搜尋與篩選' }}">
     {% for key, value in search_fields %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-    <input type="hidden" name="resume_scroll" value="0">
-    <input type="hidden" name="view" value="{{ 'list' if view == 'list' else '' }}">
-    <input type="hidden" name="shape" value="{{ request.args.get('shape', 'auto') }}" data-shape-input>
-    {% if current_context and current_context.named %}<input type="hidden" name="context" value="{{ request.args.get('context') }}">{% endif %}
-    {% if album_return_url %}<input type="hidden" name="return_to" value="{{ album_return_url }}">{% endif %}
+    {{ presentation_fields() }}
+    {% if not query.album_reading %}
+      {% if current_context and current_context.named %}<input type="hidden" name="context" value="{{ request.args.get('context') }}">{% endif %}
+      {% if album_return_url %}<input type="hidden" name="return_to" value="{{ album_return_url }}">{% endif %}
+    {% endif %}
     {% if collection %}<label class="collection-search-label" for="navigator-q">集合內搜尋</label>{% endif %}
     <div class="gallery-search-field">
       <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
-      {% if not collection %}<label class="sr-only" for="navigator-q">{{ '搜尋這本圖集' if query.album_reading else '搜尋' ~ browse_channel_label if query.channel else '搜尋目前收藏' }}</label>{% endif %}
-      <input id="navigator-q"{% if collection %} aria-describedby="collection-heading"{% endif %} type="search" name="q" value="{{ query.q }}" placeholder="{{ '搜尋這本圖集內的標題、標籤或內容' if query.album_reading else '搜尋' ~ browse_channel_label ~ '標題、標籤或內容' if query.channel else '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋標題、標籤或收藏內容' }}" autocomplete="off">
+      {% if not collection %}<label class="sr-only" for="navigator-q">{{ '搜尋' ~ search_channel_label if search_channel_label else '搜尋目前收藏' }}</label>{% endif %}
+      <input id="navigator-q"{% if collection %} aria-describedby="collection-heading"{% endif %} type="search" name="q" value="{{ '' if query.album_reading else query.q }}" placeholder="{{ '搜尋' ~ search_channel_label ~ '標題、標籤或內容' if search_channel_label else '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋標題、標籤或收藏內容' }}" autocomplete="off">
     </div>
     <button class="action-button primary" type="submit">搜尋</button>
     {% if not collection and not query.channel %}{% include 'components/_catalog_media_select.html' %}{% endif %}
   </form>
+  {% if not query.album_reading %}
   {% if not collection %}<div class="workbench-media-slot" data-workbench-media-slot></div>{% endif %}
-  {% if not collection and capture_collection_url %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
+  {% if not collection and capture_collection_url and query.channel != 'video' %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
   {% if not collection %}{% include 'components/_catalog_advanced_filters.html' %}{% endif %}
-  {% if not query.album_reading %}{% include 'components/_catalog_topics.html' %}{% endif %}
+  {% include 'components/_catalog_topics.html' %}
+  {% endif %}
 </div>

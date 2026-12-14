@@ -1,0 +1,152 @@
+{% extends "base_template.html" %}
+{% block custom_style %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/collection_inventory.css') }}">
+{% endblock %}
+{% block surface_style %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/album_detail.css') }}">
+{% endblock %}
+{% block page_content %}
+<main id="main-content" class="container gallery-page album-page{% if not album_detail.external %} navigator-page{% endif %}"
+      data-page-family="album" data-album-detail data-album-search-url="{{ album_detail.search_url|ui_href }}"
+      {% if not album_detail.external %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
+  <nav class="album-page-links" aria-label="圖集導覽">
+    <a class="detail-back" data-album-return href="{{ album_detail.back|ui_href }}">← 返回列表</a>
+    {% if album_detail.related or album_detail.related_sections or album_detail.next_card %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
+  </nav>
+  <header class="album-heading">
+    <h1 id="album-title">{{ album_detail.item.title }}</h1>
+    {% if not album_detail.external %}
+    {% with album_return_url=album_detail.back %}{% include 'components/_reading_controls.html' %}{% endwith %}
+    {% endif %}
+    <div class="album-work-info">
+      {% if album_detail.metadata %}
+      <details class="album-info" open>
+        <summary>作品資料</summary>
+        <dl class="album-metadata">
+          {% for row in album_detail.metadata %}
+          <div>
+            <dt>{{ row.label }}</dt>
+            <dd>{% for value, href, partial in row.links %}
+              <a href="{{ href|ui_href }}" class="catalog-filter-chip" data-ui-fixed>{{ value }}{% if partial %} <small>部分頁面</small>{% endif %}</a>
+            {% endfor %}</dd>
+          </div>
+          {% endfor %}
+        </dl>
+      </details>
+      {% endif %}
+      {% with item=album_detail.item %}{% include 'components/_classification_editor.html' %}{% endwith %}
+    </div>
+  </header>
+  {% if album_detail.external %}
+  <section class="album-external" aria-label="圖集來源">
+    {% if album_detail.item.thumbnail_ref %}<img src="{{ album_detail.item.thumbnail_ref }}" alt="">{% endif %}
+    {% if album_detail.item.original_uri %}
+    <a class="action-button primary" href="{{ album_detail.item.original_uri }}" target="_blank" rel="noopener noreferrer">開啟原站</a>
+    {% elif album_detail.item.launch_uri %}
+    <a class="action-button primary" href="{{ album_detail.item.launch_uri }}">開啟來源</a>
+    {% endif %}
+  </section>
+  {% else %}
+  <section class="browse-results album-reading" aria-labelledby="navigator-results-heading">
+    {% for message in get_flashed_messages(category_filter=['catalog']) %}<p class="catalog-metrics-note" role="status">{{ message }}</p>{% endfor %}
+    {% if request.endpoint == 'catalog.navigator_page' %}{% include 'components/_catalog_filters.html' %}{% endif %}
+    <div class="gallery-results-heading">
+      <h2 id="navigator-results-heading">{{ browse.total }} 個項目</h2>
+      <div class="browse-display-controls">
+        {% include 'components/_gallery_columns.html' %}
+        {% include 'components/_browse_view_switch.html' %}
+        {% include 'components/_catalog_result_options.html' %}
+      </div>
+    </div>
+    {% if filter_chips and not (filter_chips|length == 1 and query.item_type == 'image' and request.args.get('resume_page')) %}
+    <a class="catalog-clear" href="{{ reset_url|ui_href }}">查看整本圖集</a>
+    {% endif %}
+    {% include 'components/_browse_grid.html' %}
+    {% if not browse['items'] %}<section class="gallery-empty"><h3>目前沒有可顯示的頁面</h3></section>{% endif %}
+    <p data-browse-empty hidden role="status">這批項目沒有符合的結果。</p>
+    {% include 'components/_browse_pagination.html' %}
+  </section>
+  {% endif %}
+  <section class="album-related" aria-labelledby="album-related-heading">
+    <h2 id="album-related-heading" tabindex="-1">接著看</h2>
+    {% macro cards(items, grouped=false) %}
+    <ul class="album-related-grid">
+      {% for book in items %}
+      <li><a href="{{ book.album_detail_uri|ui_href }}" class="album-recommendation" data-related-album="{{ book.id }}"{% if book.continue_collection %} data-reading-next{% endif %}>
+        <span class="album-recommendation-cover">
+          {% if book.thumbnail_ref and not book.thumbnail_is_fallback %}
+          <img src="{{ book.thumbnail_ref }}" alt="" width="300" height="400" loading="lazy" decoding="async">
+          {% else %}
+          <img src="{{ url_for('static', filename='default_thumbnail.svg') }}" alt="" width="300" height="400" loading="lazy" decoding="async">
+          {% endif %}
+        </span>
+        <strong>{{ book.title }}</strong>
+        <small{% if grouped %} class="sr-only"{% endif %}>{{ book.recommendation_reason }}</small>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endmacro %}
+    {% if album_detail.next_card %}
+      <p class="album-next-book"><a href="{{ album_detail.next_card.album_detail_uri|ui_href }}" data-reading-next>同主題下一本 · {{ album_detail.next_card.title }}</a></p>
+    {% endif %}
+    {% for section in album_detail.related_sections %}
+    <section class="album-related-section" data-related-section="{{ section.key }}" aria-labelledby="album-related-{{ section.key }}">
+      <h3 id="album-related-{{ section.key }}">{{ section.label }}</h3>
+      {% for group in section.groups %}
+      <div class="album-related-group">
+        <div class="album-related-group-heading">
+          <h4>{{ group.name }}</h4>
+          <a href="{{ group.url|ui_href }}" data-ui-fixed aria-label="查看全部 · {{ group.name }}">查看全部</a>
+        </div>
+        {{ cards(group.cards, true) }}
+      </div>
+      {% endfor %}
+    </section>
+    {% endfor %}
+    {% if album_detail.related %}
+      {% set leading = 0 if album_detail.related_sections else 5 %}
+      {% if leading %}{{ cards(album_detail.related[:leading]) }}{% endif %}
+      {% if album_detail.related|length > leading %}
+      <details class="album-more-related">
+        <summary>更多推薦</summary>
+        {{ cards(album_detail.related[leading:]) }}
+      </details>
+      {% endif %}
+    {% elif not album_detail.related_sections and not album_detail.next_card %}
+      <p>目前範圍內沒有相似圖集。</p>
+    {% endif %}
+  </section>
+</main>
+{% if album_detail.metadata %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
+{% if not album_detail.external %}
+<dialog class="album-image-dialog" data-album-image-dialog
+        data-sequence-url="{{ album_image_sequence_url }}"
+        data-focus-url="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_detail.back)|ui_href if album_reader else '' }}"
+        data-image-url="{{ url_for('catalog.catalog_image_content', item_id='IMAGE_ID', source='eagle', mode=query.mode) }}"
+        aria-label="圖集圖片">
+  <div class="album-image-toolbar">
+    <span data-album-image-position aria-live="polite"></span>
+    <button type="button" class="action-button" data-album-image-close autofocus>關閉</button>
+  </div>
+  <div class="album-image-stage">
+    <button type="button" class="action-button" data-album-image-step="-1" aria-label="上一張" aria-keyshortcuts="ArrowLeft">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <div class="album-image-frame" data-album-image-frame><p role="status" data-album-image-status hidden></p></div>
+    <button type="button" class="action-button" data-album-image-step="1" aria-label="下一張" aria-keyshortcuts="ArrowRight">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+</dialog>
+{% include 'components/_catalog_extras.html' %}
+<script src="{{ url_for('static', filename='js/gallery_columns.js') }}"></script>
+<script src="{{ url_for('static', filename='js/browse_controls.js') }}"></script>
+<script src="{{ url_for('static', filename='js/browse_presentation.js') }}"></script>
+<script src="{{ url_for('static', filename='js/browse_thumbnails.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gallery_media.js') }}"></script>
+<script src="{{ url_for('static', filename='js/album_image_dialog.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('static', filename='js/classification_editor.js') }}"></script>
+{% endblock %}

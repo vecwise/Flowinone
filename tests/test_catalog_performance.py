@@ -148,11 +148,11 @@ def test_bookmark_projection_1000_item_baseline(monkeypatch, tmp_path):
         lambda *_args, **_kwargs: SimpleNamespace(route=None, sub_type=None),
     )
 
-    scans = []
+    fts_reads = []
 
     def capture(_conn, _cursor, statement, _parameters, _context, _many):
-        if "FROM catalog_fts" in statement:
-            scans.append(statement)
+        if statement.lstrip().startswith("SELECT") and "catalog_fts" in statement:
+            fts_reads.append(statement)
 
     event.listen(database.engine, "before_cursor_execute", capture)
     started = time.perf_counter()
@@ -166,5 +166,6 @@ def test_bookmark_projection_1000_item_baseline(monkeypatch, tmp_path):
     assert result["bookmarks"]["status"] == "complete"
     assert result["bookmarks"]["count"] == 1_000
     assert CatalogService(database).count() == 1_000
-    assert len(scans) == 1, "bulk projection must not scan the 75k-row FTS table per item"
+    assert len(fts_reads) == 1_000
+    assert all("doc.rowid = ref.fts_rowid" in sql for sql in fts_reads)
     assert elapsed < 10, "bulk writer risks exhausting the other process's SQLite busy timeout"

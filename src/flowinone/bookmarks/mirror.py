@@ -80,7 +80,7 @@ def _remove_unreferenced(conn, catalog_ids, resource_ids):
             continue
         if conn.execute(text("SELECT 1 FROM catalog_origins WHERE catalog_item_id=:id AND stale=0 LIMIT 1"), {'id':cid}).scalar():
             continue
-        conn.execute(text("DELETE FROM catalog_fts WHERE catalog_item_id=:id"), {'id':cid})
+        CatalogSearchIndex(conn).delete(cid)
         conn.execute(text("DELETE FROM catalog_items WHERE id=:id"), {'id':cid})
         deleted_catalog.append(cid)
     return deleted_catalog, deleted_resources
@@ -118,7 +118,7 @@ def _refresh_titles_tags(conn, bindings, records, now):
     grouped = defaultdict(list)
     for b in bindings:
         grouped[(b['catalog_item_id'],b['resource_id'])].append(by_guid[b['guid']])
-    search_index = CatalogSearchIndex(conn, {cid for cid, _rid in grouped})
+    search_index = CatalogSearchIndex(conn)
     resource_ids = {rid for _cid, rid in grouped}
     resource_fts = {
         row['resource_id']: dict(row)
@@ -163,7 +163,7 @@ def _refresh_titles_tags(conn, bindings, records, now):
         item = conn.execute(text("SELECT title,description FROM catalog_items WHERE id=:id"), {'id':cid}).mappings().one()
         names = conn.execute(text("SELECT t.name FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id WHERE it.catalog_item_id=:id"), {'id':cid}).scalars().all()
         old_fts = search_index.get(cid)
-        search_index.replace(cid, title=item['title'], description=item['description'],
+        search_index.replace(cid, previous=old_fts, title=item['title'], description=item['description'],
                              tags=' '.join(names), extracted_text=(old_fts or {}).get('extracted_text'))
 
 

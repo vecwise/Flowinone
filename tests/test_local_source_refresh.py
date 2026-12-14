@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from bs4 import BeautifulSoup
+from sqlalchemy import text
 
 from run import create_app
 from src.file_handler import item_db
@@ -72,3 +73,82 @@ def test_failed_scan_never_projects_partial_index(local_source, monkeypatch):
     assert result['local']['status'] == 'failed'
     assert result['local']['index']['seen'] == 1
     assert result['local']['error'] == 'read error'
+
+
+def test_incremental_directory_rename_and_removal_only_walk_affected_subtree(local_source, monkeypatch):
+    _, db, root = local_source
+    original = root / "#old"
+    sibling = root / "#old-ish"
+    for directory, name in ((original, "photo.jpg"), (sibling, "sibling.jpg")):
+        (directory / "#nested").mkdir(parents=True)
+        (directory / "#nested" / name).touch()
+    service = CatalogSyncService(db)
+    service.refresh_sources(["local"], refresh_local_index=True)
+    renamed = original.rename(root / "#moved")
+    walked = []
+    original_walk = item_db.iter_tagged_items
+
+    def scoped_walk(base, *, subtree=None):
+        assert subtree is not None
+        walked.append(Path(subtree))
+        yield from original_walk(base, subtree=subtree)
+
+    monkeypatch.setattr(item_db, "iter_tagged_items", scoped_walk)
+
+    def sync(paths):
+        return service.refresh_sources(
+            ["local"], refresh_local_index=True, local_delta={"root": str(root), "paths": paths},
+        )["local"]
+
+    renamed_result = sync({"#old": True, "#moved": True, "#moved/#nested/photo.jpg": False})
+    assert renamed_result["status"] == "complete"
+    assert renamed_result["index"]["inserted"] == renamed_result["index"]["removed"] == 1
+    assert walked == [renamed]
+    with db.engine.connect() as conn:
+        paths = list(conn.execute(text("""
+            SELECT source_path FROM catalog_origins WHERE source_kind='local' AND stale=0 ORDER BY source_path
+        """)).scalars())
+    assert paths == ["#moved/#nested/photo.jpg", "#old-ish/#nested/sibling.jpg", "new.png"]
+    (renamed / "#nested" / "photo.jpg").unlink()
+    (renamed / "#nested").rmdir()
+    renamed.rmdir()
+    assert sync({"#moved": True})["index"]["removed"] == 1
+    assert walked == [renamed]
+    assert [item["title"] for item in CatalogService(db).list(
+        CatalogQuery.create(sources=["local"], q="photo")
+    )["items"]] == []
+
+
+def test_incremental_deletion_can_retry_after_item_index_committed(local_source, monkeypatch):
+    _, db, root = local_source
+    service = CatalogSyncService(db)
+    service.refresh_sources(["local"], refresh_local_index=True)
+    (root / "new.png").unlink()
+    arguments = {"refresh_local_index": True, "local_delta": {"root": str(root), "paths": {"new.png": False}}}
+    project = service._sync_local_rows
+
+    def transient_failure(*_args):
+        raise RuntimeError("Catalog transaction failed")
+
+    monkeypatch.setattr(service, "_sync_local_rows", transient_failure)
+    assert service.refresh_sources(["local"], **arguments)["local"]["status"] == "failed"
+    assert item_db.fetch_items()["items"] == []
+    monkeypatch.setattr(service, "_sync_local_rows", project)
+    result = service.refresh_sources(["local"], **arguments)["local"]
+    assert result["status"] == "complete" and result["count"] == 0
+    assert not CatalogService(db).list(CatalogQuery.create(sources=["local"], q="new"))["items"]
+
+
+def test_incremental_case_only_rename_retires_old_spelling(local_source):
+    _, db, root = local_source
+    service = CatalogSyncService(db)
+    service.refresh_sources(["local"], refresh_local_index=True)
+    (root / "new.png").rename(root / "New.png")
+    delta = {"root": str(root), "paths": {"new.png": False, "New.png": False}}
+    assert service.refresh_sources(
+        ["local"], refresh_local_index=True, local_delta=delta,
+    )["local"]["status"] == "complete"
+    assert [row["relative_path"] for row in item_db.fetch_items()["items"]] == ["New.png"]
+    with db.engine.connect() as conn:
+        paths = conn.execute(text("SELECT source_path FROM catalog_origins WHERE source_kind='local' AND stale=0")).scalars().all()
+    assert paths == ["New.png"]

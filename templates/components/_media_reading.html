@@ -36,6 +36,8 @@
     </div>
     <div class="media-reading-facts">{% for value in [metadata.ext|upper if metadata.ext else none, media.size_display, media.modified_time] %}{% if value %}<span>{{ value }}</span>{% endif %}{% endfor %}</div>
     {% if detail.description %}<p class="media-reading-description">{{ detail.description }}</p>{% endif %}
+    {% if video_metadata %}{% include 'components/_video_metadata.html' %}
+    {% else %}
     {% for kind, label in [('tag', '標籤'), ('person', '人物'), ('eagle_folder', '資料夾')] %}
     {% set entries = detail.browse_targets|selectattr('kind', 'equalto', kind)|list %}
     {% if entries %}<div class="media-reading-group navigator-browse-group" aria-label="{{ label }}"><h2>{{ label }}</h2><div class="gallery-tags">{% for entry in entries %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% endfor %}</div></div>{% endif %}
@@ -45,6 +47,7 @@
     {% endif %}
     {% if not browse_channel and not detail.browse_targets|selectattr('kind', 'equalto', 'eagle_folder')|list and metadata.folders %}
     <div class="media-reading-group"><h2>資料夾</h2><div class="gallery-tags">{% for folder in metadata.folders %}<a href="{{ folder.url }}">{{ folder.name }}</a>{% endfor %}</div></div>
+    {% endif %}
     {% endif %}
     <details class="media-reading-metadata"><summary>檔案資訊與位置</summary>{% include 'components/_metadata_panel.html' %}</details>
   </section>

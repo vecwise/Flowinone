@@ -15,6 +15,9 @@ from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle
 from src.flowinone.resource_library.database import backup_database
 from src.flowinone.resource_library.models import utc_now_text
 
+from .classification import EAGLE_REFRESH_NOTE_PREFIX, EAGLE_REFRESH_PREFIX
+from .fts import CatalogSearchIndex
+
 COMPONENT = "eagle_primary_library"
 
 
@@ -203,25 +206,27 @@ class EagleLibraryService:
                         "SELECT tag_id FROM catalog_item_tags WHERE catalog_item_id=:id"
                     ), {"id": item}).scalars())
                     conn.execute(text("DELETE FROM catalog_origins WHERE id=:id"), {"id": row["id"]})
-                    conn.execute(text("DELETE FROM catalog_field_values WHERE catalog_item_id=:id AND source=:source"), {'id': item, 'source': 'eagle:' + row['source_key']})
-                    conn.execute(text("DELETE FROM catalog_metadata_inputs WHERE catalog_item_id=:id AND source=:source"), {'id': item, 'source': 'eagle:' + row['source_key']})
+                    key = row['source_key']
+                    sources = {'id': item, 'original': 'eagle:' + key, 'refresh': EAGLE_REFRESH_PREFIX + key,
+                               'note': EAGLE_REFRESH_NOTE_PREFIX + key}
+                    conn.execute(text("DELETE FROM catalog_field_values WHERE catalog_item_id=:id AND source IN (:original,:refresh)"), sources)
+                    conn.execute(text("DELETE FROM catalog_metadata_inputs WHERE catalog_item_id=:id AND source IN (:original,:refresh,:note)"), sources)
                     conn.execute(text('DELETE FROM catalog_album_members WHERE album_id=:id OR member_id=:id'), {'id': item})
-                    conn.execute(text("DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source IN ('eagle','eagle_folder_member')"), {"id": item})
+                    conn.execute(text("DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source IN ('eagle','eagle_folder_member','eagle-refresh')"), {"id": item})
+                    index = CatalogSearchIndex(conn)
                     if not conn.execute(text("SELECT 1 FROM catalog_origins WHERE catalog_item_id=:id LIMIT 1"), {"id": item}).scalar():
-                        conn.execute(text("DELETE FROM catalog_fts WHERE catalog_item_id=:id"), {"id": item})
+                        index.delete(item)
                         conn.execute(text("DELETE FROM catalog_items WHERE id=:id"), {"id": item})
                         deleted_items += 1
                     else:
                         # Shared records keep their user state and independent tags.
-                        from .fts import CatalogSearchIndex
-                        index = CatalogSearchIndex(conn, {item})
                         previous = index.get(item)
                         if previous:
                             tags = " ".join(conn.execute(text(
                                 "SELECT t.name FROM catalog_tags t JOIN catalog_item_tags it "
                                 "ON it.tag_id=t.id WHERE it.catalog_item_id=:id"
                             ), {"id": item}).scalars())
-                            index.replace(item, title=previous['title'], description=previous['description'],
+                            index.replace(item, previous=previous, title=previous['title'], description=previous['description'],
                                           tags=tags, extracted_text=previous['extracted_text'])
                     for tag_id in tag_ids:
                         conn.execute(text(

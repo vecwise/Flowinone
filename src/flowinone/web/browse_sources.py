@@ -48,12 +48,19 @@ def source_return_url(value: str, sources: tuple[str, ...]) -> str:
     if not is_ui_url(value):
         value = url_for("catalog.navigator_page")
     target = urlsplit(value)
+    if target.path.startswith(('/albums/', '/watch/')):
+        channel = 'video' if target.path.startswith('/watch/') else 'album'
+        from .ui import safe_browse_return
+        back = dict(parse_qsl(target.query)).get('return_to')
+        target = urlsplit(safe_browse_return(back) or '')
+        if target.path != '/navigator/':
+            target = urlsplit(url_for('catalog.navigator_page', channel=channel))
     if target.path.startswith('/home/'):
         pairs = [(key,item) for key,item in parse_qsl(target.query) if key not in {'batch','page','home_resume'}]
         target = target._replace(query=urlencode(pairs), fragment='')
     if target.path.rstrip("/") == "/navigator":
         pairs = [(key, item) for key, item in parse_qsl(target.query)
-                 if key not in {"source", "scope", "cursor", "resume_scroll", "context"}
+                 if key not in {"source", "scope", "cursor", "resume_scroll", "context", "view"}
                  and not (key == "type" and item == "bookmark")]
         pairs.extend([("scope", "all"), *(("source", source) for source in sources)])
         target = target._replace(query=urlencode(pairs), fragment="")

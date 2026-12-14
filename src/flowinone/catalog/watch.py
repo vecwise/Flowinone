@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -21,11 +22,14 @@ from sqlalchemy import text
 
 from src.flowinone.config import CHROME_BOOKMARK_PATH, DB_route_external
 from src.file_handler.eagle_integration import get_eagle_catalog_source
+from src.file_handler.local_changes import merge_paths
 from src.flowinone.paths import item_database_path
 from src.flowinone.resource_library.canonical import hash_text
 from src.flowinone.resource_library.database import ResourceDatabase
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.resource_library.models import utc_now_text
+
+from .local_events import MacLocalEvents
 
 
 CATALOG_SOURCE_WATCH_COMPONENT = "catalog_source_watcher"
@@ -127,6 +131,7 @@ class CatalogSourceWatcher:
         poll_interval_seconds: int | None = None,
         debounce_seconds: int | None = None,
         stop_event: Event | None = None,
+        local_events: MacLocalEvents | None = None,
     ) -> None:
         self.database = database
         self.queue = queue or JobQueue(database)
@@ -147,16 +152,23 @@ class CatalogSourceWatcher:
             300,
         )
         self.stop_event = stop_event or Event()
-        self.signatures = dict(
-            signatures
-            or {
-                "local": lambda: _local_root_signature(DB_route_external)
-                or _file_signature(item_database_path()),
+        self._local_events = local_events
+        self._local_due = float("inf")
+        if signatures is None:
+            if sys.platform == "darwin" and self._local_events is None:
+                self._local_events = MacLocalEvents(DB_route_external, self.database.path)
+            signatures = {
                 "eagle": _eagle_signature,
                 "bookmarks": lambda: _file_signature(Path(CHROME_BOOKMARK_PATH)),
                 "resources": lambda: _resource_signature(self.database),
             }
-        )
+            if self._local_events is None:
+                signatures = {
+                    "local": lambda: _local_root_signature(DB_route_external)
+                    or _file_signature(item_database_path()),
+                    **signatures,
+                }
+        self.signatures = dict(signatures)
 
     @staticmethod
     def _parse_metadata(value: Any) -> dict[str, Any]:
@@ -188,10 +200,10 @@ class CatalogSourceWatcher:
         )
         return state
 
-    def _store_state(self, state: dict[str, Any], *, now: str | None = None) -> None:
+    def _store_state(self, state: dict[str, Any], *, now: str | None = None, editing_settings: bool = False) -> bool:
         timestamp = now or utc_now_text()
         with self.database.write_transaction() as conn:
-            conn.execute(
+            result = conn.execute(
                 text(
                     """
                     INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
@@ -199,14 +211,20 @@ class CatalogSourceWatcher:
                     ON CONFLICT(component) DO UPDATE SET
                         heartbeat_at=excluded.heartbeat_at,
                         metadata_json=excluded.metadata_json
+                    WHERE :editing_settings OR
+                        (CASE WHEN json_valid(runtime_state.metadata_json)
+                         THEN json_extract(runtime_state.metadata_json,'$.updated_at') END) IS :updated_at
                     """
                 ),
                 {
                     "component": CATALOG_SOURCE_WATCH_COMPONENT,
                     "now": timestamp,
+                    "editing_settings": editing_settings,
+                    "updated_at": state.get("updated_at"),
                     "metadata": json.dumps({k:v for k,v in state.items() if k!='_auto_mirror' and not(k=='enabled' and state.get('_auto_mirror'))}, ensure_ascii=False, sort_keys=True),
                 },
             )
+            return bool(result.rowcount)
 
     @staticmethod
     def _seconds_since(timestamp: str | None, now: datetime) -> float:
@@ -224,11 +242,11 @@ class CatalogSourceWatcher:
         state = self._state()
         state['_auto_mirror'] = False
         state["enabled"] = bool(enabled)
-        state["updated_at"] = utc_now_text()
-        self._store_state(state, now=state["updated_at"])
+        state["updated_at"] = datetime.now(timezone.utc).isoformat()
+        self._store_state(state, now=state["updated_at"], editing_settings=True)
         return self.status()
 
-    def _queue_source(self, source: str, signature: str) -> dict[str, Any]:
+    def _queue_source(self, source: str, signature: str, local_delta: dict | None = None) -> dict[str, Any]:
         payload = {
             "sources": [source],
             "full_rescan": False,
@@ -239,6 +257,10 @@ class CatalogSourceWatcher:
             # Raw local media changes must be indexed before Catalog can see
             # them; the crawler remains in the worker process.
             payload["refresh_local_index"] = True
+            if local_delta:
+                payload["local_delta"] = local_delta
+            elif self._local_events is not None:
+                payload["full_rescan"] = True
         return self.queue.queue(
             "catalog_sync",
             resource_id=None,
@@ -250,18 +272,27 @@ class CatalogSourceWatcher:
             force=False,
         )
 
-    def process_once(self) -> dict[str, Any]:
-        """Observe all sources once and queue only settled source changes."""
+    def process_once(self, *, local_only: bool = False) -> dict[str, Any]:
+        """Observe settled Local events independently of the periodic fingerprints."""
         state = self._state()
+        local_events = self._local_events
+        self._local_due = float("inf")
+        if local_events and (not state["enabled"] or state.get("_auto_mirror")):
+            local_events.close()
         if not state["enabled"]:
             return self.status(state)
-        now = datetime.now(timezone.utc).replace(microsecond=0)
-        now_text = now.isoformat()
+        now = datetime.now(timezone.utc)
+        now_text = now.replace(microsecond=0).isoformat()
         sources = state["sources"]
-        for source, provider in self.signatures.items():
+        observed_local = False
+        scheduled = () if local_only else tuple(self.signatures)
+        if local_events:
+            scheduled = ("local", *scheduled)
+        for source in scheduled:
             if state.get('_auto_mirror') and source!='bookmarks':
                 continue
             previous = dict(sources.get(source) or {})
+            is_event_source = source == "local" and local_events is not None
             if source == 'eagle':
                 from .eagle_library import EagleLibraryService
                 library = EagleLibraryService(self.database)
@@ -271,8 +302,18 @@ class CatalogSourceWatcher:
                         'observed_at': now_text}
                     continue
             try:
-                signature = provider()
+                if is_event_source:
+                    prior_signature = str(previous.get("signature") or "")
+                    if not prior_signature.startswith(local_events.prefix):
+                        # A directory fingerprint is not an event cursor.
+                        previous = {}
+                        prior_signature = ""
+                    signature = local_events.signature(prior_signature, check_root=not local_only)
+                else:
+                    signature = self.signatures[source]()
             except Exception as exc:  # pragma: no cover - provider boundary
+                if is_event_source:
+                    local_events.close()
                 sources[source] = {
                     **previous,
                     "state": "error",
@@ -287,8 +328,10 @@ class CatalogSourceWatcher:
                     "observed_at": now_text,
                 }
                 continue
-            if previous.get('state') == 'unavailable':
-                previous['state'] = 'watching'
+            observed_local |= is_event_source
+            if previous.get("state") in ({"unavailable", "error"} if is_event_source else {"unavailable"}):
+                pending = is_event_source and previous.get("changed_at") and not previous.get("queued_at")
+                previous["state"] = "changed" if pending else "watching"
                 previous.pop('error', None)
             if not previous.get("signature"):
                 sources[source] = {
@@ -300,33 +343,40 @@ class CatalogSourceWatcher:
                     job = self._queue_source(source,signature)
                     sources[source].update(state='queued',job_id=job['id'],queued_at=now_text)
                 continue
-            if previous.get("signature") != signature:
+            if previous.get("signature") != signature or (is_event_source and local_events.paths):
+                local_delta = None
+                if is_event_source and not local_events.reconcile_all:
+                    pending = previous.get("state") == "changed"
+                    prior = previous.get("local_delta") if pending else {"paths": {}}
+                    if prior is not None:
+                        paths = merge_paths(prior["paths"], local_events.paths)
+                        if paths:
+                            local_delta = {"root": str(local_events.root), "paths": paths}
                 previous = {
                     "signature": signature,
                     "state": "changed",
-                    "changed_at": now_text,
+                    "changed_at": now.isoformat() if is_event_source else now_text,
                     "observed_at": now_text,
                 }
+                if local_delta:
+                    previous["local_delta"] = local_delta
             else:
                 previous["observed_at"] = now_text
-            if (
-                previous.get("state") == "changed"
-                and self._seconds_since(previous.get("changed_at"), now)
-                >= self.debounce_seconds
-            ):
-                job = self._queue_source(source, signature)
-                previous.update(
-                    {
-                        "state": "queued",
-                        "job_id": job["id"],
-                        "queued_at": now_text,
-                        "job_status": job.get("status"),
-                    }
-                )
+            if previous.get("state") == "changed":
+                remaining = self.debounce_seconds - self._seconds_since(previous.get("changed_at"), now)
+                if remaining <= 0:
+                    job = self._queue_source(source, signature, previous.pop("local_delta", None))
+                    previous.update(
+                        state="queued", job_id=job["id"], queued_at=now_text, job_status=job.get("status"),
+                    )
+                elif is_event_source:
+                    self._local_due = time.monotonic() + remaining
             sources[source] = previous
-        state["last_checked_at"] = now_text
+        if not local_only:
+            state["last_checked_at"] = now_text
         state["sources"] = sources
-        self._store_state(state, now=now_text)
+        if self._store_state(state, now=now_text) and observed_local:
+            local_events.acknowledge()
         return self.status(state)
 
     def status(self, state: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -334,8 +384,9 @@ class CatalogSourceWatcher:
         rendered_sources: dict[str, dict[str, Any]] = {}
         for source in CATALOG_SOURCE_WATCH_SOURCES:
             source_state = dict((state.get("sources") or {}).get(source) or {})
+            source_state.pop("local_delta", None)
             job_id = source_state.get("job_id")
-            if job_id:
+            if job_id and source_state.get("state") not in {"unavailable", "error"}:
                 job = self.queue.get(str(job_id))
                 if job:
                     source_state["job_status"] = job.get("status")
@@ -347,21 +398,42 @@ class CatalogSourceWatcher:
             rendered_sources[source] = source_state
         return {
             "enabled": bool(state.get("enabled")),
+            "chrome_only": bool(state.get("_auto_mirror")),
             "poll_interval_seconds": self.poll_interval_seconds,
             "debounce_seconds": self.debounce_seconds,
             "last_checked_at": state.get("last_checked_at"),
+            "local_detection": "events" if self._local_events else "polling",
             "sources": rendered_sources,
         }
 
     def run_forever(self) -> None:
-        while not self.stop_event.is_set():
-            try:
-                self.process_once()
-            except Exception:  # pragma: no cover - runtime resilience
-                # The next interval can recover a temporarily locked database or
-                # an unavailable source without ending the worker runtime.
-                pass
-            self.stop_event.wait(self.poll_interval_seconds)
+        local_events = self._local_events
+        next_poll = time.monotonic()
+        try:
+            while not self.stop_event.is_set():
+                now = time.monotonic()
+                poll = now >= next_poll
+                local_due = local_events and (local_events.changed or now >= self._local_due)
+                if poll or local_due:
+                    try:
+                        self.process_once(local_only=not poll)
+                    except Exception:  # pragma: no cover - transient database/queue failures
+                        # Leave the event cursor uncommitted so the next poll can retry.
+                        if local_events:
+                            local_events.changed = False
+                        self._local_due = float("inf")
+                    if poll:
+                        next_poll = time.monotonic() + self.poll_interval_seconds
+                delay = min(next_poll, self._local_due) - time.monotonic()
+                if delay > 0 and not self.stop_event.is_set():
+                    if local_events and local_events.stream:
+                        # A bounded wait also lets the stop signal interrupt an idle stream.
+                        local_events.stream.wait(min(delay, 1))
+                    else:
+                        self.stop_event.wait(delay)
+        finally:
+            if local_events:
+                local_events.close()
 
     def stop(self) -> None:
         self.stop_event.set()

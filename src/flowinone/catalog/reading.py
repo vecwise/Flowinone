@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlencode, parse_qsl, urlsplit, urlunsplit
 
 from sqlalchemy import text
-from .albums import album_source_key
+from .albums import album_content_query, album_detail_link, album_page_path, album_source_key
 from .browse import CatalogService
 from .query import CatalogQuery
 from .query_params import query_pairs
@@ -67,8 +67,10 @@ class ReadingService:
         metadata=(origins.get('eagle') or {}).get('metadata') or {}
         if metadata.get('source_object')!='folder':
             raise ValueError('這筆作品沒有可閱讀的圖集。')
-        return CatalogQuery.create(mode=query.mode,sources=query.sources,channel='album',album_reading=True,
-            target=f"eagle_folder:{metadata['library_signature']}:{metadata['folder_id']}",item_type='image',sort='page_order',limit=48)
+        return album_content_query(
+            metadata['library_signature'], metadata['folder_id'],
+            sources=query.sources, mode=query.mode, item_type='image',
+        )
 
     def get(self,item_id):
         with self.database.engine.connect() as conn:
@@ -108,29 +110,41 @@ class ReadingService:
                 duration=excluded.duration,completed=excluded.completed,context_json=excluded.context_json,
                 observed_at=excluded.observed_at,updated_at=excluded.updated_at
                 WHERE excluded.observed_at>=catalog_reading_progress.observed_at'''),values)
+            if item['item_type'] == 'video' and duration > 0:
+                from .video_durations import save_durations
+                save_durations(self.database, conn, [{
+                    'id': item_id, 'fingerprint': item['content_fingerprint'], 'duration': duration,
+                }])
         return self.get(item_id)
 
-    def resume_url(self,item_id,query,*,return_to=None):
+    def resume_url(self,item_id,query,*,return_to=None,member_id=None):
         item=self.require(item_id,CatalogQuery.create(mode=query.mode,sources=query.sources))
-        progress=self.get(item_id)
-        if item['item_type']!='album' or not progress or not progress['member_id']:
+        if member_id is None:
+            member_id=(self.get(item_id) or {}).get('member_id')
+        elif item['item_type']!='album':
+            return None
+        if item['item_type']!='album' or not member_id:
             from .presentation import visible_items
             decorated=visible_items(self.catalog,{'items':[item]},query)
-            return decorated[0]['launch_uri'] if decorated else None
+            if not decorated:
+                return None
+            if decorated[0].get('album_detail_uri'):
+                return album_detail_link(decorated[0], query, return_to=return_to)
+            return decorated[0]['launch_uri']
         reading=self.album_query(item_id,query)
         pages=ordered_rows(self.catalog,reading)
         ids=[p['id'] for p in pages]
-        if progress['member_id'] not in ids:
+        if member_id not in ids:
             return None
-        index=ids.index(progress['member_id'])
+        index=ids.index(member_id)
         start=(index//reading.limit)*reading.limit
         if start:
             before=pages[start-1]
             reading=replace(reading,cursor=self.catalog._encode_cursor(reading,before['sort_value'],before['id']))
-        pairs=query_pairs(reading,cursor=reading.cursor,return_to=return_to)+[('view','list'),('resume_page',progress['member_id'])]
-        return '/navigator/?'+urlencode(pairs)+'#item-'+progress['member_id']
+        pairs=query_pairs(reading,cursor=reading.cursor,return_to=return_to)+[('resume_page',member_id)]
+        return album_page_path(item_id)+'?'+urlencode(pairs)+'#item-'+member_id
 
-    def next_album(self,item_id,context):
+    def next_album(self,item_id,context,*,return_to=None):
         if not context.target.startswith('collection:'):
             return None
         books=ordered_rows(self.catalog,replace(context,media='album',item_type='',presentation='works',cursor=''))
@@ -147,9 +161,9 @@ class ReadingService:
         if not cards:
             return None
         card=cards[0]
-        destination=urlsplit(card['launch_uri'])
+        destination=urlsplit(card.get('album_detail_uri') or card['launch_uri'])
         pairs=[(key,value) for key,value in parse_qsl(destination.query) if key!='return_to']
-        pairs.append(('return_to','/navigator/?'+urlencode(query_pairs(context,cursor=context.cursor))))
+        pairs.append(('return_to', return_to or '/navigator/?'+urlencode(query_pairs(context,cursor=context.cursor))))
         card['launch_uri']=urlunsplit(destination._replace(query=urlencode(pairs)))
         return card
 

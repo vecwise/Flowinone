@@ -1,5 +1,6 @@
 """Read-only examples for the HTML route directory; never run maintenance jobs."""
 
+import json
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -8,17 +9,35 @@ from sqlalchemy import text
 
 from src.eagle_api.client import default_client as eagle_client
 from src.flowinone import config
+from src.flowinone.catalog.bookmark_archive import origin_archive_sql
 from src.flowinone.catalog.browse import CatalogService
+from src.flowinone.catalog.media import media_category_sql
+from src.flowinone.catalog.modes import ModeService
 
+from .browse_modes import current_mode
+from .browse_sources import current_sources
 from .common import get_feature_flags
 
 
 def _examples(database, flags):
     examples = {}
+    sources = [source for source in current_sources() if source != 'eagle' or flags.get('eagle')]
+    mode_clause, mode_params = ModeService(database).predicate(current_mode())
     with database.engine.connect() as connection:
         inventory_id = connection.execute(text("SELECT i.id FROM catalog_items i WHERE EXISTS(SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id) LIMIT 1")).scalar()
         if inventory_id:
             examples["inventory_item"] = {"item_id": inventory_id}
+        album_id = connection.execute(text(f"""
+            SELECT i.id FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
+            WHERE i.is_deleted=0 AND COALESCE(us.hidden,0)=0 AND ({media_category_sql(reviewed=True)})='album'
+              AND {mode_clause} AND EXISTS (
+                SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0
+                AND o.source_kind IN (SELECT value FROM json_each(:album_sources))
+                AND {origin_archive_sql('o')})
+            LIMIT 1
+        """), {**mode_params, 'album_sources': json.dumps(sources)}).scalar()
+        if album_id:
+            examples["album"] = {"item_id": album_id}
         for source in ("local", "eagle"):
             for kind in ("image", "video"):
                 rows = connection.execute(text(
@@ -140,7 +159,8 @@ def build_route_guide(database):
         entry('catalog.collection_entry', '履歷與求職 Collection', '→ browse.html', values={'collection_key': 'career'}),
     ])
     detail = [
-        entry('catalog.reading_resume', '從作品進度續看', '→ browse.html / detail.html', sample='inventory_item'),
+        entry('catalog.reading_resume', '從作品進度續看', '→ album_detail.html / detail.html', sample='inventory_item'),
+        entry('catalog.album_page', '圖集詳情與閱讀', 'album_detail.html', sample='album', fallback='catalog.navigator_page'),
         entry("media.view_image", "本機圖片詳情", "detail.html", sample="local_image"),
         entry("media.view_video", "本機影片詳情", "detail.html", sample="local_video"),
         entry("eagle.view_eagle_image", "Eagle 圖片詳情", "detail.html", sample="eagle_image", feature="eagle"),
@@ -165,7 +185,7 @@ def build_route_guide(database):
         entry("resource_library.resource_index", "新增與匯入", "manage.html"),
         entry("local.view_item_db", "本機索引", "manage.html", feature="db"),
         entry("local.route_guide", "頁面測試導覽（本頁）", "manage.html"),
-        entry("local.ui_lab", "UI Lab 風格比較", "manage.html", note="2 套桌面 UI 共用瀏覽、詳情、管理三種模板。"),
+        entry("local.ui_lab", "UI Lab 風格比較", "manage.html", note="並排比較 2 套桌面 UI 的瀏覽、詳情與管理頁。"),
         entry("catalog.duplicate_review_page", "重複圖片檢閱", "manage.html"),
     ]
     legacy = [

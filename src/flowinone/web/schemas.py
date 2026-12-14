@@ -8,6 +8,7 @@ from pydantic import Field, RootModel, StrictBool, StrictFloat, StrictInt, Stric
 
 from .api import ApiInput, ApiOutput, ApiQuery
 from src.flowinone.catalog.channels import BrowseChannel
+from src.flowinone.catalog.site_domains import site_domain_filter
 
 
 CatalogSource = Literal["local", "eagle", "bookmarks", "resources"]
@@ -139,6 +140,8 @@ class CatalogQueryInput(ApiInput):
     item_type: StrictStr | None = Field(default=None, max_length=40)
     folder: StrictStr | None = Field(default=None, max_length=500)
     tags: list[StrictStr] = []
+    site_domain: StrictStr = Field(default='', max_length=254)
+    _valid_site_domain = field_validator('site_domain')(site_domain_filter)
     attribute: list[StrictStr] = Field(default=[], max_length=40)
     attribute_scope: Literal['effective', 'members'] = 'effective'
     country_mode: Literal['any', 'all'] | None = None
@@ -268,6 +271,8 @@ class CatalogListQuery(ApiQuery):
     type: str = Field(default="", max_length=40)
     folder: str = Field(default="", max_length=500)
     tags: list[str] = []
+    site_domain: str = Field(default='', max_length=254)
+    _valid_site_domain = field_validator('site_domain')(site_domain_filter)
     attribute: list[str] = Field(default=[], max_length=40)
     attribute_scope: Literal['effective', 'members'] = 'effective'
     country_mode: Literal['any', 'all'] | None = None
@@ -525,6 +530,8 @@ class CatalogWatchSourceOutput(ApiOutput):
 
 class CatalogWatchStatusOutput(ApiOutput):
     enabled: bool
+    chrome_only: bool
+    local_detection: Literal["events", "polling"]
     poll_interval_seconds: int
     debounce_seconds: int
     last_checked_at: str | None = None

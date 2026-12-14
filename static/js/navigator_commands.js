@@ -101,7 +101,7 @@
         status.textContent = `已儲存常用條件：${result.label}`;
         const current = new URL(global.location.href);
         const destination = new URL(`/navigator/views/${result.id}/`, current);
-        for (const key of ['ui', 'view', 'shape', 'names']) {
+        for (const key of ['ui', 'shape', 'names']) {
           if (current.searchParams.has(key)) destination.searchParams.set(key, current.searchParams.get(key));
         }
         global.location.href = destination.pathname + destination.search;

@@ -79,7 +79,23 @@
     </div>
     <div class="catalog-watch-status" data-catalog-watch-status data-enabled="{{ 'true' if source_watch_status.enabled else 'false' }}" aria-live="polite">
       <div class="catalog-watch-heading">
-        <div><strong>自動偵測</strong><small data-catalog-watch-summary>{% if source_watch_status.enabled %}每 {{ source_watch_status.poll_interval_seconds }} 秒檢查一次，變更會在 {{ source_watch_status.debounce_seconds }} 秒後排程{% else %}目前關閉；不會讀取來源{% endif %}</small></div>
+        <div>
+          <strong>自動偵測</strong>
+          <small data-catalog-watch-summary>
+            {%- if not source_watch_status.enabled -%}
+              目前關閉；不會讀取來源
+            {%- else -%}
+              {%- if source_watch_status.chrome_only -%}
+                僅監看 Chrome 書籤，每 {{ source_watch_status.poll_interval_seconds }} 秒檢查
+              {%- elif source_watch_status.local_detection == 'events' -%}
+                本機使用檔案事件，其他來源每 {{ source_watch_status.poll_interval_seconds }} 秒檢查
+              {%- else -%}
+                每 {{ source_watch_status.poll_interval_seconds }} 秒檢查一次
+              {%- endif -%}
+              。變更穩定 {{ source_watch_status.debounce_seconds }} 秒後排程
+            {%- endif -%}
+          </small>
+        </div>
         <button class="action-button catalog-watch-toggle" id="catalog-source-watch-toggle" type="button" aria-pressed="{{ 'true' if source_watch_status.enabled else 'false' }}">{{ '暫停偵測' if source_watch_status.enabled else '啟用自動偵測' }}</button>
       </div>
       <ul>

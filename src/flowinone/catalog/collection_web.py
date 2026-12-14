@@ -43,6 +43,8 @@ def _posted_values():
     filters['attribute'] = [] if request.form.get('clear_attributes') else request.form.getlist('attribute')
     if request.form.get('clear_captured_range'):
         filters['target'], filters['folder'] = '', ''
+    if request.form.get('clear_site_domain'):
+        filters['site_domain'] = ''
     relative = request.form.get('relative_days', '').strip()
     return {'label': request.form.get('label', ''), 'description': request.form.get('description', ''),
             'mode': request.form.get('collection_mode', ''), 'rules': {

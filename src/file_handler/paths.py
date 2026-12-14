@@ -40,6 +40,11 @@ def _build_file_route(abs_path, src):
     return f"/serve_image/{quoted.lstrip('/')}"
 
 
+def _build_thumbnail_route(abs_path, *, fallback_to_original=True):
+    path = quote(_normalize_slashes(os.fspath(abs_path)), safe="/:").lstrip("/")
+    return f"/serve_thumbnail/{path}" + ("" if fallback_to_original else "?fallback=placeholder")
+
+
 def _build_image_url(rel_path, src):
     normalized_src = _normalize_source(src)
     normalized_path = _normalize_slashes(rel_path or "")
@@ -70,22 +75,24 @@ def _build_video_url(rel_path, src):
     return f"/video/{quoted_path}{query}"
 
 
-def _find_video_thumbnail(abs_video_path, src):
-    base, _ = os.path.splitext(abs_video_path)
-    candidates = []
-    for ext in IMAGE_EXTENSIONS:
-        candidates.append(f"{base}_thumbnail.{ext}")
-        candidates.append(f"{base}.{ext}")
+def _media_thumbnail_candidates(abs_path):
+    base, _ = os.path.splitext(abs_path)
+    extensions = ("png", "jpg", "jpeg", "webp", "gif")
+    if not base.lower().endswith("_thumbnail"):
+        for ext in extensions:
+            yield f"{base}_thumbnail.{ext}"
 
-    for candidate in candidates:
+    if _is_video_file(abs_path):
+        for ext in extensions:
+            yield f"{base}.{ext}"
+        hashed_name = hashlib.sha1(os.path.abspath(abs_path).encode("utf-8", "ignore")).hexdigest()
+        yield os.path.abspath(os.path.join(GENERATED_THUMBNAIL_DIR, f"{hashed_name}.jpg"))
+
+
+def _find_video_thumbnail(abs_video_path, src):
+    for candidate in _media_thumbnail_candidates(abs_video_path):
         if os.path.isfile(candidate):
             return _build_file_route(candidate, src)
-
-    hashed_name = hashlib.sha1(os.path.abspath(abs_video_path).encode("utf-8", "ignore")).hexdigest()
-    generated = os.path.abspath(os.path.join(GENERATED_THUMBNAIL_DIR, f"{hashed_name}.jpg"))
-    if os.path.isfile(generated):
-        return _build_file_route(generated, src)
-
     return DEFAULT_VIDEO_THUMBNAIL_ROUTE
 
 
@@ -93,10 +100,8 @@ def _find_directory_thumbnail(abs_folder_path, src):
     for root, _, files in os.walk(abs_folder_path):
         for file_name in sorted(files):
             abs_file_path = os.path.join(root, file_name)
-            if _is_image_file(file_name):
-                return _build_file_route(abs_file_path, src)
-            if _is_video_file(file_name):
-                return _find_video_thumbnail(abs_file_path, src)
+            if _is_image_file(file_name) or _is_video_file(file_name):
+                return _build_thumbnail_route(abs_file_path)
     return DEFAULT_THUMBNAIL_ROUTE
 
 

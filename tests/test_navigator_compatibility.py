@@ -89,9 +89,9 @@ def test_quick_ranges_keep_search_sources_and_presentation_and_can_combine(clien
     nav = page.select_one('[aria-label="常用瀏覽範圍"]')
     favorite = nav.select_one('[aria-label="只看我的最愛"]')
     values = parse_qs(urlsplit(favorite["href"]).query)
-    for key, expected in {"source": "local", "q": "design", "tags": "reference", "folder": "Research", "unviewed": "1", "favorite": "1", "view": "list", "shape": "square", "names": "show", "limit": "12"}.items():
+    for key, expected in {"source": "local", "q": "design", "tags": "reference", "folder": "Research", "unviewed": "1", "favorite": "1", "shape": "square", "names": "show", "limit": "12"}.items():
         assert values[key] == [expected]
-    assert "cursor" not in values
+    assert not {"cursor", "view"} & values.keys()
 
     combined = BeautifulSoup(client.get(favorite["href"]).data, "html.parser")
     active = combined.select('[aria-label="常用瀏覽範圍"] [aria-current]')
@@ -194,11 +194,12 @@ def test_topic_links_and_previews_keep_all_navigator_filters(client, topic_catal
     assert len(_topic_links(soup)) == 1
     card = soup.select_one(".navigator-topic-card")
     assert card is None  # Filtered galleries offer topic links without discovery previews.
-    assert soup.select_one('.catalog-home-topics') is None
+    assert soup.select_one('[data-quick-explore] [data-explore-choice="Design"]')['data-explore-count'] == '1'
     assert soup.select_one('.navigator-sessions') is None
     for link in _topic_links(soup):
         params = parse_qs(urlsplit(link["href"]).query)
-        assert all(params[key] == [value] for key, value in filters.items() if key not in {"duration_min", "duration_max"})
+        assert all(params[key] == [value] for key, value in filters.items() if key not in {"duration_min", "duration_max", "view"})
+        assert "view" not in params
         assert float(params["duration_min"][0]) == 10
         assert float(params["duration_max"][0]) == 60
         assert params["tags"] == ["design"]
@@ -221,7 +222,7 @@ def test_topic_links_keep_offline_source_selection_and_random_seed(client, topic
         assert params["type"] == ["image"]
         assert params["sort"] == ["random"]
         assert params["seed"] == ["23"]
-        assert params["view"] == ["list"]
+        assert "view" not in params
     destination = BeautifulSoup(client.get(links[0]["href"]).data, "html.parser")
     assert destination.select_one('input[name="source"][value="eagle"][checked]') is not None
 
@@ -258,7 +259,7 @@ def test_paging_and_following_topics_keep_offline_source_selection(client, topic
             assert params["type"] == ["image"]
             assert params["sort"] == ["random"]
             assert params["seed"] == ["23"]
-            assert params["view"] == ["list"]
+            assert params.get("view") == (["list"] if link is links[0] else None)
         path = links[0]["href"]
 
 

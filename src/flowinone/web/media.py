@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import os
 import platform
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import unquote
 
 from flask import Blueprint, abort, current_app, redirect, request, send_file
 
 from src.flowinone import config
-from src.file_handler.paths import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+from src.file_handler.paths import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, _media_thumbnail_candidates
 from src.flowinone.paths import data_dir
 
 from src.file_handler import (
@@ -64,7 +65,7 @@ def browse_media_content(source: str, media_kind: str, key: str):
     return redirect(detail.source_url)
 
 
-def _allowed_media_roots() -> list[Path]:
+def _allowed_media_roots() -> Iterator[Path]:
     roots = [
         Path(value).expanduser()
         for value in (config.DB_route_external, config.DB_route_internal)
@@ -75,30 +76,66 @@ def _allowed_media_roots() -> list[Path]:
     if isinstance(configured, str):
         configured = configured.split(os.pathsep)
     roots.extend(Path(value).expanduser() for value in configured if value)
+    yield from (root.resolve() for root in roots)
     try:
         from src.file_handler.eagle_integration import _get_eagle_library_path
 
-        roots.append(Path(_get_eagle_library_path()).expanduser())
+        yield Path(_get_eagle_library_path()).expanduser().resolve()
     except Exception:
         # Eagle is optional; its root is only relevant when the local API is live.
         pass
-    return [root.resolve() for root in roots]
+
+
+def _absolute_media_path(media_path: str) -> Path:
+    normalized = media_path.replace("\\", os.sep)
+    if platform.system() != "Windows" and not normalized.startswith("/"):
+        normalized = "/" + normalized
+    return Path(normalized).expanduser()
+
+
+def _send_media(path: Path, *, max_age: int = 3600):
+    response = send_file(path, conditional=True, max_age=max_age)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 def _serve_media_by_full_path(media_path: str, extensions: set[str]):
-    decoded = unquote(media_path).replace("\\", os.sep)
-    if platform.system() != "Windows" and not decoded.startswith("/"):
-        decoded = "/" + decoded
-    candidate = Path(decoded).expanduser().resolve()
+    candidate = _absolute_media_path(unquote(media_path)).resolve()
     if candidate.suffix.lower().lstrip(".") not in extensions:
         abort(404)
     if not candidate.is_file():
         abort(404)
     if not any(candidate.is_relative_to(root) for root in _allowed_media_roots()):
         abort(403)
-    response = send_file(candidate, conditional=True, max_age=3600)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+    return _send_media(candidate)
+
+
+@bp.get("/serve_thumbnail/<path:media_path>")
+def serve_thumbnail_by_full_path(media_path: str):
+    source = _absolute_media_path(media_path)
+    ext = source.suffix.lower().lstrip(".")
+    is_video = ext in VIDEO_EXTENSIONS
+    if not is_video and ext not in IMAGE_EXTENSIONS:
+        abort(404)
+    original = source.resolve()
+    root = next((root for root in _allowed_media_roots() if original.is_relative_to(root)), None)
+    if root is None:
+        abort(403)
+
+    cache_root = data_dir().resolve() / "thumbnails" / "items"
+    for path in _media_thumbnail_candidates(source):
+        thumbnail = Path(path)
+        if not thumbnail.is_file():
+            continue
+        candidate = thumbnail.resolve()
+        if candidate.is_relative_to(root) or candidate.is_relative_to(cache_root):
+            return _send_media(candidate)
+
+    if not is_video and request.args.get("fallback") != "placeholder" and original.is_file():
+        # Revalidate so a newly added thumbnail can replace the original.
+        return _send_media(original, max_age=0)
+    filename = "default_video_thumbnail.svg" if is_video else "default_thumbnail.svg"
+    return current_app.send_static_file(filename)
 
 
 @bp.get("/serve_image/<path:image_path>")

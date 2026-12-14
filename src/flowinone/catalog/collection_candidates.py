@@ -143,7 +143,7 @@ class CollectionCandidateService:
                         folder_id = folders[folder_id].get('parent_id')
         output = []
         kinds = {'tag':'topic','topics':'topic','country':'region','people':'person','folder':'folder',
-                 'studio':'studio','publisher':'studio','series':'series','author':'person','artist':'person','genre':'topic'}
+                 'studio':'studio','series':'series','author':'person','artist':'person','genre':'topic'}
         budgets = defaultdict(int)
         for (field, value), ids in sorted(groups.items(), key=lambda pair:(-len(pair[1]),pair[0])):
             if len(ids) < MIN_WORKS or budgets[field] >= (24 if field in {'tag','topics'} else 16):
@@ -158,7 +158,7 @@ class CollectionCandidateService:
             label = names[value] if field == 'folder' else value
             reason = {'tag':'依收藏標籤','topics':'依已確認題材','people':'依已確認人物',
                       'country':'依作品地區','folder':'來自 Eagle 主題階層','series':'依系列資料',
-                      'studio':'依工作室資料','publisher':'依出版資料','author':'依已確認作者',
+                      'studio':'依工作室資料','author':'依已確認作者',
                       'artist':'依已確認音樂創作者','genre':'依已確認音樂類型'}[field]
             output.append(candidate(mode, label, kinds[field], reason, rules, ids))
             budgets[field] += 1

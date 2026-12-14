@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import hashlib
+import json
 
 from bs4 import BeautifulSoup
 from flask import Flask
@@ -149,6 +150,56 @@ def test_eagle_incremental_sync_updates_changes_and_marks_deletions(
     assert changed == "New title"
     assert tuple(deleted) == (1, 1)
     assert tags == {"new"}
+
+
+def test_eagle_video_refresh_merges_confirmed_data_and_keeps_404_as_a_note(monkeypatch, tmp_path):
+    database = get_resource_database(tmp_path / "eagle-refresh.db")
+    original = "國家：日本\n有無碼：有碼"
+    item = {**_item("one", "One", tags=("original",)), "media_type": "video", "ext": "mp4",
+            "description": original, "original_url": "https://example.test/video"}
+    items = [item]
+    _install_eagle(monkeypatch, items)
+    sync, catalog = CatalogSyncService(database), CatalogService(database)
+    assert sync.sync(("eagle",))["eagle"]["count"] == 1
+    with database.engine.connect() as conn:
+        item_id = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:one'")).scalar_one()
+
+    refresh = json.dumps({"metadata": {"fieldCoverage": {
+        "version": 1,
+        "statuses": {"country": "found", "censorship": "found", "uploader_name": "not_provided",
+                     "participation": "found", "activity": "found", "tags": "found"},
+        "values": {"country": ["台灣"], "censorship": ["無碼"], "uploader_name": ["Ignore me"],
+                   "participation": ["雙人"], "activity": [], "tags": ["fresh", "original", None]},
+    }}})
+    item.update(description=refresh, tags=["unverified"], modified_at="2")
+    assert sync.sync(("eagle",))["eagle"]["changed"] == 1
+    refreshed = catalog.get(item_id)
+    assert refreshed["description"] == original
+    assert set(refreshed["tags"]) == {"original", "fresh"}
+    fields = refreshed["classification"]["fields"]
+    assert set(fields["country"]["values"]) == {"日本", "台灣"}
+    assert fields["censorship"]["values"] == ["有碼"]
+    assert fields["participation"]["values"] == ["雙人"]
+    assert not {"uploader_name", "activity"} & fields.keys()
+
+    missing = json.dumps({"metadata": {"sourceStatus": "http_404", "fieldCoverage": {
+        "version": 1, "statuses": {"country": "found", "tags": "found"},
+        "values": {"country": ["Ignore me"], "tags": ["ignore me"]},
+    }}})
+    item.update(name="Unavailable", original_url="", thumbnail_route="/missing.jpg",
+                description=missing, tags=[], modified_at="3")
+    assert sync.sync(("eagle",))["eagle"]["changed"] == 1
+    after = catalog.get(item_id)
+    assert after["title"] == refreshed["title"]
+    assert after["original_url"] == refreshed["original_url"]
+    assert after["thumbnail_ref"] == refreshed["thumbnail_ref"]
+    assert after["description"] == refreshed["description"]
+    assert after["tags"] == refreshed["tags"]
+    assert after["classification"] == refreshed["classification"]
+    with database.engine.connect() as conn:
+        assert dict(conn.execute(text("SELECT source,raw_description FROM catalog_metadata_inputs")).all()) == {
+            "eagle:one": original, "eagle-refresh:one": refresh, "eagle-refresh-404:one": missing,
+        }
 
 
 def test_eagle_sync_resumes_only_after_validating_the_last_committed_page(

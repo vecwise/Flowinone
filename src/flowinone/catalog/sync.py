@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -16,6 +17,7 @@ from sqlalchemy import text
 from src.flowinone import config
 from src.file_handler.chrome_bookmarks import iter_chrome_bookmark_records
 from src.file_handler.item_db import fetch_items
+from src.file_handler.local_changes import validate_paths
 from src.file_handler.media_cache import lookup_thumbnail_for_bookmark
 from src.flowinone.resource_library.canonical import normalize_resource_url
 from src.flowinone.resource_library.database import ResourceDatabase
@@ -81,7 +83,7 @@ class CatalogSyncService(EagleSyncMixin):
         content_fingerprint: str = "",
         prefer: bool = False,
         seen_at: str = "",
-        search_index: CatalogSearchIndex | None = None,
+        eagle_refresh: dict[str, Any] | None = None,
     ) -> str:
         now = utc_now_text()
         seen_at = seen_at or now
@@ -111,7 +113,7 @@ class CatalogSyncService(EagleSyncMixin):
                     "identity_key": identity_key,
                     "item_type": item_type or "unknown",
                     "title": title or "Untitled",
-                    "description": description or None,
+                    "description": (description or None) if eagle_refresh is None else None,
                     "thumbnail": thumbnail_ref or None,
                     "detail_uri": detail_uri or None,
                     "original_url": original_url or None,
@@ -128,12 +130,15 @@ class CatalogSyncService(EagleSyncMixin):
                 text(
                     """
                     UPDATE catalog_items SET
-                        title=CASE WHEN :prefer=1 OR title='' THEN :title ELSE title END,
+                        title=CASE WHEN :refresh=1 THEN title
+                            WHEN :prefer=1 OR title='' THEN :title ELSE title END,
                         item_type=CASE WHEN :prefer=1 THEN :item_type ELSE item_type END,
-                        description=CASE WHEN :prefer=1 THEN NULLIF(:description,'') ELSE COALESCE(NULLIF(:description,''),description) END,
+                        description=CASE WHEN :refresh=1 THEN description
+                            WHEN :prefer=1 THEN NULLIF(:description,'') ELSE COALESCE(NULLIF(:description,''),description) END,
                         thumbnail_ref=COALESCE(NULLIF(:thumbnail,''), thumbnail_ref),
                         primary_detail_uri=CASE WHEN :prefer=1 THEN COALESCE(NULLIF(:detail_uri,''),primary_detail_uri) ELSE COALESCE(primary_detail_uri,NULLIF(:detail_uri,'')) END,
-                        original_url=CASE WHEN :prefer=1 THEN COALESCE(NULLIF(:original_url,''),original_url) ELSE COALESCE(original_url,NULLIF(:original_url,'')) END,
+                        original_url=CASE WHEN :prefer=1 AND :refresh=0 THEN COALESCE(NULLIF(:original_url,''),original_url)
+                            ELSE COALESCE(original_url,NULLIF(:original_url,'')) END,
                         duration_seconds=COALESCE(:duration,duration_seconds),
                         captured_at=COALESCE(NULLIF(:captured_at,''),captured_at),
                         source_updated_at=COALESCE(NULLIF(:source_updated_at,''),source_updated_at),
@@ -149,6 +154,7 @@ class CatalogSyncService(EagleSyncMixin):
                     "title": title or "Untitled",
                     "item_type": item_type or "unknown",
                     "description": description,
+                    "refresh": int(eagle_refresh is not None),
                     "thumbnail": thumbnail_ref,
                     "detail_uri": detail_uri,
                     "original_url": original_url,
@@ -169,7 +175,8 @@ class CatalogSyncService(EagleSyncMixin):
                 ) VALUES (:id,:item,:source,:key,:detail,:url,:path,:metadata,:seen,0)
                 ON CONFLICT(source_kind,source_key) DO UPDATE SET
                     catalog_item_id=excluded.catalog_item_id, detail_uri=excluded.detail_uri,
-                    original_url=excluded.original_url, source_path=excluded.source_path,
+                    original_url=CASE WHEN :refresh=1 THEN COALESCE(catalog_origins.original_url,excluded.original_url)
+                        ELSE excluded.original_url END, source_path=excluded.source_path,
                     metadata_json=excluded.metadata_json,last_seen_at=excluded.last_seen_at,stale=0
                 """
             ),
@@ -177,13 +184,19 @@ class CatalogSyncService(EagleSyncMixin):
                 "id": new_id(), "item": item_id, "source": source_kind, "key": source_key,
                 "detail": detail_uri or None, "url": original_url or None,
                 "path": source_path or None, "metadata": json.dumps(metadata or {}, ensure_ascii=False),
-                "seen": seen_at,
+                "seen": seen_at, "refresh": int(eagle_refresh is not None),
             },
         )
         from .web_metrics import bind_origin
         origin_id = conn.execute(text('SELECT id FROM catalog_origins WHERE source_kind=:source AND source_key=:key'),
                                  {'source': source_kind, 'key': source_key}).scalar_one()
-        bind_origin(conn, origin_id, description, original_url)
+        if eagle_refresh is None:
+            bind_origin(conn, origin_id, description, original_url)
+        else:
+            from .classification import EAGLE_REFRESH_PREFIX, import_eagle_refresh
+            import_eagle_refresh(conn, item_id, source=EAGLE_REFRESH_PREFIX + source_key,
+                                 description=description, url=original_url, data=eagle_refresh, refresh_index=False)
+            tags = ()
         for raw_tag, tag_source in tags:
             normalized = _normalize_tag(raw_tag)
             if not normalized:
@@ -209,15 +222,16 @@ class CatalogSyncService(EagleSyncMixin):
                 {"id": item_id},
             ).scalars()
         )
-        search_index = search_index if search_index is not None else CatalogSearchIndex(conn, {item_id})
-        existing_fts = (search_index.get(item_id) or {}).get("extracted_text") or ""
+        search_index = CatalogSearchIndex(conn)
+        previous = search_index.get(item_id)
+        existing_fts = (previous or {}).get("extracted_text") or ""
         stored = conn.execute(text("SELECT title,description FROM catalog_items WHERE id=:id"), {"id": item_id}).mappings().one()
         merged_text = extracted_text or existing_fts
         if extracted_text and existing_fts and extracted_text not in existing_fts:
             merged_text = f"{existing_fts}\n{extracted_text}"
-        search_index.replace(item_id, title=stored["title"], description=stored["description"],
+        search_index.replace(item_id, previous=previous, title=stored["title"], description=stored["description"],
                              tags=tag_text, extracted_text=merged_text[:500_000])
-        if source_kind == 'eagle':
+        if source_kind == 'eagle' and eagle_refresh is None:
             from .classification import import_metadata
             import_metadata(conn, item_id, source='eagle:' + source_key,
                             description=description or '', url=original_url or '',
@@ -243,7 +257,6 @@ class CatalogSyncService(EagleSyncMixin):
             {"resource_id": resource_id} if resource_id else {},
         ).mappings()
         count = 0
-        search_index = None
         bound_resources = {}
         if registry_exists(conn):
             bound_resources = {row["resource_id"]: dict(row) for row in conn.execute(text(
@@ -251,8 +264,6 @@ class CatalogSyncService(EagleSyncMixin):
                 "JOIN catalog_items i ON i.id=b.catalog_item_id"
             )).mappings()}
         for row in rows:
-            if search_index is None:
-                search_index = CatalogSearchIndex(conn)
             identity, canonical = self._url_identity(row["canonical_url"])
             # Bound Resources and their Catalog rows move together. A stale
             # enrichment result must never create a second URL projection.
@@ -274,7 +285,7 @@ class CatalogSyncService(EagleSyncMixin):
                 tags=tags, captured_at=row["captured_at"],
                 metadata={},
                 extracted_text="\n".join(filter(None, (row["summary_short"], row["why_this_matters"], extracted))),
-                content_fingerprint=row["content_hash"] or "", prefer=True, search_index=search_index,
+                content_fingerprint=row["content_hash"] or "", prefer=True,
             )
             count += 1
         return count
@@ -299,7 +310,6 @@ class CatalogSyncService(EagleSyncMixin):
             **{key:reconciled[key] for key in ('nodes','new_bindings','deleted_bindings','deleted_catalog','deleted_resources') if key in reconciled},
         }
         count = reconciled["matched"] + reconciled["conflicts"]
-        search_index = None
         for index, record in enumerate(records):
             if index in reconciled["handled"]:
                 continue
@@ -316,52 +326,77 @@ class CatalogSyncService(EagleSyncMixin):
             description = str(record.get("description") or "")
             tags = [(part, "folder") for part in re.split(r"\s*/\s*|\s+\/\s+", folder) if part]
             thumbnail = lookup_thumbnail_for_bookmark(url, str(record.get("title") or canonical), {"folder_path": folder})
-            if search_index is None:
-                search_index = CatalogSearchIndex(conn)
             self._upsert(
                 conn, identity_key=identity, source_kind="bookmarks", source_key=f"{url}\n{folder}",
                 item_type="bookmark", title=str(record.get("title") or canonical),
                 description=description, thumbnail_ref=str(thumbnail.route or ""), original_url=canonical, detail_uri=canonical,
-                tags=tags, captured_at=str(record.get("date_added") or ""), metadata={"folder_path": folder, "thumbnail_ref": thumbnail.route or "", "thumbnail_sub_type": thumbnail.sub_type}, search_index=search_index,
+                tags=tags, captured_at=str(record.get("date_added") or ""), metadata={"folder_path": folder, "thumbnail_ref": thumbnail.route or "", "thumbnail_sub_type": thumbnail.sub_type},
             )
             count += 1
         return count
 
     def _sync_local(self, conn) -> int:
         offset = count = 0
-        search_index = None
-        internal_root = Path(config.DB_route_internal).expanduser().resolve() if config.DB_route_internal else None
-        external_root = Path(config.DB_route_external).expanduser().resolve() if config.DB_route_external else None
         while offset < 100_000:
             payload = fetch_items(limit=1000, offset=offset)
             rows = payload.get("items") or []
             if not rows:
                 break
-            for row in rows:
-                if row.get("item_type") not in {"image", "video"}:
-                    continue
-                relative = str(row.get("relative_path") or "")
-                item_path = Path(str(row.get("absolute_path") or row.get("library_root") or "")).expanduser().resolve()
-                source = "internal" if internal_root and internal_root != external_root and item_path.is_relative_to(internal_root) else "external"
-                detail = f"/{row['item_type']}/{quote(relative, safe='/')}?src={source}"
-                fingerprint = str(row.get("content_fingerprint") or "")
-                portable_uid = str(row.get("portable_uid") or "")
-                metadata_source = "sidecar" if row.get("sidecar_updated_at") else "folder"
-                if search_index is None:
-                    search_index = CatalogSearchIndex(conn)
-                self._upsert(
-                    conn, identity_key=f"local:{portable_uid or fingerprint or row['item_id']}", source_kind="local",
-                    source_key=str(row["item_id"]), item_type=str(row["item_type"]),
-                    title=str(row.get("name") or "Untitled"), description=str(row.get("annotation") or ""), thumbnail_ref=str(row.get("thumbnail_route") or ""),
-                    detail_uri=detail, source_path=relative,
-                    tags=[(tag, metadata_source) for tag in row.get("tags") or []], captured_at=str(row.get("updated_at") or ""),
-                    metadata={"ext": row.get("ext"), "size_bytes": row.get("size_bytes"), "portable_uid": portable_uid or None, "metadata_provenance": metadata_source}, content_fingerprint=fingerprint, search_index=search_index,
-                )
-                count += 1
+            count += self._sync_local_rows(conn, rows)
             offset += len(rows)
             if offset >= int(payload.get("total") or 0):
                 break
         return count
+
+    def _sync_local_rows(self, conn, rows) -> int:
+        count = 0
+        internal_root = Path(config.DB_route_internal).expanduser().resolve() if config.DB_route_internal else None
+        external_root = Path(config.DB_route_external).expanduser().resolve() if config.DB_route_external else None
+        for row in rows:
+            if row.get("item_type") not in {"image", "video"}:
+                continue
+            relative = str(row.get("relative_path") or "")
+            item_path = Path(str(row.get("absolute_path") or row.get("library_root") or "")).expanduser().resolve()
+            source = "internal" if internal_root and internal_root != external_root and item_path.is_relative_to(internal_root) else "external"
+            detail = f"/{row['item_type']}/{quote(relative, safe='/')}?src={source}"
+            fingerprint = str(row.get("content_fingerprint") or "")
+            portable_uid = str(row.get("portable_uid") or "")
+            metadata_source = "sidecar" if row.get("sidecar_updated_at") else "folder"
+            self._upsert(
+                conn, identity_key=f"local:{portable_uid or fingerprint or row['item_id']}", source_kind="local",
+                source_key=str(row["item_id"]), item_type=str(row["item_type"]),
+                title=str(row.get("name") or "Untitled"), description=str(row.get("annotation") or ""), thumbnail_ref=str(row.get("thumbnail_route") or ""),
+                detail_uri=detail, source_path=relative,
+                tags=[(tag, metadata_source) for tag in row.get("tags") or []], captured_at=str(row.get("updated_at") or ""),
+                metadata={"ext": row.get("ext"), "size_bytes": row.get("size_bytes"), "portable_uid": portable_uid or None, "metadata_provenance": metadata_source}, content_fingerprint=fingerprint,
+            )
+            count += 1
+        return count
+
+    def _project_local_delta(self, conn, root: str, paths: dict[str, bool]) -> int:
+        from src.file_handler.item_db import read_item_changes
+
+        previous_keys = set()
+        for path, recursive in paths.items():
+            select = ("SELECT source_key FROM catalog_origins INDEXED BY idx_catalog_origins_local_path "
+                      "WHERE source_kind='local' AND ")
+            query = select + "source_path=:path"
+            if recursive:
+                query += " UNION ALL " + select + "source_path>=:start AND source_path<:end"
+            previous_keys.update(conn.execute(
+                text(query), {"path": path, "start": path + "/", "end": path + "0"},
+            ).scalars())
+        rows, known_keys = read_item_changes(root, paths, previous_keys)
+        missing = sorted(previous_keys - known_keys)
+        if missing:
+            conn.execute(
+                text("UPDATE catalog_origins SET stale=1 WHERE source_kind='local' AND source_key=:key AND stale=0"),
+                [{"key": key} for key in missing],
+            )
+        self._sync_local_rows(conn, rows)
+        return int(conn.execute(text(
+            "SELECT COUNT(*) FROM catalog_origins WHERE source_kind='local' AND stale=0"
+        )).scalar_one())
 
     _database_is_locked = staticmethod(database_is_locked)
 
@@ -424,6 +459,7 @@ class CatalogSyncService(EagleSyncMixin):
         selected: Sequence[str],
         *,
         full_rescan: bool = False,
+        local_delta: dict | None = None,
     ) -> dict[str, dict[str, Any]]:
         result: dict[str, dict[str, Any]] = {}
         loaders = {
@@ -468,8 +504,13 @@ class CatalogSyncService(EagleSyncMixin):
                     else:
                         now = utc_now_text()
                         with self.database.write_transaction() as conn:
-                            conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind=:source"), {"source": source})
-                            count = loaders[source](conn)
+                            if source == "local" and local_delta is not None:
+                                # Serialize Catalog projections before reading the latest item index.
+                                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                                count = self._project_local_delta(conn, **local_delta)
+                            else:
+                                conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind=:source"), {"source": source})
+                                count = loaders[source](conn)
                             conn.execute(
                                 text("INSERT INTO catalog_sync_state(source_kind,status,item_count,synced_at) VALUES(:source,'complete',:count,:now) ON CONFLICT(source_kind) DO UPDATE SET status='complete',item_count=:count,error_message=NULL,synced_at=:now"),
                                 {"source": source, "count": count, "now": now},
@@ -569,7 +610,7 @@ class CatalogSyncService(EagleSyncMixin):
         return result
 
     def refresh_sources(self, sources=CATALOG_SOURCES, *, refresh_local_index=False,
-                        local_base=None, full_rescan=False):
+                        local_base=None, full_rescan=False, local_delta=None):
         """Optionally scan Local first, then project through the usual sync path.
 
         An incomplete scan must not publish a partial index as a successful
@@ -577,13 +618,29 @@ class CatalogSyncService(EagleSyncMixin):
         """
         selected = tuple(sources)
         index = None
-        if refresh_local_index and "local" in selected:
-            from src.file_handler.item_db import update_item_database
-            index = update_item_database(local_base) if local_base else update_item_database()
-            if index.get("errors"):
-                return {"local": {"status": "failed", "index": index,
-                                  "error": "; ".join(error for _path, error in index["errors"])}}
-        result = self.sync(selected, full_rescan=full_rescan)
+        if local_delta is not None:
+            from src.file_handler.item_db import DB_route_external
+
+            configured = os.path.abspath(os.path.expanduser(DB_route_external)) if DB_route_external else None
+            if ("local" not in selected or not refresh_local_index or local_base or full_rescan
+                    or not configured or local_delta.get("root") != configured):
+                raise ValueError("The Local event batch does not match the configured indexed root")
+            local_delta = {"root": configured, "paths": validate_paths(local_delta.get("paths"))}
+        with self.database.catalog_sync():
+            if refresh_local_index and "local" in selected:
+                from src.file_handler.item_db import update_item_database, update_item_paths
+
+                if local_delta is not None:
+                    index = update_item_paths(**local_delta)
+                elif full_rescan:
+                    index = update_item_database(local_base, refresh_existing=True)
+                else:
+                    index = update_item_database(local_base) if local_base else update_item_database()
+                if index.get("errors"):
+                    return {"local": {"status": "failed", "index": index,
+                                      "error": "; ".join(error for _path, error in index["errors"])}}
+            options = {} if local_delta is None else {"local_delta": local_delta}
+            result = self.sync(selected, full_rescan=full_rescan, **options)
         if index is not None and "local" in result:
             result["local"]["index"] = index
         return result
@@ -593,11 +650,12 @@ class CatalogSyncService(EagleSyncMixin):
         sources: Iterable[str] = CATALOG_SOURCES,
         *,
         full_rescan: bool = False,
+        local_delta: dict | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Synchronize sources without allowing overlapping full projections."""
         selected = tuple(source for source in sources if source in CATALOG_SOURCES)
         with self.database.catalog_sync():
-            result = self._sync_selected(selected, full_rescan=full_rescan)
+            result = self._sync_selected(selected, full_rescan=full_rescan, local_delta=local_delta)
             if result.get('bookmarks',{}).get('status') == 'complete':
                 from src.flowinone.bookmarks.mirror import maintain_mirror_cache
                 cleanup = maintain_mirror_cache(self.database,store=self.thumbnail_store,
