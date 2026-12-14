@@ -81,6 +81,19 @@ def album(catalog, **query):
     return page["items"][0]
 
 
+def test_image_sequence_preserves_single_album_membership_and_natural_order(albums):
+    _app, client, db, sync, catalog, source, folders, items, signature, _calls = albums
+    query = CatalogQuery.create(channel='album', album_reading=True, sources=['eagle'],
+        target=f'eagle_folder:{signature}:work', mode='non-h', sort='page_order')
+    sequence = catalog.image_sequence(query)
+    assert [catalog.get(item_id)['title'] for item_id in sequence] == [f'{index}.jpg' for index in range(1, 101)]
+    response = client.get('/api/catalog/image-sequence', query_string={
+        'channel': 'album', 'album_reading': '1', 'source': 'eagle',
+        'target': query.target, 'sort': 'page_order', 'mode': 'non-h'})
+    assert response.status_code == 200
+    assert response.json['ids'] == sequence
+
+
 def test_classification_common_tags_counts_overrides_and_inheritance(albums):
     from src.flowinone.catalog.classification import ClassificationService
     _app, _client, db, sync, catalog, _source, folders, items, *_rest = albums

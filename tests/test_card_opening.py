@@ -1,0 +1,207 @@
+"""Cards lead to the original website or media reader; preview remains optional."""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
+
+from bs4 import BeautifulSoup
+from flask import send_file
+import pytest
+from werkzeug.serving import make_server
+
+from run import create_app
+from src.flowinone.catalog.browse import CatalogService
+from src.flowinone.catalog.sync import CatalogSyncService
+from src.flowinone.resource_library.database import get_resource_database
+
+
+@pytest.fixture
+def viewing_library(tmp_path, monkeypatch):
+    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
+        'eagle': True, 'chrome': False, 'youtube': False, 'db': False})
+    monkeypatch.setattr(CatalogService, '_eagle_allowed', lambda self: True)
+    monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: True)
+    monkeypatch.setattr('src.flowinone.catalog.presentation.resolve_bookmark_ids', lambda *args: [])
+    app = create_app({'TESTING': True, 'FLOWINONE_CATALOG_SYNC_INLINE': False,
+                      'FLOWINONE_RESOURCE_DB_PATH': str(tmp_path / 'viewing.db'),
+                      'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})
+    db = get_resource_database(tmp_path / 'viewing.db')
+    sync, ids = CatalogSyncService(db), {}
+    with db.write_transaction() as conn:
+        for source in ('bookmarks', 'eagle', 'local'):
+            for index in range(12):
+                key = f'{source}-{index:02d}'
+                kind = 'video' if source == 'eagle' and index == 0 else 'image'
+                url = f'https://example.test/{key}'
+                ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
+                    item_type='web_page' if source == 'bookmarks' else kind,
+                    title=f'Design {key}', original_url=url if source == 'bookmarks' else '',
+                    detail_uri=url if source == 'bookmarks' else
+                        f'/EAGLE_{kind}/{key}/' if source == 'eagle' else f'/image/{key}.jpg',
+                    thumbnail_ref='/static/collection_non_h.svg',
+                    tags=(('design', 'source'),), metadata={'folder_path': 'Design'} if source == 'bookmarks' else {})
+
+    def loader(key):
+        return ({'name': f'Design {key}', 'tags': ['design']},
+                {'name': f'Design {key}', 'relative_path': key,
+                 'source_url': '/test-clip.mp4' if key == 'eagle-00' else '/static/collection_non_h.svg',
+                 'thumbnail_route': '/static/collection_non_h.svg', 'mime_type': 'video/mp4'})
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_image_details', loader)
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_video_details', loader)
+    return app, ids
+
+
+@pytest.mark.parametrize('selected', ['bookmarks', 'eagle', 'all'])
+def test_direct_links_and_optional_preview_keep_the_source_contract(viewing_library, selected):
+    app, ids = viewing_library
+    client = app.test_client()
+    if selected != 'all':
+        client.set_cookie('flowinone_browse_sources', selected)
+    root = '/navigator/?q=Design&tags=design&sort=title&limit=48&view=grid'
+    soup = BeautifulSoup(client.get(root, follow_redirects=True).data, 'html.parser')
+    for card in soup.select('[data-navigator-item]'):
+        source = card['data-card-source']
+        cover = card.select_one('.gallery-card-media')
+        title = card.select_one('h3 a')
+        for link in (cover, title):
+            if source in ('bookmarks', 'eagle'):
+                assert not link.has_attr('data-gallery-detail-open')
+                assert card.select_one('button[data-gallery-detail-open]')
+            if source == 'bookmarks':
+                assert link['target'] == '_blank'
+                assert link['href'].startswith('https://example.test/bookmarks-')
+            elif source == 'eagle':
+                assert link['href'].startswith('/EAGLE_')
+                assert link.get('target') != '_blank'
+                back = parse_qs(urlsplit(link['href']).query)['return_to'][0]
+                assert parse_qs(urlsplit(back).query)['q'] == ['Design']
+                reader = BeautifulSoup(client.get(link['href']).data, 'html.parser')
+                assert reader.select_one('.media-reading-stage img, .media-reading-stage video')
+                assert reader.select_one('.detail-reading-nav a')['href'] == back
+            else:
+                assert link.has_attr('data-gallery-detail-open')
+    management = soup.select_one('[data-gallery-detail-management]')
+    assert not management.has_attr('open')
+    assert management.select_one('[data-gallery-classification-edit]')
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+@pytest.mark.parametrize('ui', ['baseline', 'curator', 'workbench'])
+def test_desktop_direct_open_preview_and_appended_return(viewing_library, width, ui):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, ids = viewing_library
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        pytest.skip('ffmpeg is needed to verify video playback')
+    clip = Path(app.config['FLOWINONE_RESOURCE_DB_PATH']).with_suffix('.mp4')
+    subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-f', 'lavfi', '-i',
+                    'color=c=0x436b59:s=320x180:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', str(clip)], check=True)
+    app.add_url_rule('/test-clip.mp4', 'test_clip', lambda: send_file(clip, conditional=True))
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    capture = Path(os.environ['FLOWINONE_REVIEW_DIR']) if os.environ.get('FLOWINONE_REVIEW_DIR') else None
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.context.route('https://**/*', lambda route: route.fulfill(body='<h1>Original website</h1>', content_type='text/html'))
+            page.goto(base + f'/navigator/?source=bookmarks&q=Design&tags=design&sort=title&limit=4&ui={ui}', wait_until='networkidle')
+            first = page.locator('[data-navigator-item]').first
+            quick_preview = first.locator('button[data-gallery-detail-open]')
+            assert first.locator('h3').bounding_box()['y'] < first.locator('.gallery-site-domain').bounding_box()['y']
+            page.mouse.move(0, 0)
+            playwright.expect(quick_preview).to_have_css('opacity', '0')
+            first.hover()
+            playwright.expect(quick_preview).to_have_css('opacity', '1')
+            favorite = first.locator('.navigator-favorite')
+            favorite.click()
+            playwright.expect(favorite).to_have_attribute('aria-pressed', 'true')
+            page.locator('#navigator-q').focus()
+            page.mouse.move(0, 0)
+            playwright.expect(favorite).to_have_css('opacity', '1')
+            playwright.expect(quick_preview).to_have_css('opacity', '0')
+            first.locator('.gallery-card-media').focus()
+            playwright.expect(quick_preview).to_have_css('opacity', '1')
+            if capture:
+                capture.mkdir(parents=True, exist_ok=True)
+                page.locator('#navigator-q').focus()
+                page.mouse.move(0, 0)
+                playwright.expect(quick_preview).to_have_css('opacity', '0')
+                page.screenshot(path=str(capture / f'cards-bookmarks-{ui}-{width}.png'))
+            page.locator('[data-browse-next]').click()
+            page.wait_for_function('document.querySelectorAll("[data-navigator-item]").length === 8')
+            card = page.locator('[data-navigator-item]').nth(6)
+            link = card.locator('.gallery-card-media')
+            for target in (link, card.locator('h3 a')):
+                target.scroll_into_view_if_needed()
+                before = page.evaluate('scrollY')
+                with page.expect_popup() as popup:
+                    target.click()
+                popup.value.wait_for_load_state()
+                assert popup.value.url.startswith('https://example.test/bookmarks-')
+                popup.value.close()
+                assert not page.locator('[data-gallery-detail]').evaluate('(el) => el.open')
+                assert abs(page.evaluate('scrollY') - before) < 20
+            preview = card.locator('button[data-gallery-detail-open]')
+            preview.click()
+            page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
+            assert not page.locator('[data-gallery-classification-edit]').is_visible()
+            assert not page.locator('[data-gallery-detail-description]').is_visible()
+            page.locator('[data-gallery-detail-management] > summary').click()
+            assert page.locator('[data-gallery-classification-edit]').is_visible()
+            page.locator('.navigator-detail-related-item').first.click()
+            page.wait_for_function('!document.querySelector("[data-gallery-detail-management]").open')
+            page.keyboard.press('Escape')
+            assert preview.evaluate('(el) => el === document.activeElement')
+            page.locator('[data-source-shortcut][value=eagle]').click()
+            page.wait_for_load_state('networkidle')
+            assert page.locator('#navigator-q').input_value() == 'Design'
+            assert {card for card in page.locator('[data-card-source]').evaluate_all('(els) => els.map(el => el.dataset.cardSource)')} == {'eagle'}
+            if capture:
+                page.mouse.move(0, 0)
+                page.screenshot(path=str(capture / f'cards-eagle-{ui}-{width}.png'))
+            # First item is a video and goes straight to its player.
+            page.locator('[data-navigator-item] h3 a').first.click()
+            page.wait_for_load_state('networkidle')
+            assert '/EAGLE_video/' in page.url
+            assert page.locator('.media-reading-stage video[controls]').is_visible()
+            assert not page.locator('video[autoplay]').count()
+            page.locator('.media-reading-stage video').evaluate('(video) => video.play()')
+            page.wait_for_function('document.querySelector("video").currentTime > 0')
+            page.locator('.detail-reading-nav a').first.click()
+            page.wait_for_load_state('networkidle')
+            page.locator('[data-browse-next]').click()
+            page.wait_for_function('document.querySelectorAll("[data-navigator-item]").length === 8')
+            image = page.locator('[data-navigator-item]').nth(6).locator('.gallery-card-media')
+            image.scroll_into_view_if_needed()
+            before = page.evaluate('scrollY')
+            image.click()
+            playwright.expect(page.locator('[data-image-position]')).to_contain_text(' / ')
+            assert '/EAGLE_image/' in page.url
+            assert page.locator('.media-reading-stage img').is_visible()
+            related = page.locator('[data-related-item]')
+            assert related.count() > 0
+            assert all('/EAGLE_' in href for href in related.evaluate_all('(els) => els.map(el => el.href)'))
+            if capture:
+                capture.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(capture / f'viewing-{ui}-{width}.png'))
+            page.locator('.detail-reading-nav a').first.click()
+            page.wait_for_load_state('networkidle')
+            page.wait_for_function('document.querySelectorAll("[data-navigator-item]").length >= 8')
+            page.wait_for_function('(old) => Math.abs(scrollY - old) < 30', arg=before)
+            assert page.locator('[data-source-shortcut][value=eagle]').get_attribute('aria-pressed') == 'true'
+            assert page.locator('#navigator-q').input_value() == 'Design'
+            assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()

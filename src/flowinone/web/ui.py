@@ -138,6 +138,11 @@ def render_media_detail(**context):
         modes.require_origin(*origin, current_mode(), {**media, **metadata, 'relative_path': origin[1]})
         context['related_items'] = modes.filter_records(context.get('related_items') or [], origin[0], current_mode())
     targets = detail_browse_targets(*origin) if origin else []
+    if origin:
+        from src.flowinone.catalog.reading_web import media_reader
+        context['media_reader']=media_reader(origin)
+    from .image_viewer import image_viewer_context
+    context['image_viewer'] = image_viewer_context(origin, context['media_kind'])
     context.setdefault("title", f"{metadata.get('name') or media.get('name') or '項目詳情'} · Flowinone")
     return render_template("detail.html", detail={
         "kind": context["media_kind"], "title": metadata.get("name") or media.get("name"),

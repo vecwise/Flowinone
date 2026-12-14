@@ -1,5 +1,25 @@
 (() => {
   'use strict';
+  const shortcuts = document.querySelector('[data-source-shortcuts]');
+  if (shortcuts) {
+    const buttons = [...shortcuts.querySelectorAll('[data-source-shortcut]')];
+    let switching = false;
+    shortcuts.addEventListener('submit', (event) => {
+      if (switching) { event.preventDefault(); return; }
+      switching = true;
+      shortcuts.querySelector('input[name="return_to"]').value = window.location.pathname + window.location.search + window.location.hash;
+      shortcuts.setAttribute('aria-busy', 'true');
+      shortcuts.querySelector('[data-source-shortcuts-status]').textContent = '正在切換瀏覽來源…';
+      try {
+        if (event.submitter) sessionStorage.setItem('flowinone-source-shortcut-focus', event.submitter.value);
+      } catch (_) { /* Native submission still works without storage. */ }
+    });
+    try {
+      const focused = sessionStorage.getItem('flowinone-source-shortcut-focus');
+      sessionStorage.removeItem('flowinone-source-shortcut-focus');
+      buttons.find((button) => button.value === focused)?.focus({preventScroll: true});
+    } catch (_) { /* Storage is optional. */ }
+  }
   const form = document.querySelector('[data-global-sources]');
   if (!form) return;
   const inputs = [...form.querySelectorAll('input[name="source"]')];

@@ -1,9 +1,27 @@
 (() => {
   'use strict';
   const menus = [...document.querySelectorAll('details.compact-menu, .catalog-toolbar > details.navigator-advanced')];
+  const fitPanels = () => menus.filter((menu) => menu.open).forEach((menu) => {
+    const panel = menu.querySelector(':scope > .catalog-filter-panel, :scope > .compact-menu-panel');
+    if (!panel) return;
+    panel.style.removeProperty('top');
+    panel.style.removeProperty('bottom');
+    let available = window.innerHeight - panel.getBoundingClientRect().top - 12;
+    const anchor = menu.querySelector('summary').getBoundingClientRect();
+    if (available < 160 && anchor.top > 180) {
+      panel.style.top = 'auto';
+      panel.style.bottom = 'calc(100% + 8px)';
+      available = anchor.top - 20;
+    }
+    panel.style.maxHeight = `${Math.max(80, available)}px`;
+    panel.style.overflowY = 'auto';
+  });
   menus.forEach((menu) => menu.addEventListener('toggle', () => {
     if (menu.open) menus.forEach((other) => { if (other !== menu && !other.contains(menu)) other.open = false; });
+    if (menu.open) requestAnimationFrame(fitPanels);
   }));
+  window.addEventListener('resize', fitPanels);
+  window.addEventListener('scroll', fitPanels, { passive: true });
   document.addEventListener('click', (event) => {
     menus.forEach((menu) => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
   });

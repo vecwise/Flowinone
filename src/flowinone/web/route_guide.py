@@ -136,9 +136,11 @@ def build_route_guide(database):
                   for channel, label in CHANNEL_LABELS.items())
     browse.extend([
         entry('catalog.collection_home', 'Collection 首頁', 'collection_home.html'),
+        entry('catalog.collection_directory', '全部主題集合', 'collection_home.html'),
         entry('catalog.collection_entry', '履歷與求職 Collection', '→ browse.html', values={'collection_key': 'career'}),
     ])
     detail = [
+        entry('catalog.reading_resume', '從作品進度續看', '→ browse.html / detail.html', sample='inventory_item'),
         entry("media.view_image", "本機圖片詳情", "detail.html", sample="local_image"),
         entry("media.view_video", "本機影片詳情", "detail.html", sample="local_video"),
         entry("eagle.view_eagle_image", "Eagle 圖片詳情", "detail.html", sample="eagle_image", feature="eagle"),
@@ -157,6 +159,8 @@ def build_route_guide(database):
         entry('catalog.preference_settings', '偏好管理', 'manage.html'),
         entry('catalog.media_review', '媒體待確認', 'manage.html'),
         entry('catalog.collection_settings', '自訂智慧 Collections', 'manage.html'),
+        entry('catalog.home_collection_settings', '首頁集合整理與恢復', 'manage.html'),
+        entry('catalog.home_collection_options', '集合封面與順序', 'manage.html', values={'key': 'career'}),
         entry('catalog.collection_editor', '建立智慧 Collection', 'manage.html'),
         entry("resource_library.resource_index", "新增與匯入", "manage.html"),
         entry("local.view_item_db", "本機索引", "manage.html", feature="db"),

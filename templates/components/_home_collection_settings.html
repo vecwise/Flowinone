@@ -1,0 +1,12 @@
+<section class="resource-surface" aria-labelledby="home-settings-title">
+  <h2 id="home-settings-title">首頁集合整理</h2>
+  <p>置頂、隱藏與封面設定各自保留。隱藏只移除首頁入口，不會刪除作品。</p>
+  <nav class="mode-tabs" aria-label="整理哪個模式">{% for key,label in mode_labels.items() %}<a href="{{ url_for('catalog.home_collection_settings',mode=key) }}" {% if organize_mode==key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if home_preferences %}<ul class="home-preference-list">{% for pref in home_preferences %}<li>
+    <div><strong>{{ pref.label }}</strong><p>{{ '已置頂 · ' if pref.pinned }}{{ '已隱藏 · ' if pref.hidden }}{{ '已選封面 · ' if pref.cover_item_id }}{{ '已保存智慧集合 · ' if pref.saved_collection_key }}{{ '瀏覽過 ' ~ pref.visit_count ~ ' 次' if pref.visit_count }}</p></div>
+    <a class="action-button" href="{{ url_for('catalog.home_collection_options',key=pref.saved_collection_key or pref.entry_key) }}">調整設定</a>
+    {% if pref.hidden %}<form method="post" action="{{ url_for('catalog.home_collection_options',key=pref.saved_collection_key or pref.entry_key) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}"><button type="submit" name="action" value="restore" class="action-button">恢復到首頁</button></form>{% endif %}
+  </li>{% endfor %}</ul>{% else %}<p>尚未整理或開啟這個模式的集合。回首頁，使用集合旁的「整理」開始。</p>{% endif %}
+  <a href="{{ url_for('catalog.collection_home',mode=organize_mode) }}">返回這個模式首頁</a>
+</section>

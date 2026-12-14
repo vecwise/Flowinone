@@ -36,6 +36,8 @@ def query_pairs(query: CatalogQuery, *, cursor=None, return_to=None):
         pairs.append(('channel', query.channel))
     if query.album_reading:
         pairs.append(('album_reading', '1'))
+    if query.presentation:
+        pairs.append(('presentation', query.presentation))
     if query.mode:
         pairs.append(('mode', query.mode))
     if return_to:

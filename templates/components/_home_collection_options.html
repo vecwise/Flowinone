@@ -1,0 +1,21 @@
+{% set entry=organizing_collection %}{% set pref=home_preference %}
+<section class="resource-surface home-collection-options" aria-labelledby="home-options-title">
+  <h2 id="home-options-title">{{ entry.label }}</h2><p>{{ entry.description }}</p>
+  <p>模式：{{ mode_labels[entry.mode] }} · 目前來源：{% for key,label in browse_source_options %}{% if key in browse_selected_sources %}{{ label }} {% endif %}{% endfor %}。封面只使用這個集合在目前範圍內的作品。{% if 'eagle' in browse_selected_sources and not organize_eagle_allowed %}Eagle 目前暫停使用，先保留原封面設定。{% endif %}</p>
+  {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if home_preference_error %}<p class="resource-alert is-error" role="alert">{{ home_preference_error }}</p>{% endif %}
+  {% if entry.key.startswith('auto-') %}<form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label class="home-save-label">保存名稱<input name="save_label" maxlength="80" required value="{{ request.form.get('save_label',entry.label) }}"></label><button type="submit" class="action-button" name="action" value="save">保存為智慧 Collection</button><p>保存後可以編輯名稱與規則，新符合的作品仍會自動加入。</p></form>{% else %}<p><a href="{{ url_for('catalog.collection_editor',key=entry.key) if entry.key.startswith('custom-') else url_for('catalog.collection_home',mode=entry.mode) }}">{{ '編輯智慧集合條件' if entry.key.startswith('custom-') else '返回模式首頁' }}</a></p>{% endif %}
+  <form method="post" id="home-options-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="settings">
+    <div class="home-preference-controls"><label><input type="checkbox" name="pinned" {% if pref.pinned %}checked{% endif %}>置頂於首頁</label><label><input type="checkbox" name="hidden" {% if pref.hidden %}checked{% endif %}>隱藏首頁入口</label><label>置頂順序（較小在前）<input type="number" name="sort_order" min="0" max="9999" value="{{ pref.sort_order|default(0) }}"></label><button class="action-button primary" type="submit">儲存首頁設定</button></div>
+    <fieldset class="home-cover-options"><legend>集合封面</legend>
+      <label><input type="radio" name="cover_item_id" value="" {% if not pref.cover_item_id %}checked{% endif %}>自動選擇代表作品</label>
+      {% if pref.cover_item_id and pref.cover_item_id not in cover_choices|map(attribute='id')|list %}<label><input type="radio" name="cover_item_id" value="{{ pref.cover_item_id }}" checked>保留目前指定作品（若已不在目前範圍，首頁暫用自動封面）</label>{% endif %}
+    </fieldset>
+  </form>
+  <form method="get" class="home-cover-search"><label for="cover-q">在集合裡找封面</label><input type="search" id="cover-q" name="q" value="{{ cover_query.q }}"><button type="submit" class="action-button">搜尋封面作品</button></form>
+  <div class="home-cover-picker">{% for item in cover_choices %}<label><input type="radio" name="cover_item_id" form="home-options-form" value="{{ item.id }}" {% if pref.cover_item_id==item.id %}checked{% endif %}>{% if item.thumbnail_ref %}<img src="{{ item.thumbnail_ref }}" alt="" width="160" height="110" loading="lazy">{% endif %}<span>{{ item.title }}</span></label>{% endfor %}</div>
+  {% if not cover_choices %}<p>目前來源或搜尋中沒有可選的封面作品；請調整搜尋或來源。隱藏與置頂仍可以單獨設定。</p>{% endif %}
+  {% if cover_next %}<a href="{{ url_for('catalog.home_collection_options',key=entry.key,q=cover_query.q or None,cursor=cover_next) }}">下一批封面作品</a>{% endif %}
+  <div class="smart-actions"><button class="action-button primary" type="submit" form="home-options-form">儲存首頁設定</button><a href="{{ url_for('catalog.collection_entry',collection_key=entry.key,presentation='works') }}">瀏覽這個集合</a><a href="{{ url_for('catalog.home_collection_settings',mode=entry.mode) }}">返回首頁集合整理</a></div>
+</section>

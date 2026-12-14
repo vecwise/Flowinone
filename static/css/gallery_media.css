@@ -54,7 +54,7 @@ html[data-ui] .browse-page .gallery-grid[data-gallery-view="list"] :is(img, vide
 .gallery-pagination [aria-disabled="true"] { pointer-events: none; opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .browse-page .gallery-card-actions { transition: none; } }
 
-/* Web collections expose identity and actions; image viewing keeps its quiet layout. */
+/* Source-specific card hierarchy; opening and source selection stay independent. */
 html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] { gap: 18px 14px; }
 html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card:not([data-media-category="image"]) .gallery-card-body { padding: 10px 2px 2px; gap: 6px; }
 .navigator-page .gallery-card:not([data-media-category="image"]) .gallery-card-source { display: flex; font-size: .72rem; font-weight: 500; }
@@ -65,6 +65,32 @@ html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-c
 .navigator-page .gallery-card:not([data-media-category="image"]) .gallery-card-location { display: flex; }
 .gallery-card-location span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gallery-card-location svg { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
-.navigator-page .gallery-card:not([data-media-category="image"]) .gallery-card-actions,
-.navigator-page .gallery-card:has(.navigator-favorite[aria-pressed="true"]) .gallery-card-actions { opacity: 1; }
 .gallery-original-link { text-decoration: none; }
+
+/* Bookmarks read as covers, titles, and recognizable websites. */
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"][data-gallery-shape="auto"] .gallery-card[data-card-source="bookmarks"][data-media-category="page"] .gallery-card-media { aspect-ratio: 16 / 10; }
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card[data-card-source="bookmarks"] .gallery-card-body { padding: 12px 2px 2px; gap: 5px; }
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"][data-gallery-names="auto"] .gallery-card[data-card-source="bookmarks"] .gallery-card-body { display: grid; }
+html[data-ui] .navigator-page .gallery-card[data-card-source="bookmarks"] h3 { order: -1; font-size: 1rem; font-weight: 650; line-height: 1.5; }
+.navigator-page .gallery-card[data-card-source="bookmarks"] h3 a { -webkit-line-clamp: 2; }
+.navigator-page .gallery-card[data-card-source="bookmarks"] .gallery-card-source { display: flex; gap: 10px; font-size: .8rem; line-height: 1.5; }
+.navigator-page .gallery-card[data-card-source="bookmarks"] .gallery-site-domain { flex: 1 1 0; color: var(--fo-muted-text); }
+.navigator-page .gallery-card[data-card-source="bookmarks"] .gallery-card-location,
+.navigator-page .gallery-card[data-card-source="bookmarks"][data-media-category="page"] .gallery-type-badge { display: none; }
+.navigator-page:has([data-source-shortcut][value="bookmarks"][aria-pressed="true"]) .gallery-card[data-card-source="bookmarks"] .gallery-card-source-label { display: none; }
+
+/* Eagle keeps the artwork large and its supporting copy quiet. */
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card[data-card-source="eagle"] .gallery-card-body { padding: 8px 0 0; gap: 3px; }
+html[data-ui] .navigator-page .gallery-card[data-card-source="eagle"] h3 { order: -1; font-size: .86rem; font-weight: 500; line-height: 1.45; }
+.navigator-page .gallery-card[data-card-source="eagle"] .gallery-album-count { font-size: .75rem; }
+.navigator-page:has([data-source-shortcut][value="eagle"][aria-pressed="true"]) .gallery-card[data-card-source="eagle"] .gallery-card-source { display: none; }
+
+/* Invisible controls never intercept a cover click; Tab still reveals them. */
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card-actions { opacity: 1; }
+.navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card-actions > :is(.gallery-icon-button, .gallery-card-more) { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+.navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card:is(:hover, :focus-within, :has(.gallery-card-more[open])) .gallery-card-actions > :is(.gallery-icon-button, .gallery-card-more),
+.navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card-actions > .navigator-favorite[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+.navigator-page .gallery-grid[data-gallery-view="grid"] :is(.gallery-icon-button, .gallery-card-more > summary.gallery-icon-button) { background: var(--fo-surface); border-color: var(--fo-border); color: var(--fo-muted-text); }
+.navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-icon-button:is(:hover, :focus-visible) { color: var(--fo-primary); border-color: var(--fo-primary); }
+.navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-icon-button[aria-pressed="true"] { background: var(--fo-primary); border-color: var(--fo-primary); color: var(--fo-on-primary); }
+@media (prefers-reduced-motion: reduce) { .navigator-page .gallery-card-actions > :is(.gallery-icon-button, .gallery-card-more) { transition: none; } }

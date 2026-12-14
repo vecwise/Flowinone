@@ -1,0 +1,5 @@
+.reading-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 0; margin: 10px 0 18px; border-block: 1px solid var(--fo-border); }
+.reading-controls > div { display: grid; gap: 4px; margin-right: auto; }
+.reading-controls [role=status], .reading-next-empty, .reading-video-status { color: var(--fo-muted-text); font-size: .85rem; }
+.reading-controls [data-reading-next] { max-width: 54ch; overflow-wrap: anywhere; white-space: normal; }
+.reading-resume-link { color: var(--fo-primary); text-underline-offset: 3px; }

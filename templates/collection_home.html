@@ -1,27 +1,37 @@
 {% extends 'base_template.html' %}
 {% block surface_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/home_discovery.css') }}">
 {% endblock %}
 {% block page_content %}
-<main id="main-content" class="container collection-home">
-  <div class="collection-home-heading">
-    <h1>{{ mode_label }}</h1>
-    <p>選一個主題，接著瀏覽。會記住這次選擇的模式。</p>
+<main id="main-content" class="container collection-home discovery-home" data-home-scope="{{ home_scope }}">
+  <div class="home-heading"><div><h1>{{ mode_label }}<span>{{ home_mode.question }}</span></h1><p>{{ home_mode.description }}</p></div>
+    <form class="home-search" method="get" role="search" aria-label="主題集合搜尋"><label class="sr-only" for="home-q">搜尋主題集合</label><input id="home-q" name="q" type="search" placeholder="搜尋主題集合" value="{{ term }}">{% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}<button class="action-button" type="submit">搜尋</button></form>
   </div>
-  <nav class="collection-modes" aria-label="使用模式">
-    {% for key, label in browse_modes %}<a href="{{ url_for('catalog.collection_home', mode=key) }}" {% if mode == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
-    <span>目前來源：{% for source in browse_selected_sources %}{{ {'local':'本機','eagle':'Eagle','bookmarks':'書籤','resources':'新增網址'}[source] }}{{ '、' if not loop.last }}{% endfor %}</span>
-  </nav>
-  <section aria-labelledby="collections-heading">
-    <div class="collection-section-heading"><h2 id="collections-heading">{{ mode_label }} Collections</h2><span>{{ collections|length }} 個主題</span><a class="action-button" href="{{ url_for('catalog.collection_editor', mode=mode) }}">建立 Collection</a><a href="{{ url_for('catalog.collection_settings') }}">管理集合</a></div>
-    <div class="collection-grid">
-      {% for entry in collections %}
-      <a class="collection-card" href="{{ url_for('catalog.collection_entry', collection_key=entry.key) }}" data-collection="{{ entry.key }}">
-        <div class="collection-cover"><img src="{{ entry.cover }}" alt="" width="720" height="432"></div>
-        <div class="collection-card-copy"><div><h3>{{ entry.label }}</h3><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></div><p>{{ entry.description }}</p><small>{{ mode_label }} · {{ entry.count }} 個項目</small></div>
-      </a>
-      {% endfor %}
-    </div>
-  </section>
+  {% include 'components/_browse_sources.html' %}
+  <nav class="home-types" aria-label="集合類型">{% for key, label in type_options %}<a href="{{ home_url(kind=key or None,page=None,batch=None) }}" {% if kind == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}<a class="home-directory-link" href="{{ url_for('catalog.collection_directory') }}">全部集合</a></nav>
+  {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if 'eagle' in browse_selected_sources and not eagle_available %}<p class="resource-alert" role="status">Eagle 目前不可用或不是已固定的主要庫，暫時只顯示其他所選來源。<a href="{{ url_for('local.source_management') }}">檢查來源與同步</a></p>{% endif %}
+  {% if listing %}
+    <section aria-labelledby="home-directory-heading"><div class="home-section-heading"><h2 id="home-directory-heading">{{ '全部集合' if directory and not term and not kind else '符合的主題集合' }}</h2><span>{{ filtered_count }} 個集合</span><a href="{{ url_for('catalog.collection_home',mode=mode) }}">回到推薦首頁</a></div>
+    <div class="home-topic-grid">{% for entry in shown %}{% with shelf_name='directory' %}{% include 'components/_home_collection_card.html' %}{% endwith %}{% endfor %}</div>
+    {% if not shown %}<div class="home-empty" role="status">{% if not browse_selected_sources %}<h3>尚未選擇瀏覽來源</h3><p>請在上方勾選至少一個來源，再按「Apply／套用來源」，查看這個模式的主題集合。</p>{% else %}<h3>這個範圍沒有符合的集合</h3><p>{% if term or kind %}試試清除集合搜尋或類型，或調整上方來源。{% else %}尚未有足夠的主題資料。可以從收藏搜尋儲存條件，建立自己的集合。{% endif %}</p><a href="{{ url_for('catalog.collection_home',mode=mode) }}">清除集合搜尋與類型</a>{% endif %}</div>{% endif %}
+    {% if pages > 1 %}<nav class="home-pagination" aria-label="集合目錄分頁">{% if page > 1 %}<a href="{{ home_url(page=page-1) }}">上一頁</a>{% endif %}<span>第 {{ page }}／{{ pages }} 頁</span>{% if page < pages %}<a href="{{ home_url(page=page+1) }}">下一頁</a>{% endif %}</nav>{% endif %}
+    </section>
+  {% else %}
+    {% for key, title, note in [('featured','這次的精選','換個方向，逛逛熟悉的收藏'),('topics','沿著主題繼續逛','同一批收藏，可以有不同的組合')] %}
+      {% if shelves[key] %}<section class="home-shelf" aria-labelledby="home-{{ key }}"><div class="home-section-heading"><h2 id="home-{{ key }}">{{ title }}</h2><span>{{ note }}</span>{% if key == 'featured' %}{% if shelves.refresh_available %}<a href="{{ home_url(batch=batch+1) }}" data-home-refresh>換一批</a>{% else %}<span class="home-refresh-note" data-home-refresh-unavailable>{{ shelves.refresh_note }}</span>{% endif %}{% else %}<a href="{{ url_for('catalog.collection_directory',mode=mode) }}">查看全部</a>{% endif %}</div>
+      <div class="{{ 'home-featured-grid' if key == 'featured' else 'home-topic-grid' }}">{% for entry in shelves[key] %}{% with shelf_name=key %}{% include 'components/_home_collection_card.html' %}{% endwith %}{% endfor %}</div></section>{% endif %}
+    {% endfor %}
+    {% if not shelves.featured %}<section class="home-empty" role="status">{% if not browse_selected_sources %}<h2>尚未選擇瀏覽來源</h2><p>請在上方勾選至少一個來源，再按「Apply／套用來源」，查看這個模式的主題集合。</p>{% else %}<h2>一起整理出下一個主題</h2><p>目前範圍還沒有足夠的主題資料。可以調整來源，或從收藏搜尋把條件存成 Collection。</p>{% if mode == 'h' and 'eagle' not in browse_selected_sources %}<p>目前沒有選取 Eagle；若要逛 Eagle 主題，請在上方勾選並套用來源。</p>{% endif %}<a class="action-button" href="{{ url_for('catalog.collection_editor',mode=mode) }}">建立 Collection</a>{% endif %}</section>{% endif %}
+    {% if continuing_works %}<section class="home-shelf" aria-labelledby="home-reading"><div class="home-section-heading"><h2 id="home-reading">從上次看到的地方繼續</h2></div><div class="home-continue-list">{% for item in continuing_works %}<a href="{{ url_for('catalog.reading_resume',item_id=item.id) }}"><strong>{{ item.title }}</strong><span>{{ item.reading_label }}</span></a>{% endfor %}</div></section>{% endif %}
+    {% if shelves.continuing %}<section class="home-shelf" aria-labelledby="home-continuing"><div class="home-section-heading"><h2 id="home-continuing">接著逛</h2><span>最近開啟的集合</span></div><div class="home-continue-list">{% for entry in shelves.continuing %}<a href="{{ url_for('catalog.collection_entry',collection_key=entry.key,presentation='works') }}" data-home-entry="{{ entry.key }}"><strong>{{ entry.label }}</strong><span>{{ entry.count }} 筆作品</span></a>{% endfor %}</div></section>{% endif %}
+    {% if shelves.people or shelves.recent %}<div class="home-supporting">
+      {% if shelves.people %}<section aria-labelledby="home-people"><div class="home-section-heading"><h2 id="home-people">{{ home_mode.people_heading }}</h2><span>{{ home_mode.people_note }}</span></div><div class="home-person-grid">{% for entry in shelves.people %}<a href="{{ url_for('catalog.collection_entry',collection_key=entry.key,presentation='works') }}" data-home-entry="{{ entry.key }}"><strong>{{ entry.label }}</strong><span>{{ entry.count }} 筆作品</span></a>{% endfor %}</div></section>{% endif %}
+      {% if shelves.recent %}<section aria-labelledby="home-recent"><div class="home-section-heading"><h2 id="home-recent">最近有新內容的集合</h2></div><div class="home-recent-list">{% for entry in shelves.recent %}<a href="{{ url_for('catalog.collection_entry',collection_key=entry.key,presentation='works') }}" data-home-entry="{{ entry.key }}"><strong>{{ entry.label }}</strong><span>近 7 天新增 {{ entry.new_count }} 筆</span></a>{% endfor %}</div></section>{% endif %}
+    </div>{% endif %}
+    {% if shelves.saved %}<section class="home-shelf" aria-labelledby="home-saved"><div class="home-section-heading"><h2 id="home-saved">我的集合與完整收藏</h2><span>保留自己整理的入口</span><a href="{{ url_for('catalog.collection_editor',mode=mode) }}">建立 Collection</a><a href="{{ url_for('catalog.collection_settings') }}">管理集合</a></div><div class="home-topic-grid">{% for entry in shelves.saved %}{% with shelf_name='saved' %}{% include 'components/_home_collection_card.html' %}{% endwith %}{% endfor %}</div></section>{% endif %}
+  {% endif %}
+  <footer class="home-footer"><span>{{ mode_label }} · 主題可以重疊，原始作品不複製</span><a href="{{ url_for('catalog.home_collection_settings',mode=mode) }}">首頁集合整理與恢復</a><a href="{{ url_for('catalog.mode_settings') }}">檢查模式與收錄規則</a></footer>
 </main>
 {% endblock %}

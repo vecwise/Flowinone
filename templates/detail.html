@@ -32,4 +32,5 @@
   {% endif %}
 </main>
 <script src="{{ url_for('static', filename='js/current_context.js') }}"></script>
+{% if image_viewer %}<script src="{{ url_for('static', filename='js/image_viewer.js') }}"></script>{% endif %}
 {% endblock %}

@@ -4,6 +4,18 @@
   <p>在收藏總覽開啟項目的「分類與標籤」，可用「瀏覽模式」人工指定或還原。管理收藏始終保留全部模式，方便整理。</p>
   {% for message in get_flashed_messages(category_filter=['classification']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
   {% if mode_error %}<p class="resource-alert is-error" role="alert">{{ mode_error }}</p>{% endif %}
+  {% if eagle_mode_library != 'legacy' %}
+  <form method="post" class="mode-rules-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="library"><input type="hidden" name="library_signature" value="{{ eagle_mode_library }}">
+    <fieldset><legend>目前 Eagle 資源庫的整庫瀏覽模式</legend>
+      <p>綁定目前資源庫，覆蓋來源自動分類；單筆與所屬圖集的人工指定仍優先。不修改 Eagle 檔案。</p>
+      <label for="eagle-library-mode">資源庫模式</label>
+      <select id="eagle-library-mode" name="library_mode"><option value="">依原有規則分類</option>{% for key, label in mode_options %}<option value="{{ key }}" {% if eagle_library_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <button class="action-button" type="submit">儲存資源庫模式</button>
+    </fieldset>
+  </form>
+  {% endif %}
   <form method="post" class="mode-rules-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% for key, label in [('h','H'), ('music','music')] %}

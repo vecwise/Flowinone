@@ -407,28 +407,50 @@ class CatalogService:
             params["added_to"] = query.added_to
             conditions.append("i.captured_at<=:added_to")
         if query.tags:
-            tag_placeholders = []
-            for index, tag in enumerate(query.tags):
-                params[f"tag_{index}"] = tag
-                tag_placeholders.append(f":tag_{index}")
-            if query.tag_mode == "all" and len(query.tags) > 1:
-                params["tag_count"] = len(query.tags)
-                conditions.append(
-                    f"(SELECT COUNT(DISTINCT ct.normalized_name) FROM catalog_item_tags cit JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=i.id AND ct.normalized_name IN ({','.join(tag_placeholders)})) >= :tag_count"
-                )
-            else:
-                # Start from the existing normalized-tag and tag/item indexes,
-                # rather than counting matching tags once for every item.
-                conditions.append(
-                    f"i.id IN (SELECT cit.catalog_item_id FROM catalog_tags ct "
-                    f"JOIN catalog_item_tags cit ON cit.tag_id=ct.id "
-                    f"WHERE ct.normalized_name IN ({','.join(tag_placeholders)}))"
-                )
+            from .aliases import AliasMap, normalized
+            with self.database.engine.connect() as conn:
+                aliases=AliasMap(conn)
+            groups={normalized(aliases.canonical('tag',tag)):aliases.variants('tag',tag) for tag in query.tags}
+            choices=list(groups.values()) if query.tag_mode=='all' else [list({v for group in groups.values() for v in group})]
+            for index,values in enumerate(choices):
+                params[f'tag_group_{index}']=json.dumps(values)
+                conditions.append(f'''i.id IN (SELECT cit.catalog_item_id FROM catalog_tags ct
+                    JOIN catalog_item_tags cit ON cit.tag_id=ct.id
+                    WHERE ct.normalized_name IN (SELECT value FROM json_each(:tag_group_{index})))''')
         if query.attribute:
             from .classification import filter_sql
+            # An indexed superset narrows the expensive effective-value checks.
+            # Direct values plus immediate parents/children include every common
+            # or inherited match; filter_sql remains the final authority.
+            from .aliases import AliasMap, normalized, person_sql
+            with self.database.engine.connect() as conn:
+                aliases=AliasMap(conn)
+            params['attribute_candidates'] = json.dumps([
+                v.split('=',1)[0]+'='+normalized(aliases.canonical('people',v.split('=',1)[1]))
+                    if v.split('=',1)[0] in {'people','author','artist'} and aliases.known('people',v.split('=',1)[1]) else v
+                for v in query.attribute])
+            conditions.append(f'''i.id IN (WITH attribute_candidates AS MATERIALIZED (
+                SELECT DISTINCT v.catalog_item_id FROM catalog_field_values v,json_each(v.values_json) j
+                WHERE v.field_key IN (SELECT substr(value,1,instr(value,'=')-1) FROM json_each(:attribute_candidates))
+                AND (CASE WHEN v.field_key IN ('people','author','artist') THEN v.field_key || '=' || {person_sql('j.value')}
+                    ELSE v.field_key || '=' || j.value END) IN (SELECT value FROM json_each(:attribute_candidates)))
+                SELECT catalog_item_id FROM attribute_candidates
+                UNION SELECT am.album_id FROM catalog_album_members am JOIN attribute_candidates ac ON ac.catalog_item_id=am.member_id
+                UNION SELECT am.member_id FROM catalog_album_members am JOIN attribute_candidates ac ON ac.catalog_item_id=am.album_id)''')
             clause, bindings = filter_sql(query.attribute, query.attribute_scope, query.country_mode)
             conditions.append(clause)
             params.update(bindings)
+        if query.presentation == 'works' and not query.album_reading:
+            from dataclasses import replace
+            # A type tab must not reintroduce pages of a visible album. Search,
+            # source, mode and Collection conditions still constrain its parent.
+            parent_query = replace(query, presentation='', channel='', media='', item_type='', cursor='')
+            parent_sql, parent_params = self.membership_query(parent_query, topic_search=topic_search)
+            parent_sql = re.sub(r':([a-zA-Z_]\w*)', lambda match: ':works_' + match[1], parent_sql)
+            params.update({'works_' + key: value for key, value in parent_params.items()})
+            conditions.append('''i.id NOT IN (WITH work_scope AS MATERIALIZED (''' + parent_sql + ''')
+                SELECT am.member_id FROM catalog_album_members am JOIN work_scope ws ON ws.id=am.album_id
+                JOIN catalog_items wa ON wa.id=am.album_id WHERE wa.item_type='album')''')
         rank_expression = "0.0"
         match_select = """
             NULL AS fts_matched_title,
@@ -441,13 +463,42 @@ class CatalogService:
             conditions.append("0=1")
         if query.q and _fts_query(query.q):
             fts = _fts_query(query.q)
+            from .aliases import AliasMap, normalized
+            with self.database.engine.connect() as conn:
+                aliases=AliasMap(conn)
+            alias_kinds=[kind for kind in ('tag','people') if (kind,normalized(query.q)) in aliases.lookup
+                         or (kind,normalized(query.q)) in aliases.names]
+            alias_union=''
+            if alias_kinds:
+                variants={v for kind in alias_kinds for v in aliases.variants(kind,query.q)}
+                fts=' OR '.join('('+_fts_query(v)+')' for v in sorted(variants) if _fts_query(v))
+                alias_clauses=[]
+                if 'tag' in alias_kinds:
+                    params['search_alias_tags']=json.dumps(aliases.variants('tag',query.q))
+                    alias_clauses.append('''EXISTS(SELECT 1 FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id
+                        WHERE it.catalog_item_id=i.id AND t.normalized_name IN (SELECT value FROM json_each(:search_alias_tags)))''')
+                if 'people' in alias_kinds:
+                    from .classification import filter_sql
+                    from .aliases import PEOPLE_FIELDS
+                    for field in PEOPLE_FIELDS:
+                        clause,bindings=filter_sql([field+'='+query.q])
+                        for key in sorted(bindings,key=len,reverse=True):
+                            name='search_alias_'+field+'_'+key
+                            clause=clause.replace(':'+key,':'+name)
+                            params[name]=bindings[key]
+                        alias_clauses.append(clause)
+                    params['search_alias_people']=json.dumps(aliases.variants('people',query.q))
+                    alias_clauses.append('''EXISTS(SELECT 1 FROM item_people ip JOIN people p ON p.id=ip.person_id
+                        WHERE ip.catalog_item_id=i.id AND flowinone_label(p.display_name)
+                        IN (SELECT value FROM json_each(:search_alias_people)))''')
+                alias_union=' UNION SELECT i.id FROM catalog_items i WHERE '+' OR '.join(alias_clauses)
             params["fts"] = fts
-            if re.search(r"[\u3400-\u9fff]", query.q):
+            if alias_kinds or re.search(r"[\u3400-\u9fff]", query.q):
                 # unicode61 treats uninterrupted Chinese as one token. Keep
                 # album substring matching, and allow topic resources to find
                 # Chinese phrases inside longer titles/descriptions/tags.
-                words = _search_terms(query.q.lower())
-                title_conditions = []
+                words = _search_terms(query.q.lower()) if re.search(r'[\u3400-\u9fff]',query.q) else []
+                title_conditions = [] if words else ['0=1']
                 for number, word in enumerate(words):
                     params[f"album_word_{number}"] = word
                     searchable = ("COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' || "
@@ -467,7 +518,7 @@ class CatalogService:
                     ), search_ids AS (
                         SELECT catalog_item_id FROM search_matches
                         UNION SELECT a.id FROM catalog_items a
-                        WHERE """ + substring_scope + " AND " + " AND ".join(title_conditions) + ") "
+                        WHERE """ + substring_scope + " AND " + " AND ".join(title_conditions) + alias_union + ") "
                 joins.extend([
                     "JOIN search_ids si ON si.catalog_item_id=i.id",
                     "LEFT JOIN search_matches sm ON sm.catalog_item_id=i.id",
@@ -479,6 +530,8 @@ class CatalogService:
                     sm.description_match AS fts_matched_description,
                     sm.tags_match AS fts_matched_tags,sm.content_match AS fts_matched_content,
                 """
+                if alias_kinds:
+                    match_select=match_select.replace('char(1)||i.title||char(2)',"''")
             else:
                 joins.append("JOIN catalog_fts f ON f.catalog_item_id=i.id")
                 conditions.append("catalog_fts MATCH :fts")
@@ -492,29 +545,8 @@ class CatalogService:
 
         return joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed
 
-    def list(
-        self,
-        query: CatalogQuery,
-        *,
-        candidate_ids: tuple[str, ...] | None = None,
-        include_facets: bool = True,
-        include_items: bool = True,
-    ) -> dict[str, Any]:
-        """Read a page, or only its cached exact total for topic chips."""
-        profile = None
-        if query.sort == 'personalized':
-            from dataclasses import replace
-            from .preferences import load_profile
-            query = replace(query, mode=query.mode or 'non-h')
-            with self.database.engine.connect() as conn:
-                profile = load_profile(conn, query.mode)
-        if candidate_ids is not None and not candidate_ids:
-            return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "preference_profile": profile.public() if profile else None, "facets": self.facets(query) if include_facets else {}}
-        cursor = self._decode_cursor(query)
-        if profile and cursor and cursor.get('preference_revision') != profile.revision:
-            from .preferences import PreferenceChanged
-            raise PreferenceChanged('偏好已更新，請從第一批重新瀏覽。')
-        joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(query, candidate_ids)
+    @staticmethod
+    def _ordering(query, rank_expression, params, profile=None, eagle_allowed=True):
         secondary_expression = None
 
         if query.sort == "page_order":
@@ -553,6 +585,32 @@ class CatalogService:
         if query.reverse:
             direction = "DESC" if direction == "ASC" else "ASC"
         id_direction = "DESC" if query.reverse else "ASC"
+        return sort_expression, direction, secondary_expression, id_direction
+
+    def list(
+        self,
+        query: CatalogQuery,
+        *,
+        candidate_ids: tuple[str, ...] | None = None,
+        include_facets: bool = True,
+        include_items: bool = True,
+    ) -> dict[str, Any]:
+        """Read a page, or only its cached exact total for topic chips."""
+        profile = None
+        if query.sort == 'personalized':
+            from dataclasses import replace
+            from .preferences import load_profile
+            query = replace(query, mode=query.mode or 'non-h')
+            with self.database.engine.connect() as conn:
+                profile = load_profile(conn, query.mode)
+        if candidate_ids is not None and not candidate_ids:
+            return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "preference_profile": profile.public() if profile else None, "facets": self.facets(query) if include_facets else {}}
+        cursor = self._decode_cursor(query)
+        if profile and cursor and cursor.get('preference_revision') != profile.revision:
+            from .preferences import PreferenceChanged
+            raise PreferenceChanged('偏好已更新，請從第一批重新瀏覽。')
+        joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(query, candidate_ids)
+        sort_expression, direction, secondary_expression, id_direction = self._ordering(query, rank_expression, params, profile, eagle_allowed)
         filter_conditions = conditions
         page_conditions = conditions.copy()
         if cursor:
@@ -612,6 +670,45 @@ class CatalogService:
             else:
                 coverage = None
         return {"items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(), "website_metrics_known": coverage, "preference_profile": profile.public() if profile else None, "facets": self.facets(query, cache_context=cache_context) if include_facets else {}}
+
+    def image_sequence(self, query: CatalogQuery) -> list[str]:
+        """Snapshot image order with the exact browse membership and ordering plan."""
+        if 'eagle' not in query.sources or not self._eagle_allowed():
+            return []
+        joins, conditions, params, rank, match_select, prefix, _ = self._selection_plan(query)
+        conditions.append("i.item_type='image'")
+        conditions.append("EXISTS (SELECT 1 FROM catalog_origins eo WHERE eo.catalog_item_id=i.id AND eo.source_kind='eagle' AND eo.stale=0)")
+        profile = None
+        if query.sort == 'personalized':
+            from .preferences import load_profile
+            with self.database.engine.connect() as conn:
+                profile = load_profile(conn, query.mode or 'non-h')
+        order, direction, secondary, id_direction = self._ordering(query, rank, params, profile)
+        secondary_order = f', ({secondary}) {direction}' if secondary else ''
+        sql = f"""{prefix} SELECT i.id, i.item_type, {match_select} i.title FROM catalog_items i {' '.join(joins)}
+            WHERE {' AND '.join(conditions)}
+            ORDER BY ({order}) {direction}{secondary_order}, i.id {id_direction}"""
+        with self.database.engine.connect() as conn:
+            rows = [self._row(row) for row in conn.execute(text(sql), params).mappings()]
+        # Match the source chosen by the card presenter, including merged items.
+        result = []
+        for start in range(0, len(rows), 400):
+            chunk = rows[start:start + 400]
+            bindings = {f'item_{index}': row['id'] for index, row in enumerate(chunk)}
+            placeholders = ','.join(':' + key for key in bindings)
+            origins = {}
+            with self.database.engine.connect() as conn:
+                for item_id, source in conn.execute(text(f"SELECT DISTINCT catalog_item_id, source_kind FROM catalog_origins o WHERE catalog_item_id IN ({placeholders}) AND stale=0 AND {origin_archive_sql('o', query.archive)}"), bindings):
+                    origins.setdefault(item_id, set()).add(source)
+            for row in chunk:
+                sources = list(query.sources)
+                if query.q and row.get('match_reason', {}).get('field') == 'content' and 'resources' in sources:
+                    sources.remove('resources')
+                    sources.insert(0, 'resources')
+                chosen = next((source for source in sources if source in origins.get(row['id'], {})), None)
+                if chosen == 'eagle':
+                    result.append(row['id'])
+        return result
 
     def matching_ids(self, query: CatalogQuery, candidate_ids: list[str]) -> set[str]:
         """Apply the same Navigator filters to a bounded related-item pool."""
@@ -676,14 +773,15 @@ class CatalogService:
                         ), mode_params
                     ).all()
                 )
+                from .aliases import tag_display_sql
                 tags = tuple(
                     (str(row["name"]), int(row["count"]))
                     for row in conn.execute(
                         text(
-                            "SELECT t.name,COUNT(DISTINCT it.catalog_item_id) AS count "
+                            f"SELECT {tag_display_sql('t.name')} AS name,COUNT(DISTINCT it.catalog_item_id) AS count "
                             "FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id "
                             f"JOIN catalog_items i ON i.id=it.catalog_item_id WHERE {visibility} "
-                            "GROUP BY t.id ORDER BY count DESC,t.name LIMIT 100"
+                            "GROUP BY 1 ORDER BY count DESC,1 LIMIT 100"
                         ), mode_params
                     ).mappings()
                 )

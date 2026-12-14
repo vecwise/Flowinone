@@ -215,13 +215,18 @@ def own_fields(conn, item_ids):
         grouped[row['catalog_item_id']][row['field_key']].append(dict(row))
     fields = {f['key']: f for f in definitions(conn)}
     result = {}
+    from .aliases import AliasMap
+    aliases=AliasMap(conn)
     for item, data in grouped.items():
         result[item] = {}
         for key, rows in data.items():
             selected = [r for r in rows if r['source'] == 'user'] or rows
             values = list(dict.fromkeys(v for row in selected for v in json.loads(row['values_json'])))
+            raw_values=values
+            if key in {'people','author','artist'}:
+                values=list(dict.fromkeys(aliases.canonical('people',v) for v in values))
             result[item][key] = {'key': key, 'label': fields[key]['label'], 'kind': fields[key]['kind'],
-                                 'values': values, 'sources': [r['source'] for r in selected],
+                                 'values': values, 'raw_values':raw_values,'sources': [r['source'] for r in selected],
                                  'conflict': fields[key]['kind'] != 'multi' and len(values) > 1,
                                  'user_override': selected[0]['source'] == 'user'}
     return result
@@ -299,11 +304,14 @@ def describe_many(conn, item_ids):
 
 def decorate_items(conn, items):
     descriptions = describe_many(conn, [item['id'] for item in items])
+    from .aliases import AliasMap
+    aliases=AliasMap(conn)
     for item in items:
         item['classification'] = descriptions[item['id']]
         if item['item_type'] == 'album':
             tags = item['classification']['tags']
             item['tags'] = sorted(set(tags['own'] + tags['common']))
+        item['tags']=list(dict.fromkeys(aliases.canonical('tag',v) for v in item.get('tags',[])))
     return items
 
 
@@ -350,7 +358,9 @@ def filter_sql(attributes, scope='effective', country_mode=None):
 
         def direct(item):
             data = resolved(item)
-            return f'''(EXISTS(SELECT 1 FROM ({data}) vals,json_each(vals.values_json) j WHERE j.value={fv})
+            from .aliases import person_sql
+            match=f'{person_sql("j.value")}={person_sql(fv)}' if key in {'people','author','artist'} else f'j.value={fv}'
+            return f'''(EXISTS(SELECT 1 FROM ({data}) vals,json_each(vals.values_json) j WHERE {match})
                 AND ((SELECT kind FROM catalog_fields WHERE key={fk})='multi'
                 OR (SELECT COUNT(DISTINCT j.value) FROM ({data}) vals,json_each(vals.values_json) j)<=1))'''
 
@@ -390,10 +400,14 @@ def filter_sql(attributes, scope='effective', country_mode=None):
 
 def field_choices(conn):
     fields = definitions(conn)
+    from .aliases import AliasMap
+    aliases=AliasMap(conn)
     for field in fields:
         field['choices'] = list(dict.fromkeys(field['options'] + list(conn.execute(text('''
             SELECT DISTINCT j.value FROM catalog_field_values v,json_each(v.values_json) j
             WHERE v.field_key=:key ORDER BY j.value'''), {'key': field['key']}).scalars())))
+        if field['key'] in {'people','author','artist'}:
+            field['choices']=list(dict.fromkeys(aliases.canonical('people',v) for v in field['choices']))
     return fields
 
 

@@ -99,7 +99,7 @@ def test_union_membership_sources_modes_paging_and_live_updates(library):
     client.set_cookie('flowinone_browse_sources', 'bookmarks')
     home = page(client, '/home/')
     card = home.select_one(f'[data-collection="{entry.key}"]')
-    assert '1 個項目' in card.text and card.select_one('img')['src'] in {'/static/collection_non_h.svg'}
+    assert '1 筆網頁／其他' in card.text and card.select_one('img')['src'] in {'/static/collection_non_h.svg'}
     client.delete_cookie('flowinone_browse_sources')
     with db.write_transaction() as conn:
         new = CatalogSyncService(db)._upsert(conn, identity_key='new', source_kind='resources', source_key='new',
@@ -283,6 +283,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             page.locator('#navigator-q').press('Enter')
             page.wait_for_load_state('networkidle')
             assert page.locator('[data-navigator-item]').count() == 2
+            page.locator('[data-navigator-item]').first.hover()
             page.locator('[data-gallery-detail-open]').first.click()
             page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
             page.keyboard.press('Escape')
@@ -297,7 +298,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             page.goto(base+'/home/non-h/?ui='+ui, wait_until='networkidle')
             assert page.locator(f'[data-collection="{entry.key}"]').count() == 0
             page.goto(base+'/home/music/?ui='+ui, wait_until='networkidle')
-            assert '1 個項目' in page.locator(f'[data-collection="{entry.key}"]').inner_text()
+            assert '1 筆網頁／其他' in page.locator(f'[data-collection="{entry.key}"]').inner_text()
             page.goto(base+'/library/collections/'+entry.key+'/edit/?ui='+ui, wait_until='networkidle')
             page.get_by_text('移除這個 Collection', exact=True).click()
             page.get_by_role('button', name='確認移除 水彩', exact=True).click()

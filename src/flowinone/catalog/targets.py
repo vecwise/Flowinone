@@ -134,8 +134,10 @@ class BrowseTargetService:
                                {"id": target.reference}).mappings().first()
         if row is None:
             raise LookupError(value)
+        from .aliases import AliasService
+        label=AliasService(self.database).mapping().canonical('tag' if target.kind=='tag' else 'people',row['label'] or '')
         return {"kind": target.kind, "target": target.key,
-                "label": row["label"] or "未命名人物", "prefix": prefix}
+                "label": label or "未命名人物", "prefix": prefix}
 
     def predicate(self, value: str, *, sources, eagle_allowed: bool, archive="active", include_albums=False) -> tuple[str, dict]:
         target = BrowseTarget.parse(value)
@@ -144,6 +146,20 @@ class BrowseTargetService:
             return collection_predicate(target.reference, sources=sources,
                                         eagle_allowed=eagle_allowed, archive=archive, database=self.database)
         params = {"target_id": target.reference}
+        if target.kind in {'tag','person'}:
+            from .aliases import AliasMap
+            import json
+            table,column,kind=('catalog_tags','name','tag') if target.kind=='tag' else ('people','display_name','people')
+            with self.database.engine.connect() as conn:
+                label=conn.execute(text(f'SELECT {column} FROM {table} WHERE id=:id'),{'id':target.reference}).scalar()
+                aliases=AliasMap(conn)
+            if label and (kind=='tag' or aliases.known(kind,label)):
+                params['target_aliases']=json.dumps(aliases.variants(kind,label))
+                if kind=='tag':
+                    return ('''i.id IN (SELECT it.catalog_item_id FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id
+                        WHERE t.normalized_name IN (SELECT value FROM json_each(:target_aliases)))''',params)
+                return ('''i.id IN (SELECT ip.catalog_item_id FROM item_people ip JOIN people p ON p.id=ip.person_id
+                    WHERE flowinone_label(p.display_name) IN (SELECT value FROM json_each(:target_aliases)))''',params)
         if target.kind == 'local_folder':
             from .folders import local_reference, local_root
             root, path = local_reference(target.reference)
@@ -172,15 +188,15 @@ class BrowseTargetService:
         membership = ('IN (SELECT value FROM json_each(:target_folders))'
                       if target.kind == 'eagle_tree' else '=:target_id')
         album_folder = ("WHEN json_extract(bo.metadata_json,'$.source_object')='folder' "
-                        "THEN json_array(json_extract(bo.metadata_json,'$.folder_id')) " if include_albums else '')
+                        "THEN json_array(json_extract(bo.metadata_json,'$.folder_id')) " if include_albums or target.kind == 'eagle_tree' else '')
         return (f"""
-            EXISTS (
-                SELECT 1 FROM catalog_origins bo,
+            i.id IN (
+                SELECT bo.catalog_item_id FROM catalog_origins bo,
                 json_each(CASE WHEN json_valid(bo.metadata_json)
                           THEN CASE {album_folder} WHEN json_type(bo.metadata_json,'$.folders')='array'
                                THEN json_extract(bo.metadata_json,'$.folders') ELSE '[]' END
                           ELSE '[]' END) bf
-                WHERE bo.catalog_item_id=i.id AND bo.source_kind='eagle' AND bo.stale=0
+                WHERE bo.source_kind='eagle' AND bo.stale=0
                   AND CASE WHEN bf.type='text' THEN bf.value
                            WHEN bf.type='object' THEN COALESCE(
                                json_extract(bf.value,'$.id'),json_extract(bf.value,'$.folderId'),
@@ -191,17 +207,19 @@ class BrowseTargetService:
     def for_item(self, item_id: str, *, sources, eagle_allowed: bool, context=None) -> list[dict]:
         entries = []
         with self.database.engine.connect() as conn:
+            from .aliases import AliasMap
+            aliases=AliasMap(conn)
             tags = conn.execute(text(
                 "SELECT DISTINCT t.id,t.name FROM catalog_tags t JOIN catalog_item_tags it "
                 "ON it.tag_id=t.id WHERE it.catalog_item_id=:item ORDER BY t.name"
             ), {"item": item_id}).mappings()
-            entries.extend(self.entry(BrowseTarget("tag", row["id"]), row["name"], sources, context=context) for row in tags)
+            entries.extend(self.entry(BrowseTarget("tag", row["id"]), aliases.canonical('tag',row["name"]), sources, context=context) for row in tags)
             people = conn.execute(text(
                 "SELECT DISTINCT p.id,p.display_name FROM people p JOIN item_people ip "
                 "ON ip.person_id=p.id WHERE ip.catalog_item_id=:item ORDER BY p.display_name,p.id"
             ), {"item": item_id}).mappings()
             entries.extend(self.entry(BrowseTarget("person", row["id"]),
-                                      row["display_name"] or "未命名人物", sources, context=context) for row in people)
+                                      aliases.canonical('people',row["display_name"] or '') or "未命名人物", sources, context=context) for row in people)
             origins = list(conn.execute(text(
                 "SELECT metadata_json FROM catalog_origins WHERE catalog_item_id=:item "
                 "AND source_kind='eagle' AND stale=0"
@@ -212,7 +230,12 @@ class BrowseTargetService:
             library, names = self.eagle_library(), self._folder_names()
             entries.extend(self.entry(BrowseTarget("eagle_folder", folder_id, library),
                                       names.get(folder_id, folder_id), sources, context=context) for folder_id in folder_ids)
-        return entries
+        unique={}
+        for entry in entries:
+            kind='tag' if entry['kind']=='tag' else 'people'
+            key=(entry['kind'],entry['label']) if aliases.known(kind,entry['label']) else (entry['kind'],entry['target'])
+            unique.setdefault(key,entry)
+        return list(unique.values())
 
     def for_origin(self, source: str, key: str, *, sources, context=None) -> list[dict]:
         from .browse import CatalogService

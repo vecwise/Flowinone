@@ -5,9 +5,10 @@
   const active = root.body.dataset.browseMode;
   // The mode path represents an explicit selection. History and later tab
   // refreshes use the neutral homepage, so they cannot reselect an old mode.
-  if (/^\/home\/(non-h|h|music)\/$/.test(global.location.pathname)) {
+  const homeModePath = global.location.pathname.match(/^\/home\/(non-h|h|music)\/(collections\/)?$/);
+  if (homeModePath) {
     const neutral = new URL(global.location.href);
-    neutral.pathname = '/home/';
+    neutral.pathname = homeModePath[2] ? '/home/collections/' : '/home/';
     global.history.replaceState(global.history.state, '', neutral.href);
   }
   select?.addEventListener('change', () => select.form.requestSubmit());

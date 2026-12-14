@@ -1,5 +1,6 @@
 """Durable smart rules compiled through the existing Catalog query engine."""
 from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
 import json
 import re
 from threading import RLock
@@ -38,8 +39,10 @@ class SmartCollectionService:
     @staticmethod
     def validate_rules(rules):
         from .targets import BrowseTarget
-        if not isinstance(rules, dict) or set(rules) != set(empty_rules()):
+        if not isinstance(rules, dict) or not set(empty_rules()) <= set(rules) or set(rules) - set(empty_rules()) - {'relative_days'}:
             raise ValueError('集合條件格式不正確。')
+        if 'relative_days' in rules and (type(rules['relative_days']) is not int or not 1 <= rules['relative_days'] <= 36500):
+            raise ValueError('相對日期需為 1 至 36500 天。')
         keywords = _strings(rules['keywords'], 12, 300)
         if any(not _fts_query(value) for value in keywords):
             raise ValueError('搜尋條件需要文字，不能只有符號。')
@@ -61,7 +64,7 @@ class SmartCollectionService:
             raise ValueError('不支援巢狀 Collection。請從收藏搜尋設定條件。')
         query = CatalogQuery.create(strict_filters=True, **filters)
         normalized = query.filter_dict(exclude=SEARCH_KEYS)
-        if not (keywords or tags or folders or query.has_filters()):
+        if not (keywords or tags or folders or query.has_filters() or rules.get('relative_days')):
             raise ValueError('至少填一個搜尋條件、標籤、資料夾或其他篩選。')
         return {**rules, 'keywords': keywords, 'tags': tags, 'folders': folders, 'filters': normalized}
 
@@ -116,7 +119,8 @@ class SmartCollectionService:
 
     def predicate(self, collection, *, sources, eagle_allowed, archive):
         from .browse import CATALOG_BROWSE_CACHE_COMPONENT
-        key = json.dumps([collection.mode, collection.rules, list(sources), eagle_allowed, archive], sort_keys=True)
+        key = json.dumps([collection.mode, collection.rules, list(sources), eagle_allowed, archive,
+                          datetime.now(timezone.utc).date().isoformat() if collection.rules.get('relative_days') else ''], sort_keys=True)
         with self.database.engine.connect() as conn:
             revision = conn.execute(text('SELECT metadata_json FROM runtime_state WHERE component=:key'),
                                     {'key': CATALOG_BROWSE_CACHE_COMPONENT}).scalar() or ''
@@ -142,12 +146,22 @@ class SmartCollectionService:
         from .modes import ModeService
         rules = collection.rules
         filters = {**rules['filters']}
+        if rules.get('relative_days'):
+            since = (datetime.now(timezone.utc).date() - timedelta(days=rules['relative_days'])).isoformat()
+            filters['added_from'] = max(filters.get('added_from') or '', since)
         active = [source for source in sources if source in filters.get('sources', CATALOG_SOURCES)
                   and (source != 'eagle' or eagle_allowed)]
         if not active:
             return '0=1', {}
         filters['sources'] = active
         service = CatalogService(self.database)
+        if not rules['keywords'] and not rules['folders']:
+            # One conjunctive query replaces repeated whole-scope subqueries
+            # for the common tag / classification / date-only case.
+            query = CatalogQuery.create(**{**filters,'mode':collection.mode,
+                'tags':rules['tags'],'tag_mode':rules['tag_mode']})
+            sql, params = service.membership_query(query)
+            return 'i.id IN (' + sql + ')', params
         bindings, clauses = {}, []
 
         def scoped(sql, params):
@@ -181,6 +195,11 @@ class SmartCollectionService:
         required_mode = scoped(mode_sql, mode_params)
         group_sql = (' AND ' if rules['match'] == 'all' else ' OR ').join(groups) or '1=1'
         return f'({base} AND {required_mode} AND ({group_sql}))', bindings
+
+    def member_ids(self, collection, *, sources, eagle_allowed, archive='active'):
+        """The same revision-bound membership used by Catalog SQL, for aggregations."""
+        _sql, params = self.predicate(collection, sources=sources, eagle_allowed=eagle_allowed, archive=archive)
+        return frozenset(json.loads(params['smart_collection_ids']))
 
     def from_query(self, query):
         """Capture real Navigator filters; nested Collections are deliberately rejected."""

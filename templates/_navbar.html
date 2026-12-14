@@ -1,10 +1,10 @@
-{% set managing = request.endpoint in ['catalog.classification_settings', 'catalog.classification_settings_update', 'catalog.classification_edit', 'catalog.collection_settings', 'catalog.collection_editor', 'catalog.mode_settings', 'catalog.preference_settings', 'catalog.media_review', 'local.source_management', 'local.inventory_detail', 'local.collection_overview', 'local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
+{% set managing = request.endpoint in ['catalog.classification_settings', 'catalog.classification_settings_update', 'catalog.classification_edit', 'catalog.collection_settings', 'catalog.collection_editor', 'catalog.home_collection_settings', 'catalog.home_collection_options', 'catalog.mode_settings', 'catalog.preference_settings', 'catalog.media_review', 'local.source_management', 'local.inventory_detail', 'local.collection_overview', 'local.content_library', 'local.view_item_db', 'local.update_item_db_route', 'local.update_thumbnails_route', 'local.clear_thumbnails_route', 'resource_library.resource_index', 'catalog.duplicate_review_page'] %}
 {% set testing_routes = request.endpoint == 'local.route_guide' %}
 {% set testing_ui = request.endpoint == 'local.ui_lab' %}
 <nav class="app-nav{% if collection %} collection-nav{% endif %}" aria-label="主要導覽">
   <a class="app-brand" href="{{ url_for('catalog.collection_home') }}" aria-label="Flowinone 首頁"><span class="app-brand-mark" aria-hidden="true">F</span><span><strong>Flowinone</strong><small>自己的收藏，接著逛</small></span></a>
   <div class="nav-links">
-    {% set on_home = request.endpoint == 'catalog.collection_home' %}
+    {% set on_home = request.endpoint in ['catalog.collection_home','catalog.collection_directory'] %}
     <a class="{{ 'is-active' if on_home else '' }}" href="{{ url_for('catalog.collection_home') }}" {% if on_home %}aria-current="page"{% endif %}>首頁</a>
     <a class="{{ 'is-active' if not on_home and not managing and not testing_routes and not testing_ui and not browse_channel else '' }}" href="{{ url_for('catalog.navigator_page', scope='all') }}" {% if not on_home and not managing and not testing_routes and not testing_ui and not browse_channel %}aria-current="page"{% endif %}>我的收藏</a>
     {% for channel, label in browse_channels.items() %}<a class="{{ 'is-active' if browse_channel == channel else '' }}" href="{{ url_for('catalog.navigator_page', channel=channel) }}" {% if browse_channel == channel %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
@@ -17,7 +17,7 @@
     <noscript><button type="submit">切換</button></noscript>
   </form>
   {% if request.endpoint == 'catalog.navigator_page' and not collection %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
-  {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home'] %}
+  {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home', 'catalog.collection_directory'] %}
   <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label><input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q"><input type="hidden" name="scope" value="all">{% if browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
   {% endif %}
   <details class="app-settings compact-menu">
@@ -25,7 +25,7 @@
     <div class="compact-menu-panel">
       <h2>外觀</h2>
       {% include 'components/_ui_switcher.html' %}
-      {% if request.endpoint != 'catalog.navigator_page' %}
+      {% if request.endpoint not in ['catalog.navigator_page','catalog.collection_home','catalog.collection_directory'] %}
       <h2>瀏覽來源</h2>{% include 'components/_browse_sources.html' %}
       {% endif %}
       <h2>開發工具</h2>

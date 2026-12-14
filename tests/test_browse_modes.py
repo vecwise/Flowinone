@@ -94,8 +94,8 @@ def test_preference_persists_and_stale_urls_saved_views_and_cursors_do_not_switc
     _app, client, db, ids = mode_library
     home = client.get('/home/music/')
     assert 'Max-Age=31536000' in home.headers['Set-Cookie'] and 'HttpOnly' in home.headers['Set-Cookie']
-    assert page(client, '/').select_one('h1').text == 'music'
-    assert page(client, '/home/').select_one('.collection-modes [aria-current]').text == 'music'
+    assert page(client, '/').select_one('h1').text.startswith('music')
+    assert page(client, '/home/').select_one('#browse-mode option[selected]').text == 'music'
     # An old tab loading the neutral entry cannot overwrite a newer selection.
     assert not any(COOKIE_NAME in value for value in client.get('/home/').headers.getlist('Set-Cookie'))
     assert client.get('/api/catalog/items?mode=h').json['query']['mode'] == 'music'
@@ -115,19 +115,19 @@ def test_home_covers_counts_and_collections_obey_mode_and_sources(mode_library, 
     client.set_cookie('flowinone_browse_sources', 'local,bookmarks')
     home = page(client, '/home/' + mode + '/')
     assert not home.select('[data-navigator-item]')
-    assert home.select_one('h1').text == {'non-h': 'non-H', 'h': 'H', 'music': 'music'}[mode]
+    assert home.select_one('h1').text.startswith({'non-h': 'non-H', 'h': 'H', 'music': 'music'}[mode])
     expected_cover = '/static/collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg'
     for card in home.select('[data-collection]'):
         # Site tiles are replaced by the Collection's neutral cover.
         fallback = '/static/collection_career.svg' if card['data-collection'] == 'career' else expected_cover
         assert card.select_one('.collection-cover img')['src'] in {expected_cover, fallback}
-    assert all('2 個項目' in node.text for node in home.select('.collection-card-copy small'))
+    assert all('2 筆網頁／其他' in node.text for node in home.select('.home-counts'))
     for link in home.select('[data-collection]'):
         result = page(client, link['href'])
         payload = json.loads(result.select_one('[data-navigator-query-payload]')['data-navigator-query-payload'])
         assert payload['mode'] == mode and payload['sources'] == ['local', 'bookmarks']
     if mode != 'non-h':
-        assert page(client, '/collections/career/').select_one('h1').text == {'h': 'H', 'music': 'music'}[mode]
+        assert page(client, '/collections/career/').select_one('h1').text.startswith({'h': 'H', 'music': 'music'}[mode])
 
 
 def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_library):
@@ -181,7 +181,7 @@ def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_l
     assert params['mode'] == ['h'] and params['source'] == ['local', 'bookmarks']
     assert not {'target', 'cursor', 'context', 'media'} & params.keys()
     assert page(client, response.location).select_one('#browse-mode option[selected]')['value'] == 'h'
-    assert page(client, '/home/').select_one('h1').text == 'H'
+    assert page(client, '/home/').select_one('h1').text.startswith('H')
 
 
 def test_source_pages_and_readable_resources_use_the_same_mode(mode_library, monkeypatch):
@@ -270,9 +270,9 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
             base = f'http://127.0.0.1:{server.server_port}'
             for mode, label in [('music','music'),('h','H'),('non-h','non-H')]:
                 page.goto(base + '/home/' + mode + '/?ui=' + ui, wait_until='networkidle')
-                assert page.locator('h1').inner_text() == label
+                assert page.locator('h1').inner_text().startswith(label)
                 assert urlsplit(page.url).path == '/home/'
-                assert page.locator('.collection-modes [aria-current]').inner_text() == label
+                assert page.locator('#browse-mode').input_value() == mode
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 if capture:
                     page.screenshot(path=str(capture / f'home-{mode}-{ui}-{width}.png'), full_page=True)
@@ -306,7 +306,7 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
             restored = browser.new_context(storage_state=context.storage_state(), viewport={'width':width,'height':900})
             restored_page = restored.new_page()
             restored_page.goto(base + '/home/?ui=' + ui, wait_until='networkidle')
-            assert restored_page.locator('h1').inner_text() == 'H'
+            assert restored_page.locator('h1').inner_text().startswith('H')
             restored.close()
             page.goto(base + '/library/modes/?ui=' + ui, wait_until='networkidle')
             assert page.locator('#browse-mode').input_value() == 'h'

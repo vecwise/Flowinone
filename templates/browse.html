@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 {% endblock %}
-{% block surface_style %}{% if collection %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}">{% endif %}{% endblock %}
+{% block surface_style %}{% if collection %}<link rel="stylesheet" href="{{ url_for('static', filename='css/collections.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/home_discovery.css') }}">{% endif %}{% endblock %}
 {% block page_content %}
 <main id="main-content" class="container gallery-page browse-page workbench-browse{% if browse.kind == 'catalog' %} navigator-page{% endif %}{% if collection %} collection-browse{% endif %}" data-page-family="browse"
 {% if browse.kind == 'catalog' %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
@@ -13,17 +13,19 @@
   <div class="browse-controls">
   {% if collection %}
     <div class="collection-intro" data-collection-context>
-      <nav class="collection-breadcrumbs" aria-label="主題階層"><a href="{{ url_for('catalog.collection_home') }}">首頁</a><span aria-hidden="true">/</span><a href="{{ url_for('catalog.collection_home', mode=browse_mode) }}">{{ browse_mode_label }}</a></nav>
+      <nav class="collection-breadcrumbs" aria-label="主題階層"><a href="{{ url_for('catalog.collection_home') }}" data-collection-home-return>首頁</a><span aria-hidden="true">/</span><a href="{{ url_for('catalog.collection_home', mode=browse_mode) }}">{{ browse_mode_label }}</a></nav>
       <div class="collection-title-row">
         <h1 id="collection-heading">{{ collection.label }}</h1>
-        <details class="collection-rules compact-menu"><summary>收錄規則</summary><div class="compact-menu-panel"><p>{% if collection.rules %}這是智慧集合，依保存的關鍵字、標籤、資料夾與搜尋篩選自動更新。模式與目前來源仍會限制範圍。 <a href="{{ url_for('catalog.collection_editor', key=collection.target.partition(':')[2]) }}">查看與編輯集合條件</a>{% elif collection.terms %}依標題、說明、標籤及所選來源的資料夾路徑，納入包含「{{ collection.terms|join('、') }}」的資源；不只搜尋 CV 單字。新符合的資源會自動加入。{% else %}收錄所選來源中，歸屬 {{ browse_mode_label }} 模式的全部項目。{% endif %} <a href="{{ url_for('catalog.mode_settings') }}">查看與調整模式規則</a></p></div></details>
+        <details class="collection-rules compact-menu"><summary>收錄規則</summary><div class="compact-menu-panel"><p>{% if collection.target.startswith('collection:auto-') %}依目前收藏資料提出的主題：{{ collection.description }}。{% if collection.rules.tags %}標籤：{{ collection.rules.tags|join('、') }}。{% endif %}{% if collection.rules.filters.attribute %}分類：{{ collection.rules.filters.attribute|join('、') }}。{% endif %}{% if collection.rules.relative_days %}最近 {{ collection.rules.relative_days }} 天加入。{% endif %}模式與目前來源共同限制範圍。{% elif collection.rules %}這是智慧集合，依保存的關鍵字、標籤、資料夾與搜尋篩選自動更新。模式與目前來源仍會限制範圍。 <a href="{{ url_for('catalog.collection_editor', key=collection.target.partition(':')[2]) }}">查看與編輯集合條件</a>{% elif collection.terms %}依標題、說明、標籤及所選來源的資料夾路徑，納入包含「{{ collection.terms|join('、') }}」的資源；不只搜尋 CV 單字。新符合的資源會自動加入。{% else %}收錄所選來源中，歸屬 {{ browse_mode_label }} 模式的全部項目。{% endif %} <a href="{{ url_for('catalog.mode_settings') }}">查看與調整模式規則</a></p></div></details>
       </div>
       {% if collection.description %}<p>{{ collection.description }}</p>{% endif %}
+      {% if collection_type_links %}<nav class="collection-type-tabs" aria-label="集合內容類型">{% for link in collection_type_links %}<a href="{{ link.url }}" {% if query.media == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}<span>圖集按本計算，書內頁面不重複列出</span></nav>{% endif %}
     </div>
   {% endif %}
   {% if browse.error %}
     <section class="gallery-empty" role="alert"><h2>無法載入來源</h2><p>{{ browse.error }}</p><a class="action-button primary" href="{{ request.full_path.rstrip('?') }}">重試載入</a><a class="action-button" href="{{ url_for('local.source_management') }}">檢查來源與同步</a></section>
   {% elif browse.kind == 'catalog' %}
+    {% include 'components/_catalog_source_shortcuts.html' %}
     {% include 'components/_catalog_filters.html' %}
     {% include 'components/_catalog_quick_nav.html' %}
   {% else %}
@@ -75,6 +77,7 @@
     </div>
     {% if browse.kind == 'catalog' %}
       {% include 'components/_catalog_context.html' %}
+      {% include 'components/_reading_controls.html' %}
       {% if query.sort == 'personalized' %}
       <div class="preference-summary" data-preference-summary-shell>
         <p><strong>{{ browse_mode_label }} 的偏好</strong> · <span data-preference-summary>{% if payload.preference_profile and payload.preference_profile.count %}已累積 {{ payload.preference_profile.count }} 筆回饋，依喜歡／少看的標籤與標題線索排序。{% else %}尚無回饋，先依最近加入排列；可用下方「喜歡這類／少看這類」開始。{% endif %}</span></p>

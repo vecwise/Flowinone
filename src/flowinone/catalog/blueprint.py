@@ -19,6 +19,9 @@ from . import api as _api  # Register JSON routes on the shared Blueprint.
 from . import classification_web as _classification_web
 from . import mode_web as _mode_web
 from . import collection_web as _collection_web
+from . import home_web as _home_web
+from . import home_preferences_web as _home_preferences_web
+from . import reading_web as _reading_web
 from . import preference_web as _preference_web
 from . import media_review_web as _media_review_web
 from .browse import CatalogService
@@ -345,36 +348,8 @@ def navigator_saved_view(saved_search_id: str):
 @bp.get('/home/')
 @bp.get('/home/<mode>/')
 def collection_home(mode=None):
-    """A quiet entry point: Collection covers, never individual Catalog items."""
-    from dataclasses import replace
-    from flask import make_response
-    from src.flowinone.web.browse_modes import current_mode, mode_preference, remember_mode
-    from src.flowinone.web.browse_sources import current_sources
-    from .modes import MODE_LABELS
-    if mode is not None and mode not in MODE_LABELS:
-        abort(404, description='不支援的瀏覽模式。')
-    selected_mode = mode is not None
-    mode = mode or current_mode()
-    service = CatalogService(_database())
-    sources = current_sources()
-    eagle_available = 'eagle' not in sources or (is_eagle_available() and service._eagle_allowed())
-    active = tuple(source for source in sources if source != 'eagle' or eagle_available)
-    entries = []
-    for collection in all_collections(_database()):
-        if collection.mode != mode:
-            continue
-        query = CatalogQuery.create(mode=mode, sources=active, target=f'collection:{collection.key}',
-                                    media=collection.default_media, limit=1,
-                                    archive=(collection.rules or {}).get('filters', {}).get('archive'))
-        payload = service.list(query, include_facets=False) if active else {'items': [], 'total_estimate': 0}
-        items = visible_items(service, payload, query) if active else []
-        cover = items[0].get('thumbnail_ref') if items and not items[0].get('thumbnail_is_fallback') else None
-        entries.append({'key': collection.key, 'label': collection.label, 'description': collection.description,
-                        'cover': cover or url_for('static', filename=collection.cover),
-                        'count': payload['total_estimate']})
-    response = make_response(render_template('collection_home.html', title=f'{MODE_LABELS[mode]} · Flowinone',
-                                            mode=mode, mode_label=MODE_LABELS[mode], collections=entries))
-    return remember_mode(response, mode) if selected_mode or not mode_preference() else response
+    """Explore themed Collections, without rendering individual Catalog items."""
+    return _home_web.render_home(mode)
 
 
 @bp.get('/collections/<collection_key>/')
@@ -385,10 +360,14 @@ def collection_entry(collection_key):
         abort(404, description='找不到這個 Collection。')
     query = apply_source_preference(CatalogQuery.create(
         target=f'collection:{collection.key}', media=collection.default_media,
+        presentation='works' if collection.key.startswith('auto-') or request.args.get('presentation') == 'works' else '',
         archive=(collection.rules or {}).get('filters', {}).get('archive'),
     ))
     if query.mode != collection.mode:
         return redirect(url_for('catalog.collection_home', mode=query.mode))
+    if 'prefetch' not in request.headers.get('Sec-Purpose',''):
+        from .home_preferences import HomePreferenceService
+        HomePreferenceService(_database()).visit(collection)
     return redirect(_navigator_url(query))
 
 
@@ -457,6 +436,8 @@ def navigator_page():
     except ValueError as exc:
         abort(400, description=str(exc))
     payload["items"] = visible_items(service, payload, effective_query)
+    from .reading import ReadingService
+    ReadingService(_database()).decorate(payload['items'])
     return_url = _navigator_url(query, cursor=query.cursor)
     for item in payload["items"]:
         detail_uri = item.get("resource_detail_uri")
@@ -544,6 +525,8 @@ def navigator_page():
                           if query.album_reading else query, eagle_allowed=eagle_available) if not collection
            else {'workbench_nav': [], 'workbench_sections': []}),
         collection=collection,
+        collection_type_links=[{'key':key,'label':label,'url':_quick_filter_url(query,media=key)}
+                               for key,label in MEDIA_LABELS.items()] if collection and query.presentation == 'works' else [],
         capture_collection_url=url_for('catalog.collection_editor', capture='1') + '&' + urlencode(applied_pairs),
         title=f"{gallery_heading} · Flowinone",
         gallery_heading=gallery_heading,
@@ -566,6 +549,7 @@ def navigator_page():
         classification_fields=_classification_fields(),
         browse_target=g.navigator_target,
         album_return_url=_album_return_url() if query.target.startswith("eagle_folder:") else None,
+        album_reader=_reading_web.album_reader(effective_query) if query.target.startswith('eagle_folder:') else None,
         catalog_sources=[
             {"key": source, "label": SOURCE_LABELS[source]}
             for source in CATALOG_SOURCES

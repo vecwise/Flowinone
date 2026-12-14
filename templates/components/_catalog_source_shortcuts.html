@@ -1,0 +1,10 @@
+<form class="catalog-source-shortcuts" method="post" action="{{ url_for('browse_sources.update_sources') }}" data-source-shortcuts aria-label="切換瀏覽來源">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}">
+  <div class="catalog-source-tabs" role="group" aria-label="瀏覽來源">
+    {% for key, label in [('all', '全部來源'), ('bookmarks', '書籤'), ('eagle', 'Eagle')] %}
+    <button type="submit" name="{{ 'source_action' if key == 'all' else 'source' }}" value="{{ key }}" data-source-shortcut aria-pressed="{{ 'true' if (key == 'all' and query.sources|length == browse_source_options|length) or (query.sources|list == [key]) else 'false' }}">{{ label }}</button>
+    {% endfor %}
+  </div>
+  <span class="catalog-source-hint" data-source-shortcuts-status role="status">目前：{{ source_summary }} · 搜尋與接著看沿用此範圍</span>
+</form>

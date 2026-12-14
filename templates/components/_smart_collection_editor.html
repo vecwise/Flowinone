@@ -20,6 +20,8 @@
       {% for key, label in [('duration_min','最短秒數'),('duration_max','最長秒數')] %}<label for="collection-{{ key }}">{{ label }}<input id="collection-{{ key }}" name="{{ key }}" type="number" min="0" step="any" value="{{ filters[key] if filters.get(key) is not none else '' }}"></label>{% endfor %}
       {% for key, label in [('added_from','加入日期：從'),('added_to','加入日期：至')] %}<label for="collection-{{ key }}">{{ label }}<input id="collection-{{ key }}" name="{{ key }}" type="date" value="{{ filters.get(key) or '' }}"></label>{% endfor %}</div>
       <div class="smart-source-options"><label><input type="checkbox" name="favorite" {% if filters.favorite %}checked{% endif %}>只收錄我的最愛</label><label><input type="checkbox" name="unviewed" {% if filters.unviewed %}checked{% endif %}>只收錄尚未瀏覽</label></div>
+      <label for="collection-relative-days">動態加入日期：最近幾天（留空不限制）<input id="collection-relative-days" name="relative_days" type="number" min="1" max="36500" value="{{ collection_form.rules.get('relative_days','') }}"></label>
+      <input type="hidden" name="presentation" value="{{ filters.get('presentation','') }}">
       <input type="hidden" name="target" value="{{ filters.get('target') or '' }}"><input type="hidden" name="folder" value="{{ filters.get('folder') or '' }}">
       {% if captured_range or filters.folder %}<p>保留從收藏搜尋帶入的範圍：{{ captured_range or '' }}{{ ' · ' if captured_range and filters.folder else '' }}{{ filters.folder or '' }}。</p><label><input type="checkbox" name="clear_captured_range" value="1">移除帶入的範圍</label>{% endif %}
       {% for value in filters.get('attribute', []) %}<input type="hidden" name="attribute" value="{{ value }}">{% endfor %}<input type="hidden" name="attribute_scope" value="{{ filters.get('attribute_scope','effective') }}">

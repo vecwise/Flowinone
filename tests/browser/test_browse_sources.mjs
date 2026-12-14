@@ -29,7 +29,7 @@ function harness(selected = ['bookmarks']) {
   };
   const location = {pathname: '/navigator/', search: '?view=list&shape=square&source=bookmarks', hash: '#item-selected'};
   vm.runInNewContext(script, {
-    document: {querySelector: () => form, getElementById: () => hint},
+    document: {querySelector: (selector) => selector === '[data-global-sources]' ? form : null, getElementById: () => hint},
     window: {location, addEventListener() {}},
     sessionStorage: {getItem() {}, removeItem() {}, setItem() {}},
     setTimeout(handler) { pending.set(++nextTimer, handler); return nextTimer; },
@@ -86,4 +86,38 @@ test('an empty selection cannot submit, and correcting it allows Apply', () => {
   ui.toggle('local');
   ui.form.requestSubmit();
   assert.equal(ui.submissions(), 1);
+});
+
+test('source shortcut submits the live URL once and restores keyboard focus without opening filters', () => {
+  const values = new Map([['flowinone-source-shortcut-focus', 'eagle']]);
+  let focused;
+  const buttons = ['all', 'bookmarks', 'eagle'].map(value => ({value,
+    focus() { focused = value; },
+  }));
+  const returnTo = {value: '/navigator/?view=grid'};
+  const status = {textContent: ''};
+  const form = {
+    querySelectorAll: () => buttons,
+    querySelector: selector => selector === '[data-source-shortcuts-status]' ? status : returnTo,
+    addEventListener(name, handler) { this[name] = handler; },
+    setAttribute(name, value) { this[name] = value; },
+  };
+  vm.runInNewContext(script, {
+    document: {querySelector: selector => selector === '[data-source-shortcuts]' ? form : null},
+    window: {location: {pathname: '/navigator/', search: '?q=Design&view=list&shape=square', hash: '#item-old'}},
+    sessionStorage: {getItem: key => values.get(key), removeItem: key => values.delete(key),
+      setItem: (key, value) => values.set(key, value)},
+  });
+  assert.equal(focused, 'eagle');
+  assert.equal(values.has('flowinone-source-shortcut-focus'), false);
+  let prevented = 0;
+  const event = {submitter: buttons[1], preventDefault() { prevented++; }};
+  form.submit(event);
+  assert.equal(prevented, 0);
+  assert.equal(returnTo.value, '/navigator/?q=Design&view=list&shape=square#item-old');
+  assert.equal(values.get('flowinone-source-shortcut-focus'), 'bookmarks');
+  assert.equal(form['aria-busy'], 'true');
+  assert.match(status.textContent, /正在切換/);
+  form.submit(event);
+  assert.equal(prevented, 1);
 });

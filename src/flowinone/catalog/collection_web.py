@@ -43,12 +43,14 @@ def _posted_values():
     filters['attribute'] = [] if request.form.get('clear_attributes') else request.form.getlist('attribute')
     if request.form.get('clear_captured_range'):
         filters['target'], filters['folder'] = '', ''
+    relative = request.form.get('relative_days', '').strip()
     return {'label': request.form.get('label', ''), 'description': request.form.get('description', ''),
             'mode': request.form.get('collection_mode', ''), 'rules': {
                 'keywords': request.form.get('keywords', '').splitlines(),
                 'tags': request.form.get('tags', '').replace(',', '\n').replace('，', '\n').splitlines(),
                 'folders': request.form.getlist('folders'), 'match': request.form.get('match', 'any'),
-                'tag_mode': request.form.get('tag_mode', 'any'), 'filters': filters}}
+                'tag_mode': request.form.get('tag_mode', 'any'), 'filters': filters,
+                **({'relative_days':int(relative)} if relative else {})}}
 
 
 @bp.route('/library/collections/new/', methods=['GET', 'POST'])

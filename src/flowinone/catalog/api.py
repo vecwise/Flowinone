@@ -159,6 +159,15 @@ def api_items():
         return api_error(str(exc), 400)
 
 
+@bp.get('/api/catalog/image-sequence')
+def image_sequence():
+    try:
+        query = _validated_api_query()
+        return {'ids': CatalogService(_database()).image_sequence(query), 'scope': query.signature()}
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+
+
 @bp.get("/api/catalog/items/<item_id>")
 def api_item(item_id: str):
     try:

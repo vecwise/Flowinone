@@ -25,7 +25,7 @@ class Element {
 function harness(firstItem = {}, secondItem = {}, queryOverrides = {}) {
   const names = [
     'status', 'content', 'image', 'video', 'source', 'folder', 'title', 'description', 'tags',
-    'launch', 'read', 'related', 'back', 'close', 'people', 'people-group', 'folders', 'folders-group',
+    'launch', 'read', 'related', 'back', 'close', 'people', 'people-group', 'folders', 'folders-group', 'management',
   ];
   const parts = Object.fromEntries(names.map((name) => [name, new Element()]));
   const dialog = new Element();
@@ -66,6 +66,21 @@ function harness(firstItem = {}, secondItem = {}, queryOverrides = {}) {
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('optional preview hides empty descriptions and folds management again for the next item', async () => {
+  const {parts, link} = harness({}, {description: 'An acoustic performance.'});
+  parts.management.open = true;
+  link.click({button: 0, preventDefault() {}});
+  await flush();
+  assert.equal(parts.management.open, false);
+  assert.equal(parts.description.hidden, true);
+  parts.management.open = true;
+  parts.related.children[0].click();
+  await flush();
+  assert.equal(parts.management.open, false);
+  assert.equal(parts.description.hidden, false);
+  assert.equal(parts.description.textContent, 'An acoustic performance.');
+});
 
 for (const channel of ['video', 'album']) test(`${channel} previews and recommendation requests carry the fixed channel`, async () => {
   const {link, requests} = harness({}, {}, {channel});

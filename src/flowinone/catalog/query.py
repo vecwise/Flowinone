@@ -19,7 +19,7 @@ CATALOG_SOURCES = ("local", "eagle", "bookmarks", "resources")
 CATALOG_FILTER_KEYS = frozenset({
     'q', 'tags', 'tag_mode', 'sources', 'scope', 'media', 'type', 'attribute',
     'attribute_scope', 'country_mode', 'favorite', 'unviewed', 'archive',
-    'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder',
+    'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder', 'presentation',
 })
 CATALOG_SORTS = (
     "newest", "recently_added", "relevance", "title", "random",
@@ -33,7 +33,7 @@ def _validate_filter_values(values):
         raise ValueError('至少選擇一個有效來源。')
     for key, allowed in [('media', set(MEDIA_LABELS)), ('scope', {'', 'all', 'gallery', 'resources'}),
                  ('archive', {'', 'active', 'archived'}), ('attribute_scope', {'', 'effective', 'members'}),
-                 ('country_mode', {'', 'any', 'all'})]:
+                 ('country_mode', {'', 'any', 'all'}), ('presentation', {'', 'works'})]:
         if values.get(key) and values[key] not in allowed:
             raise ValueError('搜尋篩選包含不支援的選項。')
     for key in ('duration_min', 'duration_max'):
@@ -84,6 +84,7 @@ class CatalogQuery:
     q: str = ""
     channel: str = ""
     album_reading: bool = False
+    presentation: str = ''
     mode: str = ""
     scope: str = "all"
     sources: tuple[str, ...] = CATALOG_SOURCES
@@ -176,6 +177,7 @@ class CatalogQuery:
             q=str(values.get("q") or "").strip()[:300],
             channel=channel,
             album_reading=album_reading,
+            presentation='works' if values.get('presentation') == 'works' and not album_reading else '',
             mode=mode,
             scope=scope if scope in {"all", "gallery", "resources"} else "all",
             sources=sources,
@@ -240,6 +242,7 @@ class CatalogQuery:
     def filter_dict(self, *, exclude=()) -> dict[str, Any]:
         """Canonical membership rules without browse context, ordering or paging."""
         filters = {
+            **({'presentation': self.presentation} if self.presentation else {}),
             "q": self.q,
             "scope": self.scope,
             "sources": list(self.sources),

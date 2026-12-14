@@ -257,7 +257,8 @@
   async function restore() {
     const saved = savedPosition;
     const url = new URL(global.location.href);
-    if (saved?.scroll > 0 && saved.view === gallery.dataset.galleryView && url.searchParams.get('resume_scroll') !== '0'
+    // An appended batch still belongs to the browse session when scroll is zero.
+    if ((saved?.scroll > 0 || saved?.pages?.length) && saved.view === gallery.dataset.galleryView && url.searchParams.get('resume_scroll') !== '0'
         && root.querySelector('[data-resume-scroll]')?.dataset.resumeScroll !== '0') {
       restoring = true;
       // Only replay the existing next chain; stored URLs cannot introduce new destinations.

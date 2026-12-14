@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import select
+import selectors
 import signal
 import sys
 import time
@@ -81,7 +81,10 @@ def _read_until(fd, expected, timeout=10):
     output = b""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        readable, _, _ = select.select([fd], [], [], 0.1)
+        # Large suites can allocate descriptors beyond select()'s macOS limit.
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            readable = selector.select(0.1)
         if readable:
             try:
                 chunk = os.read(fd, 65536)

@@ -1,0 +1,18 @@
+<article class="home-collection" data-home-section="{{ shelf_name }}">
+  <a class="collection-card" data-collection="{{ entry.key }}" data-home-entry="{{ entry.key }}" href="{{ url_for('catalog.collection_entry', collection_key=entry.key, presentation='works') }}">
+    {% set covers = cover_map.get(entry.key, []) %}
+    <div class="collection-cover home-cover{% if covers|length > 1 %} has-collage{% endif %}">
+      {% if covers %}{% for cover in covers %}<img src="{{ cover.url }}" alt="" width="480" height="320" loading="{{ 'eager' if shelf_name == 'featured' and loop.first else 'lazy' }}" decoding="async" data-home-thumbnail>{% endfor %}
+      {% else %}<img src="{{ url_for('static',filename=entry.fallback) }}" alt="" width="480" height="320" loading="lazy">{% endif %}
+      <span class="home-cover-fallback" hidden>{{ entry.label }}</span>
+    </div>
+    <div class="collection-card-copy home-card-copy"><h3>{{ entry.label }}</h3>
+      <p class="home-counts">{% for key, label in [('album','本圖集'),('video','部影片'),('image','張獨立圖片'),('page','筆網頁／其他')] %}{% if entry.counts.get(key) %}<span>{{ entry.counts[key] }} {{ label }}</span>{% endif %}{% endfor %}{% if not entry.count %}目前來源沒有符合的作品{% endif %}</p>
+      <small>{{ entry.reason }}</small>
+    </div>
+  </a>
+  <details class="home-collection-actions compact-menu"><summary aria-label="整理集合：{{ entry.label }}">{{ '已置頂' if entry.pinned else '整理' }}</summary><div class="compact-menu-panel">
+    <form method="post" action="{{ url_for('catalog.home_collection_options',key=entry.key) }}" data-home-action><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}"><button type="submit" name="action" value="{{ 'unpin' if entry.pinned else 'pin' }}">{{ '取消置頂' if entry.pinned else '置頂於首頁' }}</button><button type="submit" name="action" value="hide">不再推薦這個集合</button>{% if entry.key.startswith('auto-') %}<button type="submit" name="action" value="save">保存為智慧集合</button>{% endif %}</form>
+    <a href="{{ url_for('catalog.home_collection_options',key=entry.key) }}">選擇封面與調整順序</a>
+  </div></details>
+</article>

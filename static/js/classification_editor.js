@@ -13,11 +13,18 @@
     if (!form.matches('[data-classification-editor], .mode-rules-form') && !form.closest('.classification-settings')) return;
     if (submitting.has(form)) { event.preventDefault(); return; }
     submitting.add(form);
+    const submitter = event.submitter;
+    const action = submitter?.value || form.elements.namedItem('action')?.value;
+    if (submitter?.name) {
+      const selected = document.createElement('input');
+      selected.type = 'hidden'; selected.name = submitter.name; selected.value = submitter.value;
+      form.appendChild(selected);
+    }
     form.setAttribute('aria-busy', 'true');
     for (const button of form.querySelectorAll('button[type="submit"]')) {
       button.disabled = true;
       if (form.closest('.classification-settings') || form.matches('.mode-rules-form')) {
-        button.textContent = form.elements.namedItem('action')?.value === 'reparse' ? '正在重新解析…' : '正在儲存…';
+        button.textContent = action === 'reparse' ? '正在重新解析…' : action === 'alias_preview' ? '正在預覽…' : action === 'alias_delete' ? '正在移除…' : '正在儲存…';
       }
     }
     const status = form.querySelector('[data-classification-save-status]');

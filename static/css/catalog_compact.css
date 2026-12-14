@@ -119,6 +119,14 @@ html[data-ui] .detail-page > .ui-page-header h1 { font-size: 1.6rem; line-height
 .catalog-home-topics a:focus { flex-shrink: 0; }
 
 /* Everyday browsing stays one step away without duplicating query state. */
+.catalog-source-shortcuts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 12px; }
+.catalog-source-tabs { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--fo-border); border-radius: 10px; background: var(--fo-surface); }
+.catalog-source-tabs button { min-height: 36px; padding: 6px 16px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--fo-muted-text); font: inherit; font-size: .9rem; white-space: nowrap; cursor: pointer; }
+.catalog-source-tabs button[aria-pressed="true"] { background: var(--fo-primary-soft); color: var(--fo-primary); border-color: var(--fo-border); font-weight: 700; }
+.catalog-source-tabs button:hover { background: var(--fo-muted); color: var(--fo-text); }
+.catalog-source-tabs button:focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 3px; }
+.catalog-source-shortcuts[aria-busy="true"] button { opacity: .65; cursor: progress; }
+.catalog-source-hint { color: var(--fo-muted-text); font-size: .8rem; line-height: 1.6; }
 .catalog-quick-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0 12px; border-bottom: 1px solid var(--fo-border); }
 .catalog-quick-nav, .catalog-quick-actions { display: flex; align-items: center; gap: 6px; }
 .catalog-quick-nav { padding: 4px; border: 1px solid var(--fo-border); border-radius: 10px; background: var(--fo-surface); }
@@ -136,6 +144,10 @@ html[data-ui] .navigator-page .gallery-results-heading { padding-top: 6px; }
 .catalog-result-title { flex: 1; }
 .catalog-result-title h1 { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .navigator-related-hint { margin: -4px 0 16px; color: var(--fo-muted-text); font-size: .8rem; line-height: 1.6; }
+.navigator-detail-management { margin-top: 24px; border-top: 1px solid var(--fo-border); }
+.navigator-detail-management > summary { padding: 14px 0; color: var(--fo-muted-text); font-size: .85rem; cursor: pointer; }
+.navigator-detail-management > summary:focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 3px; }
+.navigator-detail-management > section { margin: 12px 0; }
 html[data-ui] .navigator-detail-dialog { width: min(1160px, calc(100vw - 64px)); }
 html[data-ui] .navigator-detail-dialog .ui-detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 31%); gap: 0; }
 html[data-ui] .navigator-detail-dialog .ui-detail-main { padding: 24px; border: 0; border-radius: 0; }

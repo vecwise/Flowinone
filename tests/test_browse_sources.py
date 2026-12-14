@@ -3,6 +3,7 @@
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 import json
+import os
 
 from bs4 import BeautifulSoup
 import pytest
@@ -66,6 +67,117 @@ def checked(soup):
 
 def results(soup):
     return {item["data-navigator-item"] for item in soup.select("[data-navigator-item]")}
+
+
+def shortcut(client, key, return_to="/navigator/"):
+    soup = page(client, return_to)
+    form = soup.select_one('[data-source-shortcuts]')
+    button = form.select_one(f'button[value="{key}"]')
+    return client.post(form['action'], data={
+        'csrf_token': form.select_one('[name=csrf_token]')['value'],
+        'return_to': form.select_one('[name=return_to]')['value'],
+        button['name']: button['value'],
+    })
+
+
+@pytest.mark.parametrize('ui', ['baseline', 'curator', 'workbench'])
+def test_source_shortcuts_keep_search_paging_and_recommendations_in_selected_range(collection, ui):
+    client, _, ids = collection
+    root = f'/navigator/?ui={ui}&q=Design&sort=title&limit=1'
+    for key in ('bookmarks', 'eagle', 'all'):
+        response = shortcut(client, key, root)
+        soup = page(client, response.location)
+        sources = {'bookmarks', 'eagle', 'local', 'resources'} if key == 'all' else {key}
+        assert set(query(soup)['sources']) == sources
+        assert query(soup)['q'] == 'Design'
+        assert query(soup)['sort'] == 'title'
+        assert soup.select_one('[data-source-shortcut][aria-pressed=true]')['value'] == key
+        assert soup.select_one('[data-source-shortcuts]').find_parent('details') is None
+        assert soup.select_one('form form') is None
+        assert {node['value'] for node in soup.select('#navigator-query [name=source]')} == sources
+        next_page = page(client, soup.select_one('[data-browse-next]')['href'])
+        assert set(query(next_page)['sources']) == sources
+        # Stale links/API parameters cannot broaden the one-click preference.
+        api = client.get('/api/catalog/items?q=Design&source=resources&limit=48').json
+        assert {item['id'] for item in api['items']} == {
+            ids[f'{source}-{i}'] for source in sources for i in range(2)}
+        anchor = 'bookmarks' if key == 'all' else key
+        related = client.get(f"/api/catalog/items/{ids[anchor + '-0']}/related?source=resources&q=Design").json
+        assert related['items']
+        assert {item['launch_source'] for item in related['items']} <= sources
+
+
+def test_custom_source_selection_does_not_appear_as_a_preset(collection):
+    client, _, _ = collection
+    select(client, ['bookmarks', 'local'])
+    soup = page(client)
+    assert soup.select_one('[data-source-shortcut][aria-pressed=true]') is None
+    assert '目前：書籤＋本機' in soup.select_one('[data-source-shortcuts-status]').get_text()
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+@pytest.mark.parametrize('ui', ['baseline', 'curator', 'workbench'])
+def test_source_shortcuts_desktop_journey(collection, width, ui):
+    from threading import Thread
+    from werkzeug.serving import make_server
+    playwright = pytest.importorskip('playwright.sync_api')
+    client, _, _ = collection
+    server = make_server('127.0.0.1', 0, client.application, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    review_dir = Path(os.environ['FLOWINONE_REVIEW_DIR']) if os.environ.get('FLOWINONE_REVIEW_DIR') else None
+    errors = []
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page_ = browser.new_page(viewport={'width': width, 'height': 900})
+            page_.on('pageerror', lambda error: errors.append(str(error)))
+            page_.context.route('https://**/*', lambda route: route.fulfill(body='', content_type='text/html'))
+            page_.goto(base + f'/navigator/?ui={ui}', wait_until='networkidle')
+            shortcuts = page_.locator('[data-source-shortcuts]')
+            assert shortcuts.is_visible()
+            assert shortcuts.bounding_box()['y'] < 300
+            for key in ('bookmarks', 'eagle'):
+                button = shortcuts.locator(f'button[value="{key}"]')
+                with page_.expect_navigation(wait_until='networkidle'):
+                    if key == 'eagle':
+                        button.focus()
+                        button.press('Enter')
+                    else:
+                        button.click()
+                playwright.expect(button).to_have_attribute('aria-pressed', 'true')
+                assert button.evaluate('(el) => el === document.activeElement')
+                assert page_.locator('.navigator-advanced[open]').count() == 0
+                page_.locator('#navigator-q').fill('Design')
+                with page_.expect_navigation(wait_until='networkidle'):
+                    page_.locator('#navigator-q').press('Enter')
+                assert set(page_.locator('[data-navigator-item]').evaluate_all(
+                    '(cards) => cards.map(card => card.dataset.cardSource)')) == {key}
+                page_.locator('[data-navigator-item]').first.hover()
+                page_.locator('[data-gallery-detail-open]').first.click()
+                related = page_.locator('.navigator-detail-related-item')
+                related.first.wait_for(state='visible')
+                assert related.count() == 1
+                assert key + '-' in related.first.inner_text()
+                page_.keyboard.press('Escape')
+                # The native dialog's close event restores focus asynchronously.
+                playwright.expect(page_.locator('[data-gallery-detail-open]').first).to_be_focused()
+                assert button.get_attribute('aria-pressed') == 'true'
+            if review_dir:
+                review_dir.mkdir(parents=True, exist_ok=True)
+                page_.screenshot(path=str(review_dir / f'sources-{ui}-{width}.png'))
+            with page_.expect_navigation(wait_until='networkidle'):
+                shortcuts.locator('button[value=all]').click()
+            assert page_.locator('[data-navigator-item]').count() == 8
+            assert shortcuts.locator('button[value=all]').get_attribute('aria-pressed') == 'true'
+            assert page_.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
 
 
 def test_source_picker_is_folded_in_filters_without_nested_or_duplicate_forms(collection):

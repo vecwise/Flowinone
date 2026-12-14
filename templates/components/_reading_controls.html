@@ -1,0 +1,8 @@
+{% if album_reader %}
+<section class="reading-controls" aria-label="圖集閱讀進度" data-album-reader='{{ album_reader|tojson }}'>
+  <div><strong>圖集閱讀進度</strong><span data-reading-status role="status">{% if album_reader.progress %}{{ '已讀完' if album_reader.progress.completed else '上次看到第 ' ~ (album_reader.progress.position|int) ~ '／' ~ (album_reader.progress.duration|int) ~ ' 頁' }}{% else %}開始閱讀後會自動保存頁碼{% endif %}</span></div>
+  {% if album_reader.progress %}<a class="action-button" href="{{ url_for('catalog.reading_resume',item_id=album_reader.item_id,return_to=album_return_url) }}">從上次頁碼續看</a>{% endif %}
+  <button type="button" class="action-button" data-reading-complete>{{ '標記未讀完' if album_reader.progress and album_reader.progress.completed else '標記讀完' }}</button>
+  {% if album_reader.next %}<a class="action-button" data-reading-next href="{{ album_reader.next.launch_uri }}">同主題下一本：{{ album_reader.next.title }}</a>{% else %}<span class="reading-next-empty">{{ '目前主題沒有下一本未讀完圖集' if album_reader.context and album_reader.context.get('target','').startswith('collection:') else '從主題集合開啟，可接著看同主題下一本' }}</span>{% endif %}
+</section>
+{% endif %}

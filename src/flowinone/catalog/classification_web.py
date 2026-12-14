@@ -14,8 +14,15 @@ class ClassificationUpdate(ApiInput):
     tags: list[StrictStr] | None = Field(default=None, max_length=100)
 
 
-def _settings(error=None):
+def _settings(error=None,alias_preview=None):
+    from .aliases import AliasService
+    from .query import CatalogQuery
+    from src.flowinone.web.browse_modes import current_mode
+    from src.flowinone.web.browse_sources import current_sources
+    aliases=AliasService(_database())
+    query=CatalogQuery.create(mode=current_mode(),sources=current_sources())
     return render_template('manage.html', management='classification', title='分類欄位 · Flowinone',
+                           alias_rows=aliases.mapping().rows,alias_choices=aliases.choices(query),alias_preview=alias_preview,
                            classification=ClassificationService(_database()).settings(), classification_error=error)
 
 
@@ -29,7 +36,21 @@ def classification_settings_update():
     service = ClassificationService(_database())
     action = request.form.get('action')
     try:
-        if action == 'field':
+        if action in {'alias_preview','alias_save','alias_delete'}:
+            from .aliases import AliasService
+            from .reading_web import scope
+            aliases=AliasService(_database())
+            kind,alias,canonical=(request.form.get(key,'') for key in ('alias_kind','alias_name','canonical_name'))
+            if action=='alias_preview':
+                return _settings(alias_preview=aliases.preview(kind,alias,canonical,scope()))
+            if action=='alias_save':
+                aliases.save(kind,alias,canonical)
+                flash('別名已套用至查詢與主題；來源原文與人工欄位仍保留。','classification')
+            else:
+                aliases.delete(kind,alias)
+                flash('已移除名稱對應，原始名稱恢復各自查詢。','classification')
+            return redirect(url_for('catalog.classification_settings')+'#classification-aliases')
+        elif action == 'field':
             service.save_field(request.form.get('key', ''), request.form.get('label', ''),
                                request.form.get('kind', ''), request.form.get('options', '').splitlines())
         elif action == 'mapping':

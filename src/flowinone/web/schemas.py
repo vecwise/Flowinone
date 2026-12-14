@@ -124,6 +124,7 @@ class BookmarkArchiveRequest(ApiInput):
 
 
 class CatalogQueryInput(ApiInput):
+    presentation: Literal['', 'works'] = ''
     channel: BrowseChannel = ''
     album_reading: StrictBool = False
     mode: Literal['', 'music', 'h', 'non-h'] = ''
@@ -253,6 +254,7 @@ class SavedSearchLimitQuery(ApiQuery):
 
 
 class CatalogListQuery(ApiQuery):
+    presentation: Literal['', 'works'] = ''
     channel: BrowseChannel = ''
     album_reading: bool = False
     mode: Literal['', 'music', 'h', 'non-h'] = ''

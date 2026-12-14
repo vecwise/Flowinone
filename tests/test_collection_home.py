@@ -71,10 +71,10 @@ def result_ids(page):
 def test_home_to_mode_to_collection_contains_no_home_items(career_library, ui):
     _app, client, _db, ids = career_library
     home = soup(client, '/?ui=' + ui)
-    assert home.select_one('h1').get_text() == 'non-H'
+    assert home.select_one('h1').get_text().startswith('non-H')
     assert not home.select('.gallery-card, [data-navigator-item]')
-    mode = soup(client, home.select_one('.collection-modes a[href*="non-h"]')['href'])
-    assert mode.select_one('.collection-modes a[aria-current]').get_text() == 'non-H'
+    mode = soup(client, '/home/non-h/?ui=' + ui)
+    assert mode.select_one('#browse-mode option[selected]').get_text() == 'non-H'
     assert not mode.select('.gallery-card, [data-navigator-item]')
     collection = soup(client, mode.select_one('[data-collection="career"]')['href'])
     assert collection.select_one('h1').get_text() == '履歷與求職'
@@ -200,7 +200,8 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             assert page.locator('.gallery-card').count() == 0
             if review_dir:
                 page.screenshot(path=str(review_dir / f'home-{ui}-{width}.png'), full_page=True)
-            page.get_by_role('link', name='non-H', exact=True).click()
+            with page.expect_navigation(wait_until='networkidle'):
+                page.locator('#browse-mode').select_option('non-h')
             page.locator('[data-collection="career"]').click()
             assert page.locator('h1').inner_text() == '履歷與求職'
             assert page.locator('#navigator-q').get_attribute('placeholder') == '搜尋履歷與求職內的資源'
@@ -244,7 +245,7 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             page.locator('[data-browse-next]').click()
             page.wait_for_function('document.querySelectorAll("[data-navigator-item]").length === 8')
             card = page.locator('[data-navigator-item]').nth(6)
-            title_link = card.locator('h3 a')
+            title_link = card.locator('h3 a[data-gallery-detail-open]')
             title_link.scroll_into_view_if_needed()
             title_link.click()
             page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()

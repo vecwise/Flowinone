@@ -141,6 +141,7 @@ def test_classification_desktop_edit_filter_and_columns(classification_app, widt
             page.goto(f'{base}/navigator/?source=local&mode=h&attribute=country%3D%E5%8F%B0%E7%81%A3&ui={ui}', wait_until='networkidle')
             assert page.locator('[data-navigator-item]').count() == 1
             page.locator('[data-gallery-detail-open]').first.click()
+            page.locator('[data-gallery-detail-management] > summary').click()
             page.locator('[data-gallery-detail-classification]').get_by_text('台灣', exact=False).wait_for()
             assert '人工覆寫' in page.locator('[data-gallery-detail-classification]').inner_text()
             page.keyboard.press('Escape')

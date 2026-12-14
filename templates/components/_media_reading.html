@@ -1,14 +1,32 @@
-<article class="media-reading-content" aria-labelledby="media-reading-title">
-  <div class="media-reading-stage" data-detail-kind="{{ detail.kind }}">
+<article class="media-reading-content" aria-labelledby="media-reading-title"{% if image_viewer %} data-image-viewer='{{ image_viewer|tojson }}'{% endif %}>
+  {% if image_viewer %}
+  <div class="image-viewer-toolbar" aria-label="圖片觀看控制">
+    <div class="image-viewer-navigation" role="group" aria-label="目前範圍內的 Eagle 圖片">
+      <button type="button" data-image-previous disabled>上一張</button>
+      <span data-image-position role="status">正在載入瀏覽順序…</span>
+      <button type="button" data-image-next disabled>下一張</button>
+    </div>
+    <div class="image-viewer-zoom" role="group" aria-label="圖片縮放">
+      <button type="button" data-image-zoom-out disabled>縮小</button>
+      <button type="button" data-image-fit>適合視窗</button>
+      <button type="button" data-image-zoom-in>放大</button>
+    </div>
+    <p class="image-viewer-hint"><kbd>←</kbd> <kbd>→</kbd> 換圖 · <kbd>+</kbd> <kbd>−</kbd> 縮放 · <kbd>Esc</kbd> 返回收藏</p>
+  </div>
+  {% endif %}
+  <div class="media-reading-stage" data-detail-kind="{{ detail.kind }}"{% if image_viewer %} data-image-stage{% endif %}{% if media_reader and detail.kind == 'video' %} data-video-reader='{{ media_reader|tojson }}'{% endif %}>
     {% if detail.kind == 'video' %}
     <video controls preload="metadata" playsinline{% if detail.thumbnail_url and '/static/default_' not in detail.thumbnail_url %} poster="{{ detail.thumbnail_url }}"{% endif %} aria-label="{{ detail.title }}">
       <source src="{{ detail.source_url }}" type="{{ detail.mime_type }}">您的瀏覽器無法播放此影片。
     </video>
     {% else %}
-    <img src="{{ detail.source_url }}" alt="{{ detail.title }}" decoding="async">
+    <img src="{{ detail.source_url }}" alt="{{ detail.title }}" decoding="async"{% if image_viewer %} draggable="false" data-viewer-image title="點擊放大；放大後可拖曳查看"{% endif %}>
     {% endif %}
   </div>
+  {% if image_viewer %}<p class="image-viewer-status" data-image-status role="status" hidden></p>{% endif %}
   <section class="media-reading-info">
+    {% if detail.kind == 'image' and media_reader and media_reader.member_id %}<p class="reading-video-status" data-image-reading='{{ media_reader|tojson }}' data-reading-status role="status">圖片開啟後會保存圖集頁碼</p>{% endif %}
+    {% if detail.kind == 'video' and media_reader %}<p class="reading-video-status" data-reading-status role="status">播放後會自動保存時間</p>{% endif %}
     <div class="media-reading-heading">
       <div><p class="media-reading-source">{{ detail.source_label }}</p><h1 id="media-reading-title">{{ detail.title }}</h1></div>
       <div class="action-row media-reading-actions">

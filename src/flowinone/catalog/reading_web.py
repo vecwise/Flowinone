@@ -1,0 +1,137 @@
+"""Scoped progress endpoints and adapters for the existing media readers."""
+from dataclasses import replace
+from urllib.parse import parse_qsl, urlencode, urlsplit
+from flask import abort, redirect, request
+from pydantic import Field, StrictBool, StrictStr
+from werkzeug.datastructures import MultiDict
+from sqlalchemy import text
+from .http import bp, _database
+from .reading import ReadingService, ordered_rows
+from .query import CatalogQuery
+from .query_params import query_from_params, query_pairs
+from src.flowinone.web.api import ApiInput, api_error, parse_json
+from src.flowinone.web.browse_modes import current_mode
+from src.flowinone.web.browse_sources import current_sources
+
+
+class ProgressInput(ApiInput):
+    position: float = Field(default=0,ge=0,le=31536000,allow_inf_nan=False)
+    duration: float = Field(default=0,ge=0,le=31536000,allow_inf_nan=False)
+    member_id: StrictStr = Field(default='',max_length=80)
+    completed: StrictBool | None = None
+    query: dict = Field(default_factory=dict,max_length=50)
+    context: dict | None = Field(default=None,max_length=50)
+    observed_at: int | None = None
+
+
+def scope(query=None,*,keep_cursor=False):
+    query=query or CatalogQuery.create()
+    return replace(query,mode=current_mode(),sources=current_sources(),cursor=query.cursor if keep_cursor else '')
+
+
+def return_context():
+    from src.flowinone.web.ui import safe_browse_return
+    parsed=urlsplit(safe_browse_return(request.args.get('return_to')) or '')
+    if parsed.path!='/navigator/':
+        return None
+    params=MultiDict(parse_qsl(parsed.query))
+    if str(params.get('target','')).startswith('eagle_folder:'):
+        outer=urlsplit(safe_browse_return(params.get('return_to')) or '')
+        if outer.path=='/navigator/':
+            params=MultiDict(parse_qsl(outer.query))
+    query=query_from_params(params)
+    return scope(query,keep_cursor=True)
+
+
+@bp.get('/api/catalog/items/<item_id>/progress')
+def reading_progress_get(item_id):
+    service=ReadingService(_database())
+    try:
+        service.require(item_id,scope())
+        return {'progress':service.get(item_id)}
+    except LookupError as exc:
+        return api_error(str(exc),404)
+
+
+@bp.post('/api/catalog/items/<item_id>/progress')
+def reading_progress_update(item_id):
+    payload=parse_json(ProgressInput)
+    try:
+        query=scope(CatalogQuery.create(**payload.query))
+        context=scope(CatalogQuery.create(**payload.context),keep_cursor=True) if payload.context is not None else None
+        return {'progress':ReadingService(_database()).save(item_id,query,position=payload.position,
+            duration=payload.duration,member_id=payload.member_id,completed=payload.completed,
+            context=context,observed_at=payload.observed_at)}
+    except LookupError as exc:
+        return api_error(str(exc),404)
+    except (ValueError,TypeError) as exc:
+        return api_error(str(exc),400)
+
+
+@bp.get('/catalog/items/<item_id>/resume/')
+def reading_resume(item_id):
+    service=ReadingService(_database())
+    context=return_context()
+    if context is None:
+        import json
+        progress=service.get(item_id)
+        context=scope(CatalogQuery.create(**json.loads(progress['context_json'])),keep_cursor=True) if progress else scope()
+    try:
+        back='/navigator/?'+urlencode(query_pairs(context,cursor=context.cursor))
+        destination=service.resume_url(item_id,scope(),return_to=back)
+        if not destination:
+            abort(404,description='上次的頁面已不在目前範圍，請從圖集重新選擇。')
+        if not destination.startswith('/navigator/'):
+            destination+=('&' if '?' in destination else '?')+urlencode({'return_to':back})
+        return redirect(destination)
+    except LookupError as exc:
+        abort(404,description=str(exc))
+
+
+def album_reader(query):
+    service=ReadingService(_database());album=service.album_id(query)
+    if not album:
+        return None
+    try:
+        pages=ordered_rows(service.catalog,service.album_query(album,query))
+    except (ValueError,LookupError):
+        return None
+    context=return_context()
+    return {'item_id':album,'query':query.public_dict(),'context':context.public_dict() if context else None,
+            'pages':[p['id'] for p in pages],'progress':service.get(album),
+            'next':service.next_album(album,context) if context else None,
+            'resume_page':request.args.get('resume_page','')}
+
+
+def media_reader(origin):
+    from src.flowinone.web.detail_recommendations import detail_query
+    service=ReadingService(_database());item_id=service.for_origin(*origin)
+    if not item_id:
+        return None
+    query=detail_query()
+    try:
+        item=service.require(item_id,scope())
+    except LookupError:
+        return None
+    if item['item_type']=='image':
+        album=service.album_id(query)
+        if not album:
+            return None
+        context=return_context()
+        return {'item_id':album,'member_id':item_id,'query':query.public_dict(),
+            'context':context.public_dict() if context else None,'progress':service.get(album)}
+    return {'item_id':item_id,'query':query.public_dict(),'context':query.public_dict(),'progress':service.get(item_id)}
+
+
+def continuing_works(mode,sources):
+    service=ReadingService(_database());query=CatalogQuery.create(mode=mode,sources=sources)
+    with _database().engine.connect() as conn:
+        recent=conn.execute(text('SELECT item_id FROM catalog_reading_progress WHERE completed=0 AND position>0 ORDER BY updated_at DESC LIMIT 30')).scalars().all()
+    items=[]
+    for item_id in recent:
+        if service.visible(item_id,query):
+            items.append(service.catalog.get(item_id))
+        if len(items)>=6:
+            break
+    service.decorate(items)
+    return items

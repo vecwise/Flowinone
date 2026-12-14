@@ -132,6 +132,32 @@ class ModeService:
                                  {**params, 'mode_item_id': item_id}).scalar()
         return MODE_LABELS.get(value, 'non-H')
 
+    def library_modes(self):
+        with self.database.engine.connect() as conn:
+            raw = conn.execute(text("SELECT metadata_json FROM runtime_state WHERE component='browse_mode_libraries'")).scalar()
+        return json.loads(raw or '{}')
+
+    def set_library_mode(self, library, mode):
+        from .browse import CatalogService
+        from .targets import BrowseTargetService
+        from src.flowinone.resource_library.models import utc_now_text
+        if not re.fullmatch('[0-9a-f]{64}', library or '') or library != BrowseTargetService(self.database).eagle_library():
+            raise ValueError('Eagle 資源庫已變更，請重新確認目前資源庫。')
+        if mode:
+            mode = normalize_mode(mode)
+        with self.database.write_transaction() as conn:
+            raw = conn.execute(text("SELECT metadata_json FROM runtime_state WHERE component='browse_mode_libraries'")).scalar()
+            modes = json.loads(raw or '{}')
+            if mode:
+                modes[library] = mode
+            else:
+                modes.pop(library, None)
+            conn.execute(text('''INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
+                VALUES('browse_mode_libraries',:now,:data) ON CONFLICT(component) DO UPDATE SET
+                heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json'''),
+                {'now':utc_now_text(),'data':json.dumps(modes)})
+            CatalogService.mark_browse_data_changed(self.database, connection=conn)
+
     def expression(self, alias='i'):
         """Return a SQL CASE expression with parameter bindings for any item alias."""
         if not re.fullmatch('[a-z_]+', alias):
@@ -183,7 +209,20 @@ class ModeService:
             AND mc.field_key='censorship' AND (mc.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values cu
                 WHERE cu.catalog_item_id={alias}.id AND cu.field_key='censorship' AND cu.source='user'))
             AND (instr(mc.values_json,'有碼')>0 OR instr(mc.values_json,'無碼')>0))'''
-        return f"COALESCE({manual},{explicit},{source_mode},{inherited},CASE WHEN {predicates['h']} OR {adult_field} THEN 'h' WHEN {music} THEN 'music' ELSE 'non-h' END)", params
+        library_mode = f'''(SELECT json_extract(lm.metadata_json,'$."' || cs.source_signature || '"')
+            FROM runtime_state lm JOIN catalog_sync_state cs ON cs.source_kind='eagle'
+            WHERE lm.component='browse_mode_libraries' AND EXISTS(SELECT 1 FROM catalog_origins lo
+                WHERE lo.catalog_item_id={alias}.id AND lo.source_kind='eagle' AND lo.stale=0))'''
+        manual_album = f'''(SELECT COALESCE(lower(json_extract(av.values_json,'$[0]')),'non-h')
+            FROM catalog_album_members am JOIN catalog_items ap ON ap.id=am.album_id
+            JOIN catalog_field_values av ON av.catalog_item_id=am.album_id
+            WHERE am.member_id={alias}.id AND ap.is_deleted=0 AND av.field_key='browse_mode' AND av.source='user'
+            ORDER BY CASE COALESCE(lower(json_extract(av.values_json,'$[0]')),'non-h')
+                WHEN 'h' THEN 0 WHEN 'music' THEN 1 ELSE 2 END LIMIT 1)'''
+        # An explicit whole-library assignment overrides automatic source facts;
+        # individual human choices (including the owning album) still win.
+        assigned_library = f'CASE WHEN {library_mode} IS NOT NULL THEN COALESCE({manual_album},{library_mode}) END'
+        return f"COALESCE({manual},{assigned_library},{explicit},{source_mode},{inherited},CASE WHEN {predicates['h']} OR {adult_field} THEN 'h' WHEN {music} THEN 'music' ELSE 'non-h' END)", params
 
     def eagle_folder_ids(self, names):
         """Use a persisted, library-bound snapshot; never contact Eagle in a query."""

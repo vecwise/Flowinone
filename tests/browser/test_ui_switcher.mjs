@@ -5,6 +5,14 @@ import vm from 'node:vm';
 
 const source = fs.readFileSync(new URL('../../static/js/ui_switcher.js', import.meta.url), 'utf8');
 
+test('resume links preserve the chosen appearance and original Collection return', () => {
+  const {api} = setup();
+  const value = api.withUI('/catalog/items/one/resume/?return_to=%2Fnavigator%2F%3Ftarget%3Dcollection%253Atopic', 'workbench', 'http://localhost/');
+  const url = new URL(value, 'http://localhost/');
+  assert.equal(url.searchParams.get('ui'), 'workbench');
+  assert.match(url.searchParams.get('return_to'), /ui=workbench/);
+});
+
 function element(tagName, attrs = {}, dataset = {}) {
   return {tagName, dataset, children: [], value: '',
     getAttribute: (key) => attrs[key] ?? null,
@@ -145,7 +153,9 @@ test('inventory pages preserve appearance while batch and API destinations stay 
 test('smart collection navigation follows appearance changes without decorating delete actions', () => {
   const {api} = setup();
   for (const path of ['/library/collections/', '/library/collections/new/', '/library/collections/custom-one/edit/',
-    '/home/', '/home/non-h/', '/home/h/', '/home/music/', '/collections/custom-one/']) {
+    '/home/', '/home/non-h/', '/home/h/', '/home/music/', '/collections/custom-one/',
+    '/home/collections/', '/home/h/collections/', '/library/collections/home/',
+    '/library/collections/custom-one/home/']) {
     const target = new URL(api.withUI(path + '?ui=baseline#rules', 'workbench', 'http://localhost'), 'http://localhost');
     assert.equal(target.searchParams.get('ui'), 'workbench', path);
     assert.equal(target.hash, '#rules');

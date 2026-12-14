@@ -32,6 +32,8 @@ class WorkerRuntime:
         self.source_watcher = source_watcher or (
             CatalogSourceWatcher(database) if database is not None else None
         )
+        from .catalog.home_warmup import HomeWarmWorker
+        self.home_warmup = HomeWarmWorker(database) if database is not None else None
         self.stop_event = threading.Event()
         self._threads: list[threading.Thread] = []
 
@@ -41,6 +43,8 @@ class WorkerRuntime:
         self.resource_worker.stop()
         if self.source_watcher is not None:
             self.source_watcher.stop()
+        if self.home_warmup is not None:
+            self.home_warmup.stop()
 
     @staticmethod
     def _run(name: str, target: Callable[[], None]) -> None:
@@ -70,6 +74,9 @@ class WorkerRuntime:
                     name="flowinone-catalog-watch-runtime",
                 )
             )
+        if self.home_warmup is not None:
+            self._threads.append(threading.Thread(target=self._run,
+                args=('home preparation', self.home_warmup.run_forever), name='flowinone-home-warmup'))
         for thread in self._threads:
             thread.start()
 

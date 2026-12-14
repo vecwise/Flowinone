@@ -45,6 +45,7 @@
     const description = dialog.querySelector('[data-gallery-detail-description]');
     const classification = dialog.querySelector('[data-gallery-detail-classification]');
     const classificationEdit = dialog.querySelector('[data-gallery-classification-edit]');
+    const management = dialog.querySelector('[data-gallery-detail-management]');
     const tags = dialog.querySelector('[data-gallery-detail-tags]');
     const people = dialog.querySelector('[data-gallery-detail-people]');
     const peopleGroup = dialog.querySelector('[data-gallery-detail-people-group]');
@@ -56,6 +57,7 @@
     const back = dialog.querySelector('[data-gallery-detail-back]');
     const close = dialog.querySelector('[data-gallery-detail-close]');
     let activeId = null;
+    let imageReader = false;
     let sequence = 0;
     let returnFocus = null;
     const trail = [];
@@ -137,6 +139,7 @@
     };
 
     const renderItem = (item) => {
+      imageReader = item.item_type === 'image' && item.launch_source === 'eagle';
       const thumbnail = item.thumbnail_ref || '/static/default_thumbnail.svg';
       image.src = thumbnail;
       image.alt = item.title;
@@ -145,6 +148,9 @@
       video.hidden = !playable;
       if (playable) {
         video.poster = thumbnail;
+        if (global.CustomEvent && global.dispatchEvent) global.dispatchEvent(new global.CustomEvent('flowinone:video-reader', {detail: {
+          video, config: {item_id: item.id, query, context: query},
+        }}));
         video.src = item.playback_uri;
       }
       const typeLabels = {image: '圖片', video: '影片', bookmark: '網頁', web_page: '網頁', article: '文章', pdf: 'PDF', album: '漫畫／圖集', github: 'GitHub', file: '檔案', folder: '資料夾', unknown: '其他'};
@@ -155,7 +161,9 @@
         folder.href = filterUrl('folder', item.folder_path);
       }
       title.textContent = item.title;
-      description.textContent = item.description || '這個項目目前沒有描述。';
+      description.textContent = item.description || '';
+      description.hidden = !item.description;
+      if (management) management.open = false;
       if (classificationEdit) classificationEdit.href = `/library/items/${encodeURIComponent(item.id)}/`;
       if (classification) {
         classification.replaceChildren();
@@ -293,7 +301,7 @@
         body: JSON.stringify({event_type: 'open'}),
       }).catch(() => {});
     };
-    launch.addEventListener('click', postOpen);
+    launch.addEventListener('click', () => { if (!imageReader) postOpen(); });
     read?.addEventListener('click', postOpen);
     return {load};
   }

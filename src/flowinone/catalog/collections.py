@@ -41,6 +41,16 @@ COLLECTIONS = {entry.key: entry for entry in (*ALL_COLLECTIONS, CAREER)}
 def get_collection(key: str, database=None) -> Collection:
     if key in COLLECTIONS:
         return COLLECTIONS[key]
+    if key.startswith('auto-'):
+        from .collection_candidates import CollectionCandidateService
+        from .home_preferences import HomePreferenceService
+        if database is None:
+            from src.flowinone.web.database import request_database
+            database = request_database()
+        try:
+            return HomePreferenceService(database).snapshot(key)
+        except LookupError:
+            return CollectionCandidateService(database).get(key)
     if key.startswith('custom-'):
         from .smart_collections import SmartCollectionService
         if database is None:

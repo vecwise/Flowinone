@@ -48,6 +48,9 @@ def source_return_url(value: str, sources: tuple[str, ...]) -> str:
     if not is_ui_url(value):
         value = url_for("catalog.navigator_page")
     target = urlsplit(value)
+    if target.path.startswith('/home/'):
+        pairs = [(key,item) for key,item in parse_qsl(target.query) if key not in {'batch','page','home_resume'}]
+        target = target._replace(query=urlencode(pairs), fragment='')
     if target.path.rstrip("/") == "/navigator":
         pairs = [(key, item) for key, item in parse_qsl(target.query)
                  if key not in {"source", "scope", "cursor", "resume_scroll", "context"}

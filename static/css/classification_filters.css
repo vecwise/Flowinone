@@ -37,3 +37,9 @@
 /* Country sits in the middle column; its overlay fits inside the outer panel. */
 .catalog-filter-panel .country-filter-panel { width: 280px; max-height: 320px; }
 .catalog-filter-panel .country-filter { align-self: start; }
+.classification-settings-grid > .classification-aliases { grid-column: 1 / -1; }
+.classification-aliases [data-alias-form] { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 20px; }
+.classification-aliases [data-alias-form] > :is(p,div,datalist), .classification-aliases [data-alias-form] > label:first-of-type { grid-column: 1 / -1; }
+.classification-aliases [data-alias-form] > label:first-of-type { max-width: 360px; }
+.alias-preview { padding: 14px; border: 1px solid var(--fo-border); border-radius: 8px; background: var(--fo-surface-2); }
+.alias-preview p { margin: 6px 0 0; }

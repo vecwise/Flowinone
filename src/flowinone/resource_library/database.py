@@ -141,6 +141,8 @@ class ResourceDatabase:
         from src.flowinone.ordering import natural_sort_key
         from src.flowinone.catalog.modes import mode_hostname
         dbapi_connection.create_function("flowinone_natural_key", 1, natural_sort_key, deterministic=True)
+        from src.flowinone.catalog.aliases import normalized
+        dbapi_connection.create_function('flowinone_label',1,normalized,deterministic=True)
         dbapi_connection.create_function('flowinone_mode_hostname', 1, mode_hostname, deterministic=True)
         from src.flowinone.catalog.preferences import similarity_score
         dbapi_connection.create_function('flowinone_preference_score', 4, similarity_score, deterministic=True)

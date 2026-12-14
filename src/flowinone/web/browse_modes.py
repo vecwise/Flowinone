@@ -16,7 +16,7 @@ def mode_preference():
 
 
 def current_mode():
-    path_mode = (request.view_args or {}).get('mode') if request.endpoint == 'catalog.collection_home' else ''
+    path_mode = (request.view_args or {}).get('mode') if request.endpoint in {'catalog.collection_home','catalog.collection_directory'} else ''
     if path_mode in MODE_LABELS:
         return path_mode
     return mode_preference() or (request.args.get('mode') if request.args.get('mode') in MODE_LABELS else 'non-h')
