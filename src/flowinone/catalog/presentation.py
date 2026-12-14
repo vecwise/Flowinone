@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,10 +10,11 @@ from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlsplit, urlencod
 
 from flask import g, has_request_context, request
 
+from src.flowinone.bookmarks.auto_tags import FOLDER_TAG_PREFIX
 from src.file_handler.models import AccessDenied
 from src.file_handler.paths import (
     DEFAULT_THUMBNAIL_ROUTE, DEFAULT_VIDEO_THUMBNAIL_ROUTE,
-    _build_thumbnail_route, _safe_relative_path,
+    _build_thumbnail_route, _media_thumbnail_candidates, _safe_relative_path,
 )
 from src.file_handler.thumbnails.store import get_thumbnail_store
 from src.file_handler.thumbnails.retry import resolve_bookmark_ids
@@ -37,20 +39,32 @@ def _card_description(value: object, folder_path: str = "") -> str:
     return description[:180] if description and description != folder_path else ""
 
 
-def _card_thumbnail(item, origin, metadata):
+def _card_thumbnail(item, origin, metadata, *, album_reading=False):
     reference = metadata.get("thumbnail_ref") or item.get("thumbnail_ref")
     source = origin["source_kind"]
     kind = item.get("item_type")
+    if source == 'local' and kind == 'image' and reference and reference.startswith(('/serve_image/', '/serve_thumbnail/')):
+        path = unquote((urlsplit(reference).path if reference.startswith('/serve_thumbnail/') else reference).split('/', 2)[2])
+        stored = Path(path if os.name == 'nt' else '/' + path.lstrip('/'))
+        # An indexed relative path can still resolve after moving a library root.
+        if not stored.is_file() and not any(Path(candidate).is_file() for candidate in _media_thumbnail_candidates(stored)):
+            reference = None
+    eagle_album_cover = source == 'eagle' and (kind == 'album' or (kind == 'image' and album_reading))
     if source in {'local', 'eagle'} and kind in {'image', 'album'} and reference and reference.startswith('/serve_thumbnail/'):
         url = urlsplit(reference)
         values = dict(parse_qsl(url.query))
-        values['fallback'] = 'placeholder'
+        values['fallback'] = 'album' if eagle_album_cover else 'placeholder'
         return urlunsplit(url._replace(query=urlencode(values)))
     if source == "eagle" and reference and reference.startswith("/serve_image/"):
-        path = reference.removeprefix("/serve_image/")
+        legacy_path = reference.removeprefix("/serve_image/")
+        path = unquote(legacy_path)
+        if path != legacy_path and Path('/' + legacy_path.lstrip('/')).is_file():
+            path = legacy_path
         # Older Eagle records store either the raw original path or a guessed MP4 poster.
         if kind == "video" and path.endswith("_thumbnail.png"):
             path = path.removesuffix("_thumbnail.png") + ".mp4"
+        if eagle_album_cover:
+            return _build_thumbnail_route(path) + '?fallback=album'
         return _build_thumbnail_route(path, fallback_to_original=kind == 'video' or Path(path).stem.endswith('_thumbnail'))
     if source != "local" or kind not in {"image", "video"}:
         return reference
@@ -117,7 +131,7 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         )
         item["original_uri"] = chosen.get("original_url") if source in {"bookmarks", "resources"} else None
         item["resource_detail_uri"] = (available.get("resources") or {}).get("detail_uri")
-        item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata)
+        item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata, album_reading=query.album_reading)
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
             media_params = {"source": source}
             if query.channel:
@@ -128,6 +142,10 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             if browse_return:
                 destination = urlsplit(item['launch_uri'] or '')
                 return_to = getattr(g, 'album_reader_url', None) or browse_return
+                legacy_album = query.target.startswith('eagle_folder:') and request.args.get('return_to')
+                if (item['item_type'] == 'image' and not query.album_reading and not legacy_album
+                        and request.path.rstrip('/') == '/navigator'):
+                    return_to += f"#item-{item['id']}"
                 if (not destination.scheme and not destination.netloc
                         and destination.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/'))
                         and len(return_to) <= 4000):
@@ -192,15 +210,14 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             collection_path = ""
         item["collection_path"] = collection_path
         item["collection_label"] = collection_path.rsplit(" / ", 1)[-1].rsplit("/", 1)[-1] if collection_path else ""
-        folder_tags = {part.strip().casefold() for part in item["folder_path"].split(" / ") if part.strip()}
         item["card_tags"] = [
             tag for tag in item.get("tags") or []
-            if source != "bookmarks" or tag.casefold() not in folder_tags
+            if source != "bookmarks" or not tag.casefold().startswith(FOLDER_TAG_PREFIX)
         ][:2]
         item['member_tag_matches'] = [tag for tag in item.get('classification', {}).get('tags', {}).get('members', [])
             if item.get('is_eagle_album') and tag['name'].casefold() in query.tags and tag['count'] < tag['total']]
         visible_items.append(item)
-    if (query.channel == 'video' and has_request_context()
+    if (not query.album_reading and has_request_context()
             and request.endpoint in {'catalog.navigator_page', 'catalog.navigator_saved_view'}):
         from .video_durations import video_duration_label
         from .video_playback import video_option, video_watch_url

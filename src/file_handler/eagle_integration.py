@@ -18,6 +18,7 @@ from .paths import (
     _human_readable_size,
     _build_file_route,
     _build_thumbnail_route,
+    _media_thumbnail_candidates,
     _normalize_slashes,
 )
 
@@ -109,16 +110,11 @@ def get_eagle_folders():
         folder_id = folder.get("id")
         folder_name = folder.get("name", "Unnamed Folder")
 
-        folder_response = EG.EAGLE_list_items(folders=[folder_id], limit=1, fields=["id", "name", "ext"])
-        image_items = folder_response.get("data", [])
-        thumbnail_path = (_build_thumbnail_route(_eagle_item_path(image_items[0], _get_eagle_library_path()))
-                          if image_items else DEFAULT_THUMBNAIL_ROUTE)
-
         data.append(MediaEntry(
             name=folder_name,
             id=folder_id,
             url=f"/EAGLE_folder/{folder_id}/",
-            thumbnail_route=thumbnail_path,
+            thumbnail_route=DEFAULT_THUMBNAIL_ROUTE,
             item_path=None,
             media_type="folder"
         ))
@@ -291,14 +287,14 @@ def get_eagle_smart_folders():
         folder_id = folder.get("id")
         if not folder_id:
             continue
-        items_response = EG.EAGLE_get_smart_folder_items(folder_id, fields=["id", "name", "ext"])
+        items_response = EG.EAGLE_get_smart_folder_items(folder_id, limit=24, fields=["id", "name", "ext"])
         items = items_response.get("data") or [] if items_response.get("status") == "success" else []
-        thumbnail = _format_eagle_items(items[:1], sort_by=None)[0].thumbnail_route if items else DEFAULT_THUMBNAIL_ROUTE
         data.append(MediaEntry(
             id=folder_id,
             name=folder.get("name") or "Unnamed Smart Folder",
             url=f"/EAGLE_smart_folder/{folder_id}/",
-            thumbnail_route=thumbnail,
+            thumbnail_route=DEFAULT_THUMBNAIL_ROUTE,
+            cover_candidates=[media.to_dict() for media in _format_eagle_items(items, sort_by=None)],
             item_path=None,
             media_type="folder",
             description=folder.get("description") or f"{folder.get('imageCount', 0)} items",
@@ -381,6 +377,7 @@ def get_eagle_catalog_folders(*, detailed=False):
         folders[folder_id] = {
             "name": name, "parent_id": str(parent["id"]) if parent and parent.get("id") else None,
             "description": str(folder.get("description") or folder.get("annotation") or ""),
+            **({"cover_id": str(folder["coverId"])} if folder.get("coverId") else {}),
         } if detailed else name
     return hashlib.sha256(str(identity).encode()).hexdigest(), folders
 
@@ -625,7 +622,7 @@ def _get_eagle_media_details(item_id, kind):
     modified_time = datetime.fromtimestamp(os.path.getmtime(media_path))
     if kind == "video":
         source_url = _build_file_route(media_path, "external")
-        thumbnail_route = _find_eagle_video_thumbnail(item_dir, media_path)
+        thumbnail_route = _find_eagle_video_thumbnail(media_path)
         default_mime_type = "video/mp4"
     else:
         source_url = thumbnail_route = _build_file_route(media_path, "external")
@@ -690,13 +687,9 @@ def _find_eagle_media_file(item_dir, candidates, kind, reported_ext):
     raise MediaNotFound(f"{kind.capitalize()} file not found on disk.")
 
 
-def _find_eagle_video_thumbnail(item_dir, media_path):
-    if os.path.isdir(item_dir):
-        stem = os.path.splitext(os.path.basename(media_path))[0]
-        for ext in IMAGE_EXTENSIONS:
-            candidate = os.path.join(item_dir, f"{stem}_thumbnail.{ext}")
-            if os.path.isfile(candidate):
-                return f"/serve_image/{_normalize_slashes(os.path.abspath(candidate))}"
+def _find_eagle_video_thumbnail(media_path):
+    if any(os.path.isfile(candidate) for candidate in _media_thumbnail_candidates(media_path)):
+        return _build_thumbnail_route(media_path)
     return DEFAULT_VIDEO_THUMBNAIL_ROUTE
 
 
@@ -763,23 +756,16 @@ def get_subfolders_info(folder_id):
 
     children_infos = folder.get("children") or []
     result = []
-    base = _get_eagle_library_path()
-
     for child_info in children_infos:
         child_id = child_info["id"]
         sub_name = child_info.get("name", f"(unnamed-{child_id})")
         path = f"/EAGLE_folder/{child_id}"
 
-        folder_response = EG.EAGLE_list_items(folders=[child_id], limit=1, fields=["id", "name", "ext"])
-        thumbnail_route = DEFAULT_THUMBNAIL_ROUTE
-        if folder_response.get("status") == "success" and folder_response.get("data"):
-            first_img = folder_response["data"][0]
-            thumbnail_route = _build_thumbnail_route(_eagle_item_path(first_img, base))
-
         result.append(MediaEntry(
+            id=child_id,
             name=sub_name,
             url=path,
-            thumbnail_route=thumbnail_route,
+            thumbnail_route=DEFAULT_THUMBNAIL_ROUTE,
             item_path=None,
             media_type="folder"
         ))

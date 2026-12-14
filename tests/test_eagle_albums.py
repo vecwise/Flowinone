@@ -66,8 +66,9 @@ def albums(tmp_path, monkeypatch):
     monkeypatch.setattr("src.flowinone.catalog.targets.get_eagle_catalog_folders", folder_snapshot)
     monkeypatch.setattr("src.flowinone.catalog.folders.get_eagle_catalog_folders", folder_snapshot)
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: True)
-    monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags",
-                        lambda: {"eagle": True, "chrome": False, "youtube": False, "db": False})
+    monkeypatch.setattr("src.flowinone.web.common.is_eagle_available", lambda: True)
+    monkeypatch.setattr("src.flowinone.web.common.has_chrome_bookmarks", lambda: False)
+    monkeypatch.setattr("src.flowinone.web.common.has_db_main", lambda: False)
     app = create_app({"TESTING": True, "FLOWINONE_CATALOG_SYNC_INLINE": False,
                       "FLOWINONE_RESOURCE_DB_PATH": str(tmp_path / "albums.db"),
                       "FLOWINONE_RESOURCE_LINK_THUMBNAILS": False})

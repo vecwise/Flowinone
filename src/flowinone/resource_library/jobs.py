@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .canonical import hash_text
@@ -25,6 +25,8 @@ DEFAULT_JOB_PRIORITIES = {
     "catalog_web_metrics": 70,
 }
 
+RETIRED_EAGLE_CAST_JOB = "catalog_eagle_cast"
+
 _CLAIMABLE = """(
     (status IN ('pending','retry') AND run_after <= ?)
     OR (status='running' AND lease_expires_at <= ?)
@@ -36,6 +38,28 @@ class JobQueue:
 
     def __init__(self, database: ResourceDatabase):
         self.database = database
+
+    def cancel_retired_eagle_cast(self) -> None:
+        now = utc_now_text()
+        with self.database.write_transaction() as conn:
+            timeout = conn.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+            # Let the worker observe shutdown between cleanup attempts.
+            conn.exec_driver_sql(f"PRAGMA busy_timeout={min(timeout, 250)}")
+            try:
+                conn.execute(
+                    update(ProcessingJob)
+                    .where(
+                        ProcessingJob.job_type == RETIRED_EAGLE_CAST_JOB,
+                        ProcessingJob.status.in_(("pending", "retry", "running", "failed")),
+                    )
+                    .values(
+                        status="cancelled", lease_owner=None, lease_expires_at=None,
+                        finished_at=now, updated_at=now,
+                        error_message=func.coalesce(ProcessingJob.error_message, "Eagle cast write-back is disabled"),
+                    )
+                )
+            finally:
+                conn.exec_driver_sql(f"PRAGMA busy_timeout={timeout}")
 
     def queue_in_session(
         self,

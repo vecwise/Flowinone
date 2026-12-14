@@ -1,0 +1,13 @@
+{% if playlists %}
+<section class="video-watch-playlists" aria-labelledby="video-playlists-heading">
+  <h2 id="video-playlists-heading">Related Collections</h2>
+  <ul class="video-collection-list">
+    {% for playlist in playlists %}
+    <li><a class="video-collection-link" href="{{ playlist.url|ui_href }}" data-related-playlist="{{ playlist.id }}">
+      <strong>{{ playlist.label }}</strong>
+      <small>{{ playlist.count }} 部影片</small>
+    </a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

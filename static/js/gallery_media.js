@@ -5,11 +5,13 @@
   if (!gallery) return;
   const initialUrl = new URL(global.location.href);
   const albumReader = initialUrl.pathname.startsWith('/albums/') || initialUrl.searchParams.has('album_reading');
+  const detailPath = /^\/(?:watch|image|EAGLE_image)\//;
   const returningToMetadata = albumReader && global.history.state?.albumMetadataReturn;
   const namesKey = albumReader ? 'flowinone-gallery-names-album' : 'flowinone-gallery-names';
   const continuous = () => gallery.dataset.galleryView === 'list';
   const videoChannel = Boolean(gallery.closest('.video-browse'));
   const autoGrid = () => videoChannel && !continuous();
+  const usesMasonry = () => !continuous() && (!videoChannel || gallery.dataset.galleryView === 'masonry');
   const names = root.querySelector('[data-gallery-names-option]');
   const next = root.querySelector('[data-browse-next]');
   const status = root.querySelector('[data-browse-load-status]');
@@ -63,7 +65,8 @@
       if (url.searchParams.has('return_to') && (!browseLink || !albumReader)) {
         const back = new URL(url.searchParams.get('return_to'), current);
         if (back.origin !== current.origin) return;
-        if (videoChannel && link.closest('.gallery-card') && back.hash.startsWith('#item-')) {
+        if (!albumReader && (videoChannel || detailPath.test(url.pathname))
+            && link.closest('.gallery-card') && back.hash.startsWith('#item-')) {
           back.searchParams.delete('resume_scroll');
         }
         update(back);
@@ -87,15 +90,15 @@
 
   function layout() {
     layoutFrame = 0;
-    gallery.classList.add('is-masonry-ready');
+    const masonry = usesMasonry();
+    gallery.classList.toggle('is-masonry-ready', masonry);
     const cards = [...dirtyCards];
     dirtyCards.clear();
     if (!cards.length) return;
-    const style = global.getComputedStyle(gallery);
-    const row = parseFloat(style.gridAutoRows) || 4;
-    const gap = parseFloat(style.rowGap) || 8;
-    const isContinuous = continuous();
-    const spans = cards.map(card => isContinuous || card.hidden ? ''
+    const style = masonry ? global.getComputedStyle(gallery) : null;
+    const row = masonry ? parseFloat(style.gridAutoRows) || 4 : 0;
+    const gap = masonry ? parseFloat(style.rowGap) || 8 : 0;
+    const spans = cards.map(card => !masonry || card.hidden ? ''
       : `span ${Math.ceil((card.getBoundingClientRect().height + gap) / (row + gap))}`);
     cards.forEach((card, index) => {
       const span = spans[index];
@@ -237,8 +240,10 @@
     savedPosition = JSON.parse(global.sessionStorage.getItem(storageKey) || 'null');
     for (const [id, ratio] of savedPosition?.ratios || []) rememberedRatios.set(id, ratio);
   } catch (_) { /* optional */ }
-  // An appended batch still belongs to the browse session when scroll is zero.
-  let pendingRestore = (savedPosition?.scroll > 0 || savedPosition?.pages?.length)
+  // A return to a selected cover or an appended batch can still start at scroll zero.
+  const returningToCover = (autoGrid() || savedPosition?.watchReturn) && savedPosition?.anchor
+    && initialUrl.hash === '#' + savedPosition.anchor;
+  let pendingRestore = (savedPosition?.scroll > 0 || savedPosition?.pages?.length || returningToCover)
     && savedPosition.view === gallery.dataset.galleryView && initialUrl.searchParams.get('resume_scroll') !== '0'
     && catalogPage?.dataset.resumeScroll !== '0' ? savedPosition : null;
   const savePosition = () => {
@@ -250,7 +255,8 @@
         return [card.id, image ? [image.naturalWidth || image.width, image.naturalHeight || image.height] : null];
       }).filter(([, ratio]) => ratio?.[0] && ratio?.[1]);
       global.sessionStorage.setItem(storageKey, JSON.stringify({pages: loadedPages, ratios, scroll: global.scrollY,
-        anchor: anchor?.id, offset: anchor?.getBoundingClientRect().top || 0, view: gallery.dataset.galleryView}));
+        anchor: anchor?.id, offset: anchor?.getBoundingClientRect().top || 0,
+        view: gallery.dataset.galleryView, watchReturn: Boolean(selectedCard)}));
     } catch (_) { /* Browsing also works without storage. */ }
   };
 
@@ -344,7 +350,7 @@
       root.dispatchEvent(new global.CustomEvent('flowinone:items-added', {detail: {cards, next}}));
       const search = root.querySelector('[data-browse-filter]');
       if (search?.value) search.dispatchEvent(new global.Event('input'));
-      if (autoGrid()) {
+      if (autoGrid() && usesMasonry()) {
         // The new cards initially span one masonry row. Measure them before
         // deciding whether the pagination control is still in the viewport.
         global.cancelAnimationFrame(layoutFrame);
@@ -409,7 +415,7 @@
       if (!continuous() && media.tagName === 'VIDEO') media.pause();
     });
   }
-  root.addEventListener('flowinone:view-changed', () => { scheduleLayout(); observeMedia(); maybeLoad(); updateShareLink(); });
+  root.addEventListener('flowinone:view-changed', () => { scheduleLayout(); observeMedia(); scheduleLoad(); updateShareLink(); });
   root.addEventListener('flowinone:shape-changed', (event) => {
     scheduleLayout(event.detail?.cards);
     updateShareLink();
@@ -428,7 +434,7 @@
     const link = event.target.closest('.gallery-card a');
     if (!link) return;
     const destination = new URL(link.href, global.location.href);
-    if (autoGrid() && destination.origin === global.location.origin && destination.pathname.startsWith('/watch/')
+    if (destination.origin === global.location.origin && !albumReader && detailPath.test(destination.pathname)
         && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       selectedCard = link.closest('.gallery-card');
     }
@@ -462,7 +468,7 @@
           const bounds = destination.getBoundingClientRect();
           if (url.hash.startsWith('#album-')) destination.scrollIntoView({block: 'start'});
           else if (bounds.bottom <= 0 || bounds.top >= global.innerHeight) destination.scrollIntoView({block: 'nearest'});
-          if (autoGrid() && destination.id === saved.anchor) {
+          if (returningToCover) {
             destination.querySelector('.gallery-card-media')?.focus({preventScroll: true});
           }
         }

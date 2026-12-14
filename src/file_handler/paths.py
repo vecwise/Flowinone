@@ -9,7 +9,7 @@ from src.flowinone.paths import data_dir
 from .models import AccessDenied, FolderNotFound
 
 
-IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
+IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "avif"}
 VIDEO_EXTENSIONS = {"mp4", "mov", "avi", "mkv", "webm", "m4v"}
 DEFAULT_THUMBNAIL_ROUTE = "/static/default_thumbnail.svg"
 DEFAULT_VIDEO_THUMBNAIL_ROUTE = "/static/default_video_thumbnail.svg"
@@ -33,7 +33,7 @@ def _is_video_file(filename):
 
 
 def _build_file_route(abs_path, src):
-    normalized = _normalize_slashes(abs_path)
+    normalized = _normalize_slashes(os.fspath(abs_path))
     quoted = quote(normalized, safe="/:")
     if _is_video_file(abs_path):
         return f"/serve_video/{quoted.lstrip('/')}"
@@ -77,7 +77,7 @@ def _build_video_url(rel_path, src):
 
 def _media_thumbnail_candidates(abs_path):
     base, _ = os.path.splitext(abs_path)
-    extensions = ("png", "jpg", "jpeg", "webp", "gif")
+    extensions = ("png", "jpg", "jpeg", "webp", "gif", "avif")
     if not base.lower().endswith("_thumbnail"):
         for ext in extensions:
             yield f"{base}_thumbnail.{ext}"

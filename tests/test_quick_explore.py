@@ -547,8 +547,18 @@ def test_album_detail_metadata_recommendations_and_resume_keep_scope(album_detai
     assert website.select_one('[data-album-return]')['href'] == detail.select_one('[data-album-return]')['href']
     assert client.get(f'/albums/{related[0]}/?source=eagle').status_code == 404
     web_result = page(client, '/navigator/?channel=album&source=bookmarks&q=Website+Album')
-    web_detail = page(client, web_result.select_one('.gallery-card-media')['href'])
-    assert '同原始網站' in {card.small.text for card in web_detail.select('[data-related-album]')}
+    web_card = web_result.select_one('[data-navigator-item]')
+    web_detail = page(client, web_card.select_one('.gallery-card-media')['href'])
+    related_section = web_detail.select_one('.album-related')
+    assert not related_section.select('[data-related-album]')
+    assert '目前範圍內沒有相似圖集。' in related_section.get_text(strip=True)
+
+    site_filter = web_detail.select_one('.album-metadata').find('a', string='publisher.test')
+    assert parse_qs(urlsplit(site_filter['href']).query)['site_domain'] == ['publisher.test']
+    same_site = page(client, site_filter['href'])
+    assert {card['data-navigator-item'] for card in same_site.select('[data-navigator-item]')} == {
+        web_card['data-navigator-item'], *related,
+    }
 
     config = json.loads(detail.select_one('[data-album-reader]')['data-album-reader'])
     assert client.post(f'/api/catalog/items/{book}/progress', json={

@@ -92,6 +92,9 @@ class ResourceService:
                 if identities(complete) != identities(observations):
                     raise ValueError("Bound bookmark import needs the unchanged, complete source snapshot")
             reconciled = reconcile_bound_bookmarks(session.connection(), observations, source_path)
+            if reconciled.get('data_changed'):
+                from src.flowinone.catalog.browse import CatalogService
+                CatalogService.mark_browse_data_changed(self.database, connection=session.connection())
             summary.duplicates += reconciled["matched"]
             summary.conflicts += reconciled["conflicts"]
             summary.skipped += len(reconciled["handled"]) - reconciled["matched"] - reconciled["conflicts"]
@@ -138,7 +141,7 @@ class ResourceService:
             maintain_mirror_cache(
                 self.database,
                 deleted_content=bool(reconciled.get('deleted_catalog') or reconciled.get('deleted_resources')),
-                reuse_snapshot=reconciled.get('data_changed') is False,
+                reuse_snapshot=bool(reconciled.get('snapshot_reused')) or reconciled.get('data_changed') is False,
                 delta=reconciled.get('_cache_delta'),
             )
         return summary

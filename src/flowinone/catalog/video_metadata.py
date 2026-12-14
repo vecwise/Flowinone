@@ -1,10 +1,14 @@
 """Video detail metadata and links into a fresh video search."""
 
 from dataclasses import replace
+import re
 from urllib.parse import urlencode
 
 from flask import abort, flash, redirect, request, url_for
 from sqlalchemy import text
+
+from src.allinone_core.providers import PROFILE
+from src.flowinone.web.browse_channels import VIDEO_WATCH_ENDPOINTS
 
 from .classification import EAGLE_REFRESH_NOTE_PREFIX
 from .http import bp, _database
@@ -43,7 +47,7 @@ def edit_video_cast(item_id):
     service = VideoCastService(database)
     try:
         if action == "rename":
-            if person not in {actor["id"] for actor in service.details(item_id)["cast"]}:
+            if person not in {actor["id"] for actor in service.for_item(item_id)}:
                 raise ValueError("請選擇這部影片的演員。")
             PersonService(database).rename(person, name)
         else:
@@ -53,7 +57,7 @@ def edit_video_cast(item_id):
     except ValueError as exc:
         flash(str(exc), "video-cast-error")
     else:
-        flash("已重新排入 Eagle 寫回。" if action == "retry" else "已儲存演員資料。", "video-cast")
+        flash("已將演員資料儲存到 Flowinone。", "video-cast")
     return redirect(_watch_url("catalog.video_watch", item_id, editor=True, search=search) + "#video-cast", 303)
 
 
@@ -65,19 +69,38 @@ def video_metadata_context(catalog, item, query, targets):
         return url_for('catalog.navigator_page') + '?' + urlencode(query_pairs(target))
 
     cast_service = VideoCastService(catalog.database)
-    cast = cast_service.details(item_id)
-    for actor in cast["cast"]:
+    cast = cast_service.for_item(item_id)
+    for actor in cast:
         actor["url"] = search_url(replace(scope, target=f'performer:{actor["id"]}'))
-    editing = request.endpoint == "catalog.video_watch" and request.args.get("edit_cast") == "1"
+    editing = request.endpoint in VIDEO_WATCH_ENDPOINTS and request.args.get("edit_cast") == "1"
     cast_search = request.args.get("cast_search", "").strip()[:200] if editing else ""
-    confirmed_names = {actor["name"].casefold() for actor in cast["cast"]}
+    confirmed_names = {actor["name"].casefold() for actor in cast}
     groups = {}
     for entry in targets:
         if entry['kind'] != 'person':
             groups.setdefault(entry['kind'], {})[entry['label']] = search_url(replace(scope, target=entry['target']))
+    fields = item['classification']['fields']
+    account = fields.get('uploader_account', {})
+    account_values = account.get('values', ())
+    uploader = None
+    visible_fields = set()
+    if PROFILE.get('account_host') and len(account_values) == 1 and not account['conflict']:
+        match = re.fullmatch(re.escape(PROFILE['account_host']) + r':id:([0-9]+)', account_values[0])
+        if match:
+            names = fields.get('uploader_name', {}).get('values', ())
+            name = names[0] if len(names) == 1 else None
+            uploader = {
+                'name': name,
+                'provider': PROFILE['account_label'],
+                'member_id': match.group(1),
+                'url': search_url(replace(scope, attribute=(f'uploader_account={account_values[0]}',))),
+            }
+            visible_fields.add('uploader_account')
+            if name:
+                visible_fields.add('uploader_name')
     facts = []
-    for key, field in item['classification']['fields'].items():
-        if key == 'browse_mode' or not field['values']:
+    for key, field in fields.items():
+        if key == 'browse_mode' or key in visible_fields or not field['values']:
             continue
         if key not in {'people', 'topics'}:
             facts.append(field)
@@ -101,12 +124,14 @@ def video_metadata_context(catalog, item, query, targets):
                 LIMIT 1
             """), {'id': item_id, 'prefix': EAGLE_REFRESH_NOTE_PREFIX}).scalar())
     return {
+        'tags': groups.get('tag', {}).items(),
         'groups': [
             {'kind': kind, 'label': label, 'entries': groups[kind].items()}
-            for kind, label in (('person', '人物'), ('topic', '題材'), ('tag', '標籤'), ('eagle_folder', '資料夾'))
+            for kind, label in (('person', '人物'), ('topic', '題材'), ('eagle_folder', '資料夾'))
             if groups.get(kind)
         ],
         'facts': facts,
+        'uploader': uploader,
         'cast': cast,
         'cast_editing': editing,
         'cast_choices': cast_service.choices(item_id, cast_search, scope.mode) if editing else (),

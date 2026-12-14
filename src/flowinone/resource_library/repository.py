@@ -271,6 +271,7 @@ class ResourceRepository:
             origin.last_seen_at = utc_now_text()
             if record.title:
                 origin.source_title = record.title
+            origin.folder_path = record.folder_path or None
 
         if record.folder_path:
             leaf = record.folder_path.split(" / ")[-1].strip()

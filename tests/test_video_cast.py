@@ -1,6 +1,7 @@
-"""Exercise stable performer links, Eagle write-back, and database recovery."""
+"""Exercise database-only performer edits and recovery from legacy Eagle notes."""
 
 import hashlib
+import json
 import os
 import sqlite3
 from contextlib import closing
@@ -12,14 +13,16 @@ from bs4 import BeautifulSoup
 from sqlalchemy import text
 from werkzeug.serving import make_server
 
+from src.eagle_api.client import EagleClient
 from src.eagle_api.models import EaglePage
 from src.flowinone.app import create_app
-from src.flowinone.catalog import eagle_cast, eagle_sync
+from src.flowinone.catalog import eagle_sync
 from src.flowinone.catalog.aliases import AliasService
 from src.flowinone.catalog.artifacts import PersonService
 from src.flowinone.catalog.sync import CatalogSyncService
-from src.flowinone.catalog.video_cast import CAST_JOB, VideoCastService, merge_cast_note, split_cast_note
+from src.flowinone.catalog.video_cast import CAST_MARKER, VideoCastService
 from src.flowinone.resource_library.database import backup_database_if_due, get_resource_database
+from src.flowinone.resource_library.jobs import RETIRED_EAGLE_CAST_JOB, JobQueue
 from src.flowinone.resource_library.settings import get_resource_settings
 from src.flowinone.resource_library.worker import ResourceWorker
 
@@ -75,7 +78,7 @@ def test_backup_to_external_directory_and_restore_with_cast(tmp_path, monkeypatc
         assert result.exit_code == 0, result.output
         with closing(sqlite3.connect(restored)) as conn:
             assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-            actor = VideoCastService(database).details(ids["first"])["cast"][0]
+            actor = VideoCastService(database).for_item(ids["first"])[0]
             assert conn.execute("""SELECT p.id,p.display_name FROM people p
                 JOIN item_people ip ON ip.person_id=p.id WHERE ip.catalog_item_id=?""",
                 (ids["first"],)).fetchone() == (actor["id"], actor["name"])
@@ -88,15 +91,16 @@ def test_backup_to_external_directory_and_restore_with_cast(tmp_path, monkeypatc
         get_resource_settings.cache_clear()
 
 
-def test_eagle_write_retry_preserves_original_note_and_clean_sync_recovers_ids(tmp_path, monkeypatch):
+def test_eagle_cast_confirmation_only_changes_the_database(tmp_path, monkeypatch):
     database = get_resource_database(tmp_path / "original.sqlite3")
     identity = "cast-eagle-library"
     source = {"identity": identity, "version": "snapshot"}
     signature = hashlib.sha256(identity.encode()).hexdigest()
     original = '  {"metadata": {"actors": ["Original credit"]}} \n'
-    annotations = {"eagle-first": original, "eagle-second": "Original free text\n"}
-    updates = []
-    observed_source = {"identity": "different-library"}
+    previous = {"id": "a" * 32, "name": "既有演員"}
+    annotations = {"eagle-first": original + CAST_MARKER + json.dumps([previous]),
+                   "eagle-second": "Original free text\n"}
+    unchanged = annotations.copy()
 
     def page(offset=0, limit=500):
         items = [
@@ -106,75 +110,65 @@ def test_eagle_write_retry_preserves_original_note_and_clean_sync_recovers_ids(t
         ]
         return EaglePage(items=items[offset:offset + limit], offset=offset, limit=limit, total=len(items))
 
-    def update(item_id, note):
-        updates.append(item_id)
-        annotations[item_id] = note
-        return {"status": "success"}
-
     monkeypatch.setattr(eagle_sync, "get_eagle_catalog_source", lambda **_: source)
     monkeypatch.setattr(eagle_sync, "get_eagle_catalog_folders", lambda **_: (signature, {}))
     monkeypatch.setattr(eagle_sync, "get_eagle_catalog_page", page)
-    monkeypatch.setattr(eagle_cast, "get_eagle_catalog_source", lambda **_: observed_source)
-    monkeypatch.setattr(eagle_cast.eagle, "EAGLE_get_item_info", lambda key: {
-        "status": "success", "data": {"id": key, "annotation": annotations[key]},
-    })
-    monkeypatch.setattr(eagle_cast.eagle, "EAGLE_update_item_annotation", update)
+    monkeypatch.setattr(EagleClient, "update_item", lambda *_args, **_kwargs: pytest.fail("Attempted an Eagle write"))
     sync = CatalogSyncService(database)
     assert sync.sync(("eagle",))["eagle"]["count"] == 2
     with database.engine.connect() as conn:
         ids = dict(conn.execute(text("SELECT source_key,catalog_item_id FROM catalog_origins")).tuples().all())
 
     service = VideoCastService(database)
+    assert service.for_item(ids["eagle-first"]) == [previous]
     service.edit(ids["eagle-first"], "create", name="演員甲")
-    actor = service.details(ids["eagle-first"])["cast"][0]
+    actor = next(row for row in service.for_item(ids["eagle-first"]) if row["name"] == "演員甲")
     service.edit(ids["eagle-second"], "add", person_id=actor["id"])
-    worker = ResourceWorker(database, max_workers=1)
-    assert worker.run_until_idle(max_jobs=2) == 2
-    assert not updates
-    assert service.details(ids["eagle-first"])["status"] == "retry"
-
-    observed_source.update(source)
-    for item_id in ids.values():
-        service.edit(item_id, "retry")
-    assert worker.run_until_idle(max_jobs=2) == 2
-    assert sorted(updates) == sorted(annotations)
-    assert split_cast_note(annotations["eagle-first"]) == (original, [actor])
-    assert split_cast_note(annotations["eagle-second"]) == ("Original free text\n", [actor])
-    for item_id in ids.values():
-        service.edit(item_id, "retry")
-    assert worker.run_until_idle(max_jobs=2) == 2
-    assert len(updates) == 2
-
-    restored = get_resource_database(tmp_path / "new.sqlite3")
-    assert CatalogSyncService(restored).sync(("eagle",))["eagle"]["count"] == 2
-    with restored.engine.connect() as conn:
-        notes = dict(conn.execute(text("SELECT identity_key,description FROM catalog_items")).tuples().all())
-        assert notes["eagle:eagle-first"] == original
-        links = conn.execute(text("SELECT DISTINCT person_id FROM item_people")).scalars().all()
-        assert links == [actor["id"]]
-        assert conn.execute(text("SELECT count(*) FROM item_people")).scalar_one() == 2
-
     PersonService(database).rename(actor["id"], "新藝名")
-    assert worker.run_until_idle(max_jobs=2) == 2
-    assert split_cast_note(annotations["eagle-first"])[1] == [{"id": actor["id"], "name": "新藝名"}]
-    service.edit(ids["eagle-first"], "remove", person_id=actor["id"])
-    assert worker.run_until_idle(max_jobs=1) == 1
-    assert annotations["eagle-first"] == original
-
-    # A stale external copy cannot resurrect a removed association in the existing Catalog.
-    annotations["eagle-first"] = merge_cast_note(original, [actor])
-    sync.sync(("eagle",), full_rescan=True)
-    assert not service.details(ids["eagle-first"])["cast"]
+    assert service.for_item(ids["eagle-second"]) == [{"id": actor["id"], "name": "新藝名"}]
+    person_service = PersonService(database)
+    another = person_service.create("演員乙")
+    person_service.link(another["id"], ids["eagle-first"])
+    assert any(row["id"] == another["id"] for row in service.for_item(ids["eagle-first"]))
+    service.edit(ids["eagle-first"], "remove", person_id=previous["id"])
+    assert sync.sync(("eagle",), full_rescan=True)["eagle"]["count"] == 2
+    assert all(row["id"] != previous["id"] for row in service.for_item(ids["eagle-first"]))
+    assert annotations == unchanged
     with database.engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM processing_jobs WHERE job_type=:type"),
-                            {"type": CAST_JOB}).scalar_one() >= 2
+                            {"type": RETIRED_EAGLE_CAST_JOB}).scalar_one() == 0
+
+
+def test_worker_cancels_legacy_eagle_cast_jobs_before_claiming(monkeypatch, tmp_path):
+    database = get_resource_database(tmp_path / "legacy-cast.sqlite3")
+    monkeypatch.setattr(EagleClient, "update_item", lambda *_args, **_kwargs: pytest.fail("Attempted an Eagle write"))
+    queue = JobQueue(database)
+    jobs = {status: queue.queue(RETIRED_EAGLE_CAST_JOB, resource_id=None, input_hash=status)["id"]
+            for status in ("pending", "retry", "running", "failed", "complete")}
+    with database.write_transaction() as conn:
+        for status, job_id in jobs.items():
+            conn.execute(text("""UPDATE processing_jobs SET status=:status,run_after=:future,
+                lease_owner=:owner,lease_expires_at=:lease WHERE id=:id"""),
+                {"status": status, "id": job_id, "future": "2999-01-01",
+                 "owner": "old-worker" if status == "running" else None,
+                 "lease": "2999-01-01" if status == "running" else None})
+
+    worker = ResourceWorker(database, max_workers=1)
+    assert worker.run_until_idle() == 0
+    for status, job_id in jobs.items():
+        job = queue.get(job_id)
+        assert job["status"] == ("complete" if status == "complete" else "cancelled")
+        assert job["lease_owner"] is None and job["lease_expires_at"] is None
+    late = queue.queue(RETIRED_EAGLE_CAST_JOB, resource_id=None, input_hash="older-client")
+    worker._process(late)
+    assert queue.get(late["id"])["status"] == "cancelled"
 
 
 def test_performer_links_use_id_even_with_a_name_alias(cast_library):
     app, database, ids = cast_library
     service = VideoCastService(database)
     service.edit(ids["first"], "create", name="Alex")
-    actor = service.details(ids["first"])["cast"][0]
+    actor = service.for_item(ids["first"])[0]
     service.edit(ids["second"], "add", person_id=actor["id"])
     service.edit(ids["different"], "create", name="Alex")
     AliasService(database).save("people", "Alex", "Alex Lee")
@@ -206,6 +200,8 @@ def test_video_cast_editor_with_mouse_and_keyboard(cast_library, width):
             expect = playwright.expect
             page.goto(f'{base}/watch/{ids["first"]}/?mode=non-h', wait_until="domcontentloaded")
             metadata = page.locator('.video-metadata > summary')
+            expect(page.get_by_text("尚未確認")).to_be_visible()
+            metadata.press("Enter")
             expect(page.get_by_text("尚未確認")).to_be_hidden()
             metadata.click()
             expect(page.get_by_text("尚未確認")).to_be_visible()
@@ -216,7 +212,6 @@ def test_video_cast_editor_with_mouse_and_keyboard(cast_library, width):
             expect(page.get_by_role("link", name="巡演林", exact=True)).to_be_visible()
 
             page.goto(f'{base}/watch/{ids["second"]}/?mode=non-h', wait_until="domcontentloaded")
-            metadata.press("Enter")
             page.get_by_role("link", name="編輯演員").press("Enter")
             picker = page.get_by_label("現有演員", exact=True)
             picker.select_option(index=1)

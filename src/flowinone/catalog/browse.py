@@ -73,6 +73,7 @@ class _CatalogBrowseCache:
         self.max_entries = max(1, max_entries)
         self._entries: OrderedDict[tuple[str, str], _BrowseCacheEntry] = OrderedDict()
         self._album_domains: tuple[str, dict[str, str]] | None = None
+        self._bookmark_indexes = {}
         self._lock = RLock()
 
     def _entry(self, key: tuple[str, str]) -> _BrowseCacheEntry:
@@ -132,10 +133,21 @@ class _CatalogBrowseCache:
         with self._lock:
             self._album_domains = revision, domains
 
+    def bookmark_index(self, key, revision, load):
+        with self._lock:
+            cached = self._bookmark_indexes.get(key)
+            if cached is not None and cached[0] == revision:
+                return cached[1]
+        index = load()
+        with self._lock:
+            self._bookmark_indexes[key] = revision, index
+        return index
+
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
             self._album_domains = None
+            self._bookmark_indexes.clear()
 
 
 _BROWSE_CACHES: WeakKeyDictionary[ResourceDatabase, _CatalogBrowseCache] = (
@@ -233,6 +245,9 @@ class CatalogService:
         """Revision for metadata unaffected by opening items or changing favorites."""
         revision = _json(self._browse_revision(), {})
         return revision.get("catalog_revision", revision.get("revision", ""))
+
+    def bookmark_recommendation_index(self, query: CatalogQuery, load):
+        return self._browse_cache.bookmark_index((query.mode, query.archive), self.catalog_revision(), load)
 
     def _navigator_cache_context(self, query):
         normalized = replace(query, sources=tuple(sorted(query.sources)))
@@ -647,6 +662,41 @@ class CatalogService:
         id_direction = "DESC" if query.reverse else "ASC"
         return sort_expression, direction, secondary_expression, id_direction
 
+    def ordered_neighbors(self, query: CatalogQuery, item_id: str, window: int) -> dict | None:
+        """Find the current position and a bounded slice of the same ordered list."""
+        profile = None
+        if query.sort == 'personalized':
+            from .preferences import load_profile
+
+            with self.database.engine.connect() as conn:
+                profile = load_profile(conn, query.mode)
+        joins, conditions, params, rank, _, prefix, eagle_allowed = self._selection_plan(
+            query, browse_results=True, search_details=query.sort == 'relevance',
+        )
+        sort, direction, secondary, id_direction = self._ordering(query, rank, params, profile, eagle_allowed)
+        tie = f'{secondary} {direction}, ' if secondary else ''
+        with self.database.engine.connect() as conn:
+            rows = conn.execute(text(f"""
+                WITH ranked AS MATERIALIZED (
+                    {prefix}
+                    SELECT i.id, LAG(i.id) OVER ordered AS previous, LEAD(i.id) OVER ordered AS next,
+                           ROW_NUMBER() OVER ordered AS position, COUNT(*) OVER () AS total
+                    FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}
+                    WINDOW ordered AS (ORDER BY ({sort}) {direction}, {tie}i.id {id_direction})
+                ), anchor AS (
+                    SELECT *, max(1, min(position - :window / 2, total - :window + 1)) AS first
+                    FROM ranked WHERE id=:current_item_id
+                )
+                SELECT ranked.id AS entry_id, anchor.id, anchor.previous, anchor.next, anchor.position, anchor.total
+                FROM anchor JOIN ranked ON ranked.position >= anchor.first
+                    AND ranked.position < anchor.first + :window
+                ORDER BY ranked.position
+            """), {**params, 'current_item_id': item_id, 'window': window}).mappings().all()
+        if not rows:
+            return None
+        return {**{key: rows[0][key] for key in ('id', 'previous', 'next', 'position', 'total')},
+                'entries': [row['entry_id'] for row in rows]}
+
     def list(
         self,
         query: CatalogQuery,
@@ -816,17 +866,26 @@ class CatalogService:
 
     def image_sequence(self, query: CatalogQuery) -> list[str]:
         """Snapshot image order with the exact browse membership and ordering plan."""
-        if 'eagle' not in query.sources or not self._eagle_allowed():
+        viewer_sources = {'eagle'} if query.album_reading else {'local', 'eagle'}
+        if 'eagle' in query.sources and not self._eagle_allowed():
+            viewer_sources.remove('eagle')
+        image_sources = viewer_sources.intersection(query.sources)
+        if not image_sources:
             return []
-        joins, conditions, params, rank, match_select, prefix, _ = self._selection_plan(query, browse_results=True)
+        joins, conditions, params, rank, match_select, prefix, eagle_allowed = self._selection_plan(query, browse_results=True)
         conditions.append("i.item_type='image'")
-        conditions.append("EXISTS (SELECT 1 FROM catalog_origins eo WHERE eo.catalog_item_id=i.id AND eo.source_kind='eagle' AND eo.stale=0)")
+        conditions.append(f"""EXISTS (
+            SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id
+            AND o.source_kind IN (SELECT value FROM json_each(:image_sources))
+            AND o.stale=0 AND {origin_archive_sql('o', query.archive)}
+        )""")
+        params['image_sources'] = json.dumps(sorted(image_sources))
         profile = None
         if query.sort == 'personalized':
             from .preferences import load_profile
             with self.database.engine.connect() as conn:
                 profile = load_profile(conn, query.mode or 'non-h')
-        order, direction, secondary, id_direction = self._ordering(query, rank, params, profile)
+        order, direction, secondary, id_direction = self._ordering(query, rank, params, profile, eagle_allowed)
         secondary_order = f', ({secondary}) {direction}' if secondary else ''
         sql = f"""{prefix} SELECT i.id, i.item_type, i.media_category, {match_select} i.title FROM catalog_items i {' '.join(joins)}
             WHERE {' AND '.join(conditions)}
@@ -842,14 +901,15 @@ class CatalogService:
             origins = {}
             with self.database.engine.connect() as conn:
                 for item_id, source in conn.execute(text(f"SELECT DISTINCT catalog_item_id, source_kind FROM catalog_origins o WHERE catalog_item_id IN ({placeholders}) AND stale=0 AND {origin_archive_sql('o', query.archive)}"), bindings):
-                    origins.setdefault(item_id, set()).add(source)
+                    if source != 'eagle' or eagle_allowed:
+                        origins.setdefault(item_id, set()).add(source)
             for row in chunk:
                 sources = list(query.sources)
                 if query.q and row.get('match_reason', {}).get('field') == 'content' and 'resources' in sources:
                     sources.remove('resources')
                     sources.insert(0, 'resources')
                 chosen = next((source for source in sources if source in origins.get(row['id'], {})), None)
-                if chosen == 'eagle':
+                if chosen in image_sources:
                     result.append(row['id'])
         return result
 

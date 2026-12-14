@@ -121,8 +121,8 @@ def test_duplicate_episode_versions_skip_to_a_distinct_visible_episode(library, 
         assert response.status_code == 200
         detail = BeautifulSoup(response.data, 'html.parser')
         region = detail.select_one('.series-navigation')
-        assert first in region.select_one('[data-series-step="previous"]')['href']
-        assert last in detail.select_one('.video-watch-related [data-series-step="next"]')['href']
+        assert first in detail.select_one('.video-watch-sidebar [rel="prev"]')['href']
+        assert last in detail.select_one('.video-watch-sidebar [rel="next"]')['href']
         assert 'Field Notes Episode 3' not in region.get_text()
         assert len(region.select('ol li')) == 4
 
@@ -145,7 +145,7 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
             sync._upsert(conn, identity_key=f'field-study-{number}', source_kind='local', source_key=f'field-study-{number}',
                          item_type='video', title=f'Field recording study {number}', detail_uri='/video/example.mp4',
                          tags=[('field recording', 'user')])
-            for number in range(5)
+            for number in range(9)
         }
 
     server = make_server('127.0.0.1', 0, app, threaded=True)
@@ -191,25 +191,54 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
                     series.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(review) / f'series-{route.strip("/")}-{width}.png'))
                 if route == '/watch/':
-                    rail = page.locator('.video-watch-related')
-                    next_episode = rail.get_by_role('link', name=f'下一集 · {episodes[2]}', exact=False)
-                    playwright.expect(rail.locator('a').first).to_have_attribute('data-series-step', 'next')
+                    page.evaluate('window.scrollTo(0, 0)')
+                    rail = page.locator('.video-watch-sidebar')
+                    steps = rail.get_by_role('navigation', name='播放清單導覽')
+                    playwright.expect(steps).to_contain_text('第 2／3 部')
+                    next_episode = steps.get_by_role('link', name='下一部')
                     playwright.expect(next_episode).to_be_in_viewport()
-                    related = rail.locator('[data-related-item]')
-                    playwright.expect(related).to_have_count(4)
+                    layout = page.locator('.video-watch-layout').bounding_box()
+                    recommendations = page.get_by_role('region', name='接著看')
+                    section = recommendations.bounding_box()
+                    assert section['y'] >= layout['y'] + layout['height']
+                    assert section['width'] == pytest.approx(layout['width'], abs=1)
+                    assert rail.bounding_box()['x'] > page.locator('.video-watch-stage').bounding_box()['x']
+                    assert rail.locator('[data-related-item]').count() == 0
+                    assert rail.locator('[data-playlist-video] strong').all_text_contents() == [
+                        'Field Notes Episode 1', 'Field Notes Episode 2', 'Field Notes Episode 10',
+                    ]
+                    related = recommendations.locator('[data-related-item]')
+                    playwright.expect(related).to_have_count(8)
+                    related.first.scroll_into_view_if_needed()
+                    cover = related.first.locator('.detail-recommendation-cover').bounding_box()
+                    title = related.first.locator('h3').bounding_box()
+                    assert cover['width'] == pytest.approx((layout['width'] - 24) / 4, abs=1)
+                    assert cover['width'] / cover['height'] == pytest.approx(16 / 9, abs=.01)
+                    assert title['y'] >= cover['y'] + cover['height']
+                    second_row = related.nth(4).locator('.detail-recommendation-cover').bounding_box()
+                    assert second_row['x'] == pytest.approx(cover['x'], abs=1)
+                    assert second_row['y'] > cover['y'] + cover['height']
+                    related.last.scroll_into_view_if_needed()
                     playwright.expect(related.last).to_be_in_viewport()
                     assert set(related.evaluate_all('links => links.map(link => link.dataset.relatedItem)')) <= related_ids
                     assert series.locator('[data-series-step="next"]').count() == 0
                     if review:
                         page.evaluate('window.scrollTo(0, 0)')
                         page.screenshot(path=str(Path(review) / f'next-episode-{width}.png'))
+                        recommendations.scroll_into_view_if_needed()
+                        page.screenshot(path=str(Path(review) / f'video-next-watch-{width}.png'))
                 else:
                     next_episode = series.get_by_role('link', name=f'下一集 {episodes[2]}')
                     playwright.expect(page.locator('.album-related [data-reading-next]')).to_contain_text('同系列下一本')
                 next_episode.click()
                 page.wait_for_url(f'**{destinations[2]}**')
                 assert page.locator('[data-series-step="next"]').count() == 0
-                back = series.get_by_role('link', name=f'上一集 {episodes[1]}')
+                if route == '/watch/':
+                    playwright.expect(steps).to_contain_text('第 3／3 部')
+                    playwright.expect(steps.get_by_role('button', name='下一部')).to_be_disabled()
+                    back = steps.get_by_role('link', name='上一部')
+                else:
+                    back = series.get_by_role('link', name=f'上一集 {episodes[1]}')
                 back.focus()
                 page.keyboard.press('Enter')
                 page.wait_for_url(f'**{destinations[1]}**')
@@ -218,9 +247,25 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
                     related.first.press('Enter')
                     page.wait_for_url(f'**{urlsplit(href).path}**')
                     playwright.expect(page.locator('#media-reading-title')).to_contain_text('Field recording study')
-                    playwright.expect(rail.locator('[data-series-step="next"]')).to_have_count(0)
+                    playwright.expect(steps).to_have_count(0)
                     page.go_back()
                     page.wait_for_url(f'**{destinations[1]}**')
+                    playlists = rail.get_by_role('region', name='Related Collections')
+                    playlist = playlists.get_by_role('link', name='Field Notes 3 部影片')
+                    playlist.scroll_into_view_if_needed()
+                    playwright.expect(playlist).to_be_in_viewport()
+                    assert playlists.bounding_box()['y'] + playlists.bounding_box()['height'] <= related.first.bounding_box()['y']
+                    if review:
+                        page.screenshot(path=str(Path(review) / f'related-playlists-{width}.png'))
+                    if width == 1280:
+                        playlist.click()
+                    else:
+                        playlist.press('Enter')
+                    page.wait_for_url('**/navigator/?**')
+                    assert parse_qs(urlsplit(page.url).query)['sort'] == ['series_order']
+                    assert [urlsplit(link).path for link in cards.evaluate_all(
+                        'links => links.map(link => link.href)'
+                    )] == destinations
             browser.close()
     finally:
         server.shutdown()

@@ -5,7 +5,7 @@ from unicodedata import normalize
 
 from flask import abort, flash, g, redirect, render_template, request, url_for
 
-from src.flowinone.web.common import compute_feature_flags
+from src.flowinone.web import common
 
 from .aliases import normalized
 from .http import _database, bp
@@ -50,7 +50,7 @@ def series_preview():
     page = min(page, pages)
     start = (page - 1) * PAGE_SIZE
     # The shared navigation normally probes Eagle when a template renders.
-    g.feature_flags = compute_feature_flags(probe_eagle=False)
+    g.feature_flags = common.compute_feature_flags(probe_eagle=False)
     return render_template(
         'manage.html', management='series-preview', title='同系列候選 · Flowinone',
         series_groups=groups[start:start + PAGE_SIZE], series_total=len(groups),

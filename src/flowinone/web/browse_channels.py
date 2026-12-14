@@ -5,6 +5,9 @@ from flask import request, url_for
 from src.flowinone.catalog.channels import CHANNEL_LABELS, MEDIA_CHANNELS
 
 
+VIDEO_WATCH_ENDPOINTS = frozenset({'catalog.video_watch', 'media.view_video', 'eagle.view_eagle_video'})
+
+
 def navigator_return(args):
     from .ui import safe_browse_return
     return safe_browse_return(args.get('return_to', [''])[0])
@@ -14,14 +17,20 @@ def channel_for_url(value):
     target = urlsplit(value or '')
     if target.scheme or target.netloc:
         return ''
-    if target.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/')) or (
+    if target.path.startswith(('/watch/', '/video/', '/EAGLE_video/')):
+        args = parse_qs(target.query)
+        original = urlsplit(navigator_return(args) or '')
+        original_args = parse_qs(original.query)
+        mode = args.get('mode', original_args.get('mode', []))
+        return 'music' if mode == ['music'] or original_args.get('channel') == ['music'] else 'video'
+    if target.path.startswith(('/image/', '/EAGLE_image/')) or (
             target.path.startswith('/resources/') and target.path != '/resources/'):
         target = urlsplit(navigator_return(parse_qs(target.query)) or '')
     params = parse_qs(target.query)
-    if target.path.startswith(('/watch/', '/albums/')):
+    if target.path.startswith('/albums/'):
         if params.get('mode') == ['music']:
             return 'music'
-        return 'video' if target.path.startswith('/watch/') else 'album'
+        return 'album'
     channels = params.get('channel', [])
     if target.path in ('/navigator', '/navigator/') and len(channels) == 1 and channels[0] in CHANNEL_LABELS:
         if (channels[0] in MEDIA_CHANNELS and params.get('mode') == ['music']

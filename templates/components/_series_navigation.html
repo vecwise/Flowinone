@@ -2,7 +2,7 @@
 <section class="series-navigation" aria-labelledby="series-navigation-title">
   <div class="series-navigation-heading">
     <h2 id="series-navigation-title"><a href="{{ series.collection_url|ui_href }}">{{ series.label }}</a></h2>
-    {% if series.previous or (series.next and not series_next_in_rail) %}
+    {% if not playlist_navigation and (series.previous or (series.next and not series_next_in_rail)) %}
     <nav aria-label="前後集" class="series-navigation-steps">
       {% if series.previous %}<a class="action-button" href="{{ series.previous.url|ui_href }}" data-series-step="previous">上一集 <span>{{ series.previous.episode }}</span></a>{% endif %}
       {% if series.next and not series_next_in_rail %}<a class="action-button" href="{{ series.next.url|ui_href }}" data-series-step="next">下一集 <span>{{ series.next.episode }}</span></a>{% endif %}

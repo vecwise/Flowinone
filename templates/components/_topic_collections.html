@@ -1,0 +1,21 @@
+{% if topic_collections %}
+<section class="topic-collections" aria-labelledby="topic-collections-heading">
+  <h2 id="topic-collections-heading" tabindex="-1">主題 Collection</h2>
+  <ul class="topic-collection-list{% if video_topic_grid %} detail-recommendations-grid{% endif %}">
+    {% for entry in topic_collections %}
+    <li><a class="{{ 'detail-recommendation' if video_topic_grid else 'topic-collection-card' }}" href="{{ entry.url|ui_href }}" data-topic-collection="{{ entry.id }}">
+      {% if video_topic_grid %}
+      <span class="detail-recommendation-cover">
+        <img src="{{ entry.cover }}" alt="" width="320" height="180" loading="lazy" decoding="async">
+        <span>{{ entry.count_label }}</span>
+      </span>
+      <h3>{{ entry.label }}</h3><p>{{ entry.reason }}</p>
+      {% else %}
+      <img src="{{ entry.cover }}" alt="" width="160" height="90" loading="lazy" decoding="async">
+      <span><strong>{{ entry.label }}</strong><span class="topic-collection-count">{{ entry.count_label }}</span><small>{{ entry.reason }}</small></span>
+      {% endif %}
+    </a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

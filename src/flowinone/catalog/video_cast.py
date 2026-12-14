@@ -1,4 +1,4 @@
-"""Confirmed video cast and its recoverable Eagle annotation copy."""
+"""Confirmed video cast and read-only recovery from legacy Eagle notes."""
 
 from __future__ import annotations
 
@@ -7,10 +7,8 @@ import re
 
 from sqlalchemy import text
 
-from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.resource_library.models import new_id, utc_now_text
 
-CAST_JOB = "catalog_eagle_cast"
 CAST_MARKER = "\n\n[Flowinone Cast v1]\n"
 _PERSON_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -45,15 +43,6 @@ def split_cast_note(note: str) -> tuple[str, list[dict] | None]:
     return original, cast
 
 
-def merge_cast_note(note: str, cast: list[dict]) -> str:
-    original, previous = split_cast_note(note)
-    if CAST_MARKER in note and previous is None:
-        raise ValueError("Eagle 備註中的 Flowinone 演員區塊格式有誤。")
-    if not cast:
-        return original
-    return original + CAST_MARKER + json.dumps(cast, ensure_ascii=False, separators=(",", ":"))
-
-
 def restore_cast(conn, item_id: str, cast: list[dict]) -> None:
     """Rebuild confirmed links during the first sync of an Eagle origin."""
     if not cast:
@@ -67,43 +56,17 @@ def restore_cast(conn, item_id: str, cast: list[dict]) -> None:
         [{"item": item_id, "person": actor["id"], "now": now} for actor in cast])
 
 
-def confirmed_cast(conn, item_id: str) -> list[dict]:
-    return [dict(row) for row in conn.execute(text("""SELECT p.id, p.display_name AS name
-        FROM item_people ip JOIN people p ON p.id=ip.person_id
-        WHERE ip.catalog_item_id=:item AND ip.source='user' AND p.status='named'
-          AND p.display_name IS NOT NULL
-        ORDER BY p.display_name COLLATE NOCASE, p.id"""), {"item": item_id}).mappings()]
-
-
-def queue_cast_export(database, session, item_id: str) -> bool:
-    """Queue only indexed Eagle videos and commit the job with the cast change."""
-    has_origin = session.execute(text("""SELECT 1 FROM catalog_origins o
-        JOIN catalog_items i ON i.id=o.catalog_item_id
-        WHERE i.id=:item AND i.item_type='video' AND i.is_deleted=0
-          AND o.source_kind='eagle' AND o.stale=0 LIMIT 1"""), {"item": item_id}).scalar()
-    if has_origin:
-        JobQueue(database).queue_in_session(
-            session, CAST_JOB, resource_id=None, payload={"item_id": item_id},
-            input_hash=f"{item_id}:{new_id()}", priority=10,
-        )
-    return bool(has_origin)
-
-
 class VideoCastService:
     def __init__(self, database):
         self.database = database
 
-    def details(self, item_id: str) -> dict:
-        prefix = f"global:{CAST_JOB}:{item_id}:"
+    def for_item(self, item_id: str) -> list[dict]:
         with self.database.engine.connect() as conn:
-            cast = confirmed_cast(conn, item_id)
-            has_origin = conn.execute(text("""SELECT 1 FROM catalog_origins
-                WHERE catalog_item_id=:item AND source_kind='eagle' AND stale=0 LIMIT 1"""),
-                {"item": item_id}).scalar()
-            status = conn.execute(text("""SELECT status FROM processing_jobs
-                WHERE job_key >= :start AND job_key < :end
-                ORDER BY rowid DESC LIMIT 1"""), {"start": prefix, "end": prefix + "~"}).scalar()
-        return {"cast": cast, "eagle": bool(has_origin), "status": status}
+            return [dict(row) for row in conn.execute(text("""SELECT p.id,p.display_name AS name
+                FROM item_people ip JOIN people p ON p.id=ip.person_id
+                WHERE ip.catalog_item_id=:item AND ip.source='user' AND p.status='named'
+                  AND p.display_name IS NOT NULL
+                ORDER BY p.display_name COLLATE NOCASE,p.id"""), {"item": item_id}).mappings()]
 
     def choices(self, item_id: str, search: str, mode: str) -> list[dict]:
         from .modes import ModeService
@@ -121,7 +84,7 @@ class VideoCastService:
                 ORDER BY p.display_name COLLATE NOCASE, p.id LIMIT 40"""),
                 {"item": item_id, "search": search, **mode_params}).mappings()]
 
-    def edit(self, item_id: str, action: str, *, person_id: str = "", name: str = "") -> bool:
+    def edit(self, item_id: str, action: str, *, person_id: str = "", name: str = "") -> None:
         from .browse import CatalogService
 
         with self.database.session() as session:
@@ -147,8 +110,6 @@ class VideoCastService:
                 session.execute(text("""DELETE FROM item_people
                     WHERE catalog_item_id=:item AND person_id=:person AND source='user'"""),
                     {"item": item_id, "person": person_id})
-            elif action != "retry":
+            else:
                 raise ValueError("無法辨識演員操作。")
-            if action != "retry":
-                CatalogService.mark_browse_data_changed(self.database, connection=session.connection())
-            return queue_cast_export(self.database, session, item_id)
+            CatalogService.mark_browse_data_changed(self.database, connection=session.connection())

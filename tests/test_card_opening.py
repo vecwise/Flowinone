@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 from bs4 import BeautifulSoup
@@ -44,13 +45,16 @@ def viewing_library(tmp_path, monkeypatch):
                     thumbnail_ref='/static/collection_non_h.svg',
                     tags=(('design', 'source'),), metadata={'folder_path': 'Design'} if source == 'bookmarks' else {})
 
-    def loader(key):
+    def loader(key, *_):
         return ({'name': f'Design {key}', 'tags': ['design']},
                 {'name': f'Design {key}', 'relative_path': key,
                  'source_url': '/test-clip.mp4' if key == 'eagle-00' else '/static/collection_non_h.svg',
                  'thumbnail_route': '/static/collection_non_h.svg', 'mime_type': 'video/mp4'})
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_image_details', loader)
+    monkeypatch.setattr('src.flowinone.web.media.get_image_details', loader)
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_video_details', loader)
+    monkeypatch.setattr('src.flowinone.catalog.api.get_eagle_video_details',
+                        lambda key: ({}, SimpleNamespace(source_url=loader(key)[1]['source_url'])))
     return app, ids
 
 
@@ -67,22 +71,26 @@ def test_direct_links_and_optional_preview_keep_the_source_contract(viewing_libr
         cover = card.select_one('.gallery-card-media')
         title = card.select_one('h3 a')
         for link in (cover, title):
-            if source in ('bookmarks', 'eagle'):
+            if source in ('bookmarks', 'eagle', 'local'):
                 assert not link.has_attr('data-gallery-detail-open')
                 assert card.select_one('button[data-gallery-detail-open]')
             if source == 'bookmarks':
                 assert link['target'] == '_blank'
                 assert link['href'].startswith('https://example.test/bookmarks-')
             elif source == 'eagle':
-                assert link['href'].startswith('/EAGLE_')
+                is_video = card['data-media-category'] == 'video'
+                assert link['href'].startswith('/watch/' if is_video else '/EAGLE_image/')
                 assert link.get('target') != '_blank'
                 back = parse_qs(urlsplit(link['href']).query)['return_to'][0]
                 assert parse_qs(urlsplit(back).query)['q'] == ['Design']
                 reader = BeautifulSoup(client.get(link['href']).data, 'html.parser')
                 assert reader.select_one('.media-reading-stage img, .media-reading-stage video')
-                assert reader.select_one('.detail-reading-nav a')['href'] == back
+                back_selector = '.video-watch-back' if is_video else '.detail-reading-nav a'
+                assert reader.select_one(back_selector)['href'] == back
             else:
-                assert link.has_attr('data-gallery-detail-open')
+                assert link['href'].startswith('/image/')
+                reader = BeautifulSoup(client.get(link['href']).data, 'html.parser')
+                assert reader.select_one('[data-image-stage] [data-viewer-image]')
     management = soup.select_one('[data-gallery-detail-management]')
     assert not management.has_attr('open')
     assert management.select_one('[data-gallery-classification-edit]')
@@ -170,12 +178,12 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             # First item is a video and goes straight to its player.
             page.locator('[data-navigator-item] h3 a').first.click()
             page.wait_for_load_state('networkidle')
-            assert '/EAGLE_video/' in page.url
+            assert '/watch/' in page.url
             assert page.get_by_role('group', name='影片播放器').get_by_role('button', name='播放', exact=True).is_visible()
             assert not page.locator('video[autoplay]').count()
             page.locator('.media-reading-stage video').evaluate('(video) => video.play()')
             page.wait_for_function('document.querySelector("video").currentTime > 0')
-            page.locator('.detail-reading-nav a').first.click()
+            page.locator('.video-watch-back').click()
             page.wait_for_url('**/navigator/**', wait_until='domcontentloaded')
             playwright.expect(page.locator('[data-navigator-item]')).to_have_count(4)
             playwright.expect(page.locator('#navigator-q')).to_have_value('Design')

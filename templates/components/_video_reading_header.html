@@ -1,0 +1,22 @@
+<header class="video-reading-header">
+  <div class="media-reading-heading">
+    <h1 id="media-reading-title" title="{{ video_title }}">{{ video_title }}</h1>
+    <div class="action-row media-reading-actions">
+      {% if video_favorite %}
+      {% from 'components/_favorite_button.html' import favorite_button with context %}
+      {{ favorite_button(video_favorite) }}
+      {% endif %}
+      {% if video_original %}<a class="action-button" data-original-video href="{{ video_original }}" target="_blank" rel="noopener noreferrer">{{ video_original_label }}</a>{% endif %}
+      {% if video_resource %}<a class="action-button" href="{{ video_resource }}">收藏詳情</a>{% endif %}
+      {% if video_download %}<a class="action-button" href="{{ video_download }}" download>下載影片</a>{% endif %}
+    </div>
+  </div>
+  {% set uploader = video_metadata.uploader if video_metadata else none %}
+  {% set tag_links = video_metadata.tags if video_metadata and video_metadata.tags else source_tag_links|default(()) %}
+  {% if uploader or tag_links %}
+  <nav class="gallery-tags video-reading-tags" aria-label="標籤">
+    {% if uploader %}{% include 'components/_video_uploader.html' %}{% endif %}
+    {% for label, href in tag_links %}<a href="{{ href|ui_href }}" title="{{ label }}">{{ label }}</a>{% endfor %}
+  </nav>
+  {% endif %}
+</header>

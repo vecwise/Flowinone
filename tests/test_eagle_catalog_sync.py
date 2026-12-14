@@ -16,7 +16,7 @@ from src.flowinone.catalog import blueprint as catalog_blueprint
 from src.flowinone.catalog import eagle_sync
 from src.flowinone.catalog.classification import labelled_values
 from src.flowinone.catalog.service import CatalogService, CatalogSyncService
-from src.flowinone.catalog.video_cast import merge_cast_note
+from src.flowinone.catalog.video_cast import CAST_MARKER
 from src.flowinone.resource_library.database import get_resource_database
 
 
@@ -214,7 +214,7 @@ def test_crawler_video_import_keeps_source_metrics_tags_and_confirmed_cast(monke
                                            "values": {"people": ["Credited actor"]}}}}
     cast = [{"id": "a" * 32, "name": "Confirmed actor"}]
     item = {**_item("one", "One", tags=("manual",)), "media_type": "video", "ext": "mp4",
-            "original_url": url, "description": merge_cast_note(json.dumps(note), cast)}
+            "original_url": url, "description": json.dumps(note) + CAST_MARKER + json.dumps(cast)}
     _install_eagle(monkeypatch, [item])
     sync, catalog = CatalogSyncService(database), CatalogService(database)
     assert sync.sync(("eagle",))["eagle"]["count"] == 1

@@ -1,33 +1,21 @@
 <article class="media-reading-content" aria-labelledby="media-reading-title"{% if image_viewer %} data-image-viewer='{{ image_viewer|tojson }}'{% endif %}>
   {% if image_viewer %}
   <div class="image-viewer-toolbar" aria-label="圖片觀看控制">
-    <div class="image-viewer-navigation" role="group" aria-label="目前範圍內的 Eagle 圖片">
+    <div class="image-viewer-navigation image-viewer-controls" role="group" aria-label="目前範圍內的圖片">
       <button type="button" data-image-previous disabled>上一張</button>
       <span data-image-position role="status">正在載入瀏覽順序…</span>
       <button type="button" data-image-next disabled>下一張</button>
     </div>
-    <div class="image-viewer-zoom" role="group" aria-label="圖片縮放">
-      <button type="button" data-image-zoom-out disabled>縮小</button>
-      <button type="button" data-image-fit>適合視窗</button>
-      <button type="button" data-image-zoom-in>放大</button>
-    </div>
-    <p class="image-viewer-hint"><kbd>←</kbd> <kbd>→</kbd> 換圖 · <kbd>+</kbd> <kbd>−</kbd> 縮放 · <kbd>Esc</kbd> 返回收藏</p>
+    {% include 'components/_image_zoom_controls.html' %}
+    <p class="image-viewer-hint"><kbd>←</kbd> <kbd>→</kbd> 換圖 · <kbd>+</kbd> <kbd>−</kbd> 縮放 · <kbd>0</kbd> 重設 · <kbd>Esc</kbd> 返回收藏</p>
   </div>
   {% endif %}
-  <div class="media-reading-stage{% if detail.kind == 'video' %} video-player-stage{% endif %}" data-detail-kind="{{ detail.kind }}"{% if image_viewer %} data-image-stage{% endif %}{% if media_reader and detail.kind == 'video' %} data-video-reader='{{ media_reader|tojson }}'{% endif %}>
-    {% if detail.kind == 'video' %}
-    <video controls preload="metadata" playsinline{% if detail.thumbnail_url and '/static/default_' not in detail.thumbnail_url %} poster="{{ detail.thumbnail_url }}"{% endif %} aria-label="{{ detail.title }}">
-      <source src="{{ detail.source_url }}" type="{{ detail.mime_type }}">您的瀏覽器無法播放此影片。
-    </video>
-    {% include 'components/_video_player_controls.html' %}
-    {% else %}
-    <img src="{{ detail.source_url }}" alt="{{ detail.title }}" decoding="async"{% if image_viewer %} draggable="false" data-viewer-image title="點擊放大；放大後可拖曳查看"{% endif %}>
-    {% endif %}
+  <div class="media-reading-stage" data-detail-kind="image"{% if image_viewer %} data-image-stage{% endif %}>
+    <img src="{{ detail.source_url }}" alt="{{ detail.title }}" decoding="async"{% if image_viewer %} data-viewer-image{% endif %}>
   </div>
   {% if image_viewer %}<p class="image-viewer-status" data-image-status role="status" hidden></p>{% endif %}
   <section class="media-reading-info">
-    {% if detail.kind == 'image' and media_reader and media_reader.member_id %}<p class="reading-video-status" data-image-reading='{{ media_reader|tojson }}' data-reading-status role="status">圖片開啟後會保存圖集頁碼</p>{% endif %}
-    {% if detail.kind == 'video' and media_reader %}<p class="reading-video-status" data-reading-status role="status">播放後會自動保存時間</p>{% endif %}
+    {% if media_reader and media_reader.member_id %}<p class="reading-video-status" data-image-reading='{{ media_reader|tojson }}' data-reading-status role="status">圖片開啟後會保存圖集頁碼</p>{% endif %}
     <div class="media-reading-heading">
       <div><p class="media-reading-source">{{ detail.source_label }}</p><h1 id="media-reading-title">{{ detail.title }}</h1></div>
       <div class="action-row media-reading-actions">
@@ -36,20 +24,13 @@
         {{ favorite_button(favorite_item) }}
         {% endif %}
         {% if detail.original_url %}<a class="action-button" href="{{ detail.original_url }}" target="_blank" rel="noopener noreferrer">開啟來源</a>{% endif %}
-        {% if detail.download_url %}<a class="action-button" href="{{ detail.download_url }}" download>下載{{ '影片' if detail.kind == 'video' else '圖片' }}</a>{% endif %}
+        {% if detail.download_url %}<a class="action-button" href="{{ detail.download_url }}" download>下載圖片</a>{% endif %}
       </div>
     </div>
-    {% if detail.kind != 'video' %}{% include 'components/_eagle_folder_paths.html' %}{% endif %}
+    {% include 'components/_eagle_folder_paths.html' %}
     {% include 'components/_series_navigation.html' %}
-    {% if detail.kind == 'video' %}
-    <details class="media-reading-metadata video-metadata">
-      <summary>影片資訊</summary>
-      {% include 'components/_eagle_folder_paths.html' %}
-    {% endif %}
     <div class="media-reading-facts">{% for value in [metadata.ext|upper if metadata.ext else none, media.size_display, media.modified_time] %}{% if value %}<span>{{ value }}</span>{% endif %}{% endfor %}</div>
     {% if detail.description %}<p class="media-reading-description">{{ detail.description }}</p>{% endif %}
-    {% if video_metadata %}{% include 'components/_video_metadata.html' %}
-    {% else %}
     {% for kind, label in [('tag', '標籤'), ('person', '人物'), ('eagle_folder', '資料夾')] %}
     {% set entries = detail.browse_targets|selectattr('kind', 'equalto', kind)|list %}
     {% if entries and (kind != 'eagle_folder' or not eagle_paths) %}<div class="media-reading-group navigator-browse-group" aria-label="{{ label }}"><h2>{{ label }}</h2><div class="gallery-tags">{% for entry in entries %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% endfor %}</div></div>{% endif %}
@@ -60,11 +41,10 @@
     {% if not eagle_paths and not browse_channel and not detail.browse_targets|selectattr('kind', 'equalto', 'eagle_folder')|list and metadata.folders %}
     <div class="media-reading-group"><h2>資料夾</h2><div class="gallery-tags">{% for folder in metadata.folders %}<a href="{{ folder.url }}">{{ folder.name }}</a>{% endfor %}</div></div>
     {% endif %}
-    {% endif %}
     <details class="media-reading-metadata"><summary>檔案資訊與位置</summary>{% include 'components/_metadata_panel.html' %}</details>
-    {% if detail.kind == 'video' %}</details>{% endif %}
   </section>
 </article>
+{% include 'components/_topic_collections.html' %}
 <section id="related" class="detail-recommendations" aria-labelledby="detail-related-title">
   <div class="detail-recommendations-heading"><h2 id="detail-related-title">接著看</h2><p>依目前瀏覽條件，探索相關收藏</p></div>
   <div class="detail-recommendations-grid">

@@ -12,6 +12,7 @@ from sqlalchemy import text
 from routes import register_routes
 from src.file_handler import chrome_bookmarks
 from src.file_handler.thumbnails.store import ThumbnailStore
+from src.flowinone.bookmarks.auto_tags import refresh_bookmark_tags
 from src.flowinone.catalog import presentation
 from src.flowinone.catalog import sync as catalog_sync
 from src.flowinone.catalog.service import CatalogService, CatalogSyncService
@@ -34,9 +35,10 @@ def test_gallery_cards_show_bookmark_identity_and_keep_images_visual(monkeypatch
             source_key="https://www.example.org/reference\nDesign / Typography",
             item_type="bookmark", title="Type reference", description="A concise typography reference.",
             original_url="https://www.example.org/reference", detail_uri="https://www.example.org/reference",
-            tags=(("Design", "folder"), ("Typography", "folder"), ("inspiration", "manual")),
+            tags=(("inspiration", "manual"),),
             metadata={"folder_path": "Design / Typography"},
         )
+        refresh_bookmark_tags(conn, {bookmark_id})
         sync._upsert(
             conn, identity_key="url:tile", source_kind="bookmarks",
             source_key="https://tile.example/article", item_type="bookmark", title="Site tile",
@@ -61,7 +63,9 @@ def test_gallery_cards_show_bookmark_identity_and_keep_images_visual(monkeypatch
             original_url="https://legacy.example/x", detail_uri="https://legacy.example/x",
             metadata={"folder_path": "Design / Typography"},
         )
-    CatalogService(database).record_event(bookmark_id, "open")
+    catalog = CatalogService(database)
+    assert set(catalog.get(bookmark_id)["tags"]) == {"folder:Design", "folder:Typography", "inspiration"}
+    catalog.record_event(bookmark_id, "open")
     monkeypatch.setattr(
         presentation, "get_thumbnail_store",
         lambda: thumbnail_store,

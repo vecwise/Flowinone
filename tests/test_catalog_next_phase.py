@@ -590,7 +590,8 @@ def test_item_relations_are_explainable_renderer_recommendations(tmp_path):
     discovery = DiscoveryService(database)
     rebuilt = discovery.rebuild_item_relations()
     assert rebuilt["relations"] >= 2
-    related = discovery.related_items(first)
+    assert discovery.related_items(first) == []
+    related = discovery.related_items(first, anchor_source="resources")
     assert related
     assert all(item["id"] != first for item in related)
     assert all(item["reason"] for item in related)
@@ -613,7 +614,10 @@ def test_gallery_detail_has_a_source_launch_and_related_items_before_rebuild(tmp
 
     bookmark = client.get(f"/api/catalog/items/{first}?source=bookmarks").get_json()
     resource = client.get(f"/api/catalog/items/{first}?source=resources").get_json()
-    related_response = client.get(f"/api/catalog/items/{first}/related")
+    mixed = client.get(f"/api/catalog/items/{first}").get_json()
+    assert mixed["launch_source"] == "bookmarks"
+    assert client.get(f"/api/catalog/items/{first}/related").get_json()["items"] == []
+    related_response = client.get(f"/api/catalog/items/{first}/related?source=resources&source=eagle&source=local")
 
     assert bookmark["launch_uri"] == "https://example.com/one"
     assert resource["launch_uri"] == "/resources/resource-1/"

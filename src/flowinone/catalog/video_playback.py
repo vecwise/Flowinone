@@ -12,7 +12,9 @@ def video_option(item, mode):
     if item.get('media_uri'):
         source = url_for('catalog.catalog_video_playback', item_id=item['id'],
                          source=item['launch_source'], mode=mode, channel='music' if mode == 'music' else 'video')
-        return {'source': source, 'embed': '', 'original': item.get('original_uri'), 'label': '站內播放'}
+        original = item.get('original_uri') or item.get('original_url')
+        return {'source': source, 'embed': '', 'original': original if site_domain_from_url(original) else None,
+                'label': '站內播放'}
     original = item.get('original_uri')
     target = website_target(original)
     if target and target[1] == 'youtube':

@@ -7,6 +7,7 @@ from .collections import Collection
 from .modes import MODE_LABELS, normalize_mode
 from .query import CatalogQuery, CATALOG_SOURCES
 from .smart_collections import SmartCollectionService, empty_rules
+from .topic_collections import TopicCollectionService
 from src.flowinone.web.browse_modes import current_mode
 from src.flowinone.web.browse_sources import current_sources, SOURCE_OPTIONS
 
@@ -18,7 +19,8 @@ def _service():
 @bp.get('/library/collections/')
 def collection_settings():
     return render_template('manage.html', management='collections', title='智慧 Collections · Flowinone',
-                           custom_collections=_service().list(), mode_labels=MODE_LABELS)
+                           custom_collections=_service().list(), mode_labels=MODE_LABELS,
+                           topic_collections=TopicCollectionService(_database()).list())
 
 
 def _form_values(entry=None):

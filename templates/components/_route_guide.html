@@ -20,7 +20,7 @@
       </div>
       <div class="route-guide-actions">
         <span class="route-guide-status{% if row.status == '可測試' %} is-ready{% endif %}">{{ row.status }}</span>
-        <div class="action-row">{% for link in row.links %}<a class="action-button" href="{{ link.url }}" aria-label="{{ row.label }}：{{ link.label }}">{{ link.label }}</a>{% endfor %}</div>
+        <div class="action-row">{% for link in row.links %}<a class="action-button" href="{{ link.url|ui_href }}" aria-label="{{ row.label }}：{{ link.label }}">{{ link.label }}</a>{% endfor %}</div>
       </div>
     </li>
     {% endfor %}

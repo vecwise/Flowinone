@@ -33,6 +33,8 @@ class HomeWarmWorker:
             state.get('status') in {'syncing', 'retrying'} for state in self.database.catalog_sync_status().values()
         ):
             return False
+        from .topic_collections import TopicCollectionService
+        TopicCollectionService(self.database).refresh()
         context = self.context()
         if context == self.completed:
             return False

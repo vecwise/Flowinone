@@ -5,13 +5,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from flask import abort, request
 from werkzeug.datastructures import MultiDict
-from sqlalchemy import text
 
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.discovery import DiscoveryService
 from src.flowinone.catalog.presentation import visible_items
 from src.flowinone.catalog.query import CatalogQuery
+from src.flowinone.catalog.reading import ReadingService
 from src.flowinone.catalog.query_params import query_from_params
+from .browse_channels import VIDEO_WATCH_ENDPOINTS
+from .browse_modes import apply_mode_preference
 from .browse_sources import apply_source_preference
 from .database import request_database
 
@@ -28,8 +30,10 @@ def detail_query() -> CatalogQuery:
     is_catalog = target.path.rstrip("/") == "/navigator" or target.path.startswith("/albums/")
     args = MultiDict(parse_qsl(target.query)) if is_catalog else request.args
     try:
-        query = query_from_params(args)
-        return apply_source_preference(replace(query, cursor="", limit=48))
+        query = replace(query_from_params(args), cursor="", limit=48)
+        if request.endpoint in VIDEO_WATCH_ENDPOINTS and ('source' in args or 'sources' in args):
+            return apply_mode_preference(query)
+        return apply_source_preference(query)
     except ValueError:
         abort(400, description="瀏覽條件格式不正確。")
 
@@ -46,20 +50,19 @@ def with_browse_return(url: str) -> str:
     return urlunsplit(target._replace(query=urlencode(pairs)))
 
 
-def related_for_origin(source_kind: str, source_key: str, limit: int = 12) -> list[dict]:
+def related_for_origin(source_kind: str, source_key: str, limit: int | None = None, *, local_source=None) -> list[dict]:
     database = request_database()
-    with database.engine.connect() as conn:
-        item_id = conn.execute(text(
-            "SELECT catalog_item_id FROM catalog_origins WHERE source_kind=:source "
-            "AND (source_key=:key OR source_path=:key) AND stale=0 "
-            "ORDER BY CASE WHEN source_key=:key THEN 0 ELSE 1 END, id LIMIT 1"
-        ), {"source": source_kind, "key": source_key}).scalar()
+    item_id = ReadingService(database).for_origin(source_kind, source_key, local_source=local_source)
     if not item_id:
         return []
     query = detail_query()
+    if limit is None:
+        from src.flowinone.catalog.bookmark_recommendations import BOOKMARK_RELATED_LIMIT
+
+        limit = BOOKMARK_RELATED_LIMIT if query.sources == ('bookmarks',) else 12
     service = CatalogService(database)
     try:
-        related = DiscoveryService(database).related_items(item_id, limit=limit, context=query)
+        related = DiscoveryService(database).related_items(item_id, limit=limit, context=query, anchor_source=source_kind)
     except LookupError:
         return []
     items = visible_items(service, {"items": related}, query)

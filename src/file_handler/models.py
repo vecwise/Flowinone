@@ -67,6 +67,7 @@ class MediaEntry:
     id: Optional[str] = None
     thumbnail_status: Optional[str] = None
     thumbnail_provider: Optional[str] = None
+    cover_candidates: Optional[List[Dict[str, Any]]] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dict, omitting empty optional values."""

@@ -16,7 +16,7 @@ from sqlalchemy import text
 from src.flowinone.catalog.locking import database_is_locked
 
 from .database import ResourceDatabase, get_resource_database
-from .jobs import JobQueue
+from .jobs import RETIRED_EAGLE_CAST_JOB, JobQueue
 from .models import utc_now_text
 
 if TYPE_CHECKING:
@@ -87,10 +87,9 @@ class ResourceWorker:
             elif job.get("job_type") == "catalog_web_metrics":
                 from src.flowinone.catalog.web_metrics import WebMetricsService
                 WebMetricsService(self.database).refresh(job['payload']['metric_key'])
-            elif job.get("job_type") == "catalog_eagle_cast":
-                from src.flowinone.catalog.eagle_cast import export_eagle_cast
-
-                export_eagle_cast(self.database, job["payload"]["item_id"])
+            elif job.get("job_type") == RETIRED_EAGLE_CAST_JOB:
+                self._retry_bookkeeping(self.queue.cancel_retired_eagle_cast)
+                return
             elif job.get('job_type') == 'catalog_image_thumbnail':
                 from src.flowinone.catalog.media_thumbnails import generate_image_cover
 
@@ -158,6 +157,12 @@ class ResourceWorker:
                     raise
 
     def _run_loop(self, *, stop_when_idle: bool, max_jobs: Optional[int] = None) -> int:
+        try:
+            self._retry_bookkeeping(self.queue.cancel_retired_eagle_cast)
+        except Exception as exc:
+            if self.stop_event.is_set() and database_is_locked(exc):
+                return 0
+            raise
         completed = 0
         futures: dict[Future, dict] = {}
         with ThreadPoolExecutor(

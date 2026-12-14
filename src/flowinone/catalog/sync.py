@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import os
-import re
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -22,6 +21,7 @@ from src.file_handler.media_cache import lookup_thumbnail_for_bookmark
 from src.flowinone.resource_library.canonical import normalize_resource_url
 from src.flowinone.resource_library.database import ResourceDatabase
 from src.flowinone.resource_library.models import new_id, utc_now_text
+from src.flowinone.bookmarks.auto_tags import refresh_bookmark_tags
 
 from .browse import CatalogService
 from .eagle_sync import EagleSyncMixin
@@ -251,7 +251,9 @@ class CatalogSyncService(EagleSyncMixin):
         rows = conn.execute(
             text(
                 f"""
-                SELECT r.*, GROUP_CONCAT(DISTINCT t.name) AS tag_names,
+                SELECT r.*, GROUP_CONCAT(DISTINCT CASE WHEN rt.source!='chrome_folder' THEN t.name END) AS tag_names,
+                       EXISTS (SELECT 1 FROM resource_origins ro WHERE ro.resource_id=r.id
+                               AND ro.source IN ('chrome_json','chrome_html')) AS from_bookmarks,
                        (SELECT rc.content_path FROM resource_contents rc
                         WHERE rc.resource_id=r.id AND rc.content_type IN ('article_text','pdf_text','video_transcript','social_post_text')
                         ORDER BY rc.created_at DESC LIMIT 1) AS latest_content_path
@@ -265,6 +267,7 @@ class CatalogSyncService(EagleSyncMixin):
             {"resource_id": resource_id} if resource_id else {},
         ).mappings()
         count = 0
+        imported_bookmarks = set()
         bound_resources = {}
         if registry_exists(conn):
             bound_resources = {row["resource_id"]: dict(row) for row in conn.execute(text(
@@ -285,7 +288,7 @@ class CatalogSyncService(EagleSyncMixin):
                     extracted = Path(str(row["latest_content_path"])).read_text(encoding="utf-8")[:500_000]
                 except OSError:
                     extracted = ""
-            self._upsert(
+            item_id = self._upsert(
                 conn, identity_key=identity, source_kind="resources", source_key=row["id"],
                 item_type=row["source_type"], title=row["title"] or canonical,
                 description=row["summary_one_line"] or row["description"] or "",
@@ -295,7 +298,10 @@ class CatalogSyncService(EagleSyncMixin):
                 extracted_text="\n".join(filter(None, (row["summary_short"], row["why_this_matters"], extracted))),
                 content_fingerprint=row["content_hash"] or "", prefer=True,
             )
+            if row["from_bookmarks"]:
+                imported_bookmarks.add(item_id)
             count += 1
+        refresh_bookmark_tags(conn, imported_bookmarks)
         return count
 
     def sync_resource(self, resource_id: str) -> int:
@@ -347,15 +353,18 @@ class CatalogSyncService(EagleSyncMixin):
                 continue
             folder = str(record.get("folder_path") or "")
             description = str(record.get("description") or "")
-            tags = [(part, "folder") for part in re.split(r"\s*/\s*|\s+\/\s+", folder) if part]
             thumbnail = lookup_thumbnail_for_bookmark(url, str(record.get("title") or canonical), {"folder_path": folder})
             self._upsert(
                 conn, identity_key=identity, source_kind="bookmarks", source_key=f"{url}\n{folder}",
                 item_type="bookmark", title=str(record.get("title") or canonical),
                 description=description, thumbnail_ref=str(thumbnail.route or ""), original_url=canonical, detail_uri=canonical,
-                tags=tags, captured_at=str(record.get("date_added") or ""), metadata={"folder_path": folder, "thumbnail_ref": thumbnail.route or "", "thumbnail_sub_type": thumbnail.sub_type},
+                captured_at=str(record.get("date_added") or ""),
+                metadata={"folder_path": folder, "bookmark_title": str(record.get("title") or canonical),
+                          "thumbnail_ref": thumbnail.route or "", "thumbnail_sub_type": thumbnail.sub_type},
             )
             count += 1
+        if "nodes" not in reconciled:
+            refresh_bookmark_tags(conn, backfill_if_needed=True)
         return count
 
     def _sync_local(self, conn) -> int:
@@ -715,9 +724,10 @@ class CatalogSyncService(EagleSyncMixin):
             result = self._sync_selected(selected, full_rescan=full_rescan, local_delta=local_delta)
             if result.get('bookmarks',{}).get('status') == 'complete':
                 from src.flowinone.bookmarks.mirror import maintain_mirror_cache
+                bookmarks = result['bookmarks']
                 cleanup = maintain_mirror_cache(self.database,store=self.thumbnail_store,
-                    deleted_content=bool(result['bookmarks'].get('deleted_catalog') or result['bookmarks'].get('deleted_resources')),
-                    reuse_snapshot=result['bookmarks'].get('data_changed') is False,
+                    deleted_content=bool(bookmarks.get('deleted_catalog') or bookmarks.get('deleted_resources')),
+                    reuse_snapshot=bool(bookmarks.get('snapshot_reused')) or bookmarks.get('data_changed') is False,
                     delta=self._bookmark_cache_delta)
                 if cleanup:
                     result['bookmarks']['cache_cleanup'] = cleanup

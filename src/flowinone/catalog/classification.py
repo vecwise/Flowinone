@@ -630,6 +630,9 @@ class ClassificationService:
                     {'id': item_id, 'key': key, 'values': dumps(vals), 'now': utc_now_text()})
             if tags is not None:
                 self._replace_tags(conn, item_id, tags)
+            if 'browse_mode' in values or 'browse_mode' in reset:
+                from src.flowinone.bookmarks.auto_tags import refresh_bookmark_tags
+                refresh_bookmark_tags(conn, {item_id})
         self._changed()
 
     def replace_tags(self, item_id, tags):

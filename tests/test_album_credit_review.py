@@ -134,7 +134,10 @@ def test_filename_rules_keep_raw_evidence_and_preserve_confirmed_note_decisions(
         assert conn.execute(text('SELECT count(*) FROM item_people')).scalar_one() == 0
 
 
-def test_publish_creates_or_links_only_approved_roles_and_survives_rescan(review_library):
+def test_publish_creates_or_links_only_approved_roles_and_survives_rescan(review_library, monkeypatch):
+    from src.eagle_api.client import EagleClient
+
+    monkeypatch.setattr(EagleClient, "update_folder", lambda *_args, **_kwargs: pytest.fail("Attempted an Eagle write"))
     _, database, folders, ids = review_library
     service = AlbumCreditReviewService(database)
     service.scan()
@@ -147,7 +150,9 @@ def test_publish_creates_or_links_only_approved_roles_and_survives_rescan(review
     author = service.page(role='author', decision='approved', search='', page=1)['rows'][0]
     with pytest.raises(ValueError, match='找不到這個人物 ID'):
         service.publish(model['id'], model['revision'], 'unresolved-code')
+    original_photo = folders['photo']['description']
     assert service.publish(model['id'], model['revision'], '')
+    assert folders['photo']['description'] == original_photo
     published = service.page(role='model', decision='published', search='', page=1)['rows'][0]
     person_id = published['published_person_id']
     assert published['published_name'] == '模特甲'
@@ -159,6 +164,7 @@ def test_publish_creates_or_links_only_approved_roles_and_survives_rescan(review
         service.publish(author['id'], author['revision'], person_id)
     folders['comic']['description'] = original
     assert service.publish(author['id'], author['revision'], person_id)
+    assert folders['comic']['description'] == original
     folders['comic']['description'] = '類型：漫畫\n作者：作者丁'
     service.scan()
     folders['comic']['description'] = original

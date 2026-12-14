@@ -1,15 +1,18 @@
 {% extends "base_template.html" %}
 {% block custom_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/topic_collections.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/collection_inventory.css') }}">
 {% endblock %}
 {% block surface_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/album_detail.css') }}">
+{% if not album_detail.external %}<link rel="stylesheet" href="{{ url_for('static', filename='css/image_viewport.css') }}">{% endif %}
 {% endblock %}
 {% block page_content %}
 <main id="main-content" class="container gallery-page album-page{% if not album_detail.external %} navigator-page{% endif %}"
       data-page-family="album" data-album-detail data-album-search-url="{{ album_detail.search_url|ui_href }}"
+      {% if recommendation_visit %}data-recommendation-visit='{{ recommendation_visit|tojson }}'{% endif %}
       {% if not album_detail.external %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
   <nav class="album-page-links" aria-label="圖集導覽">
     <a class="detail-back" data-album-return href="{{ album_detail.back|ui_href }}">← 返回列表</a>
@@ -43,6 +46,7 @@
       {% with item=album_detail.item %}{% include 'components/_classification_editor.html' %}{% endwith %}
     </div>
   </header>
+  {% with topic_collections=album_detail.topic_collections %}{% include 'components/_topic_collections.html' %}{% endwith %}
   {% if album_detail.external %}
   <section class="album-external" aria-label="圖集來源">
     {% if album_detail.item.thumbnail_ref %}<img src="{{ album_detail.item.thumbnail_ref }}" alt="">{% endif %}
@@ -85,18 +89,21 @@
     {% endif %}
   </section>
 </main>
+<script src="{{ url_for('static', filename='js/recommendation_activity.js') }}" defer></script>
 {% if album_detail.metadata %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
 {% if not album_detail.external %}
 <dialog class="album-image-dialog" data-album-image-dialog
         data-sequence-url="{{ album_image_sequence_url }}"
-        data-focus-url="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_detail.back)|ui_href if album_reader else '' }}"
+        data-focus-url="{{ url_for('catalog.reading_resume', item_id=album_reader.item_id, mode=query.mode, return_to=album_detail.back, rec=recommendation_visit.token if recommendation_visit else none)|ui_href if album_reader else '' }}"
         data-image-url="{{ url_for('catalog.catalog_image_content', item_id='IMAGE_ID', source='eagle', mode=query.mode, channel='music' if query.mode == 'music' else 'album') }}"
         aria-label="圖集圖片">
   <div class="album-image-toolbar">
     <span data-album-image-position aria-live="polite"></span>
+    {% include 'components/_image_zoom_controls.html' %}
     <div class="album-image-continuation">
       <a class="action-button primary" data-album-image-next-book hidden><span></span></a>
       <button type="button" class="action-button" data-album-image-related hidden>看相關圖集</button>
+      {% if album_detail.topic_collections %}<button type="button" class="action-button" data-album-image-collections>查看主題 Collection</button>{% endif %}
     </div>
     <button type="button" class="action-button" data-album-image-close autofocus>關閉</button>
   </div>
@@ -104,7 +111,10 @@
     <button type="button" class="action-button" data-album-image-step="-1" aria-label="上一張" aria-keyshortcuts="ArrowLeft">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
     </button>
-    <div class="album-image-frame" data-album-image-frame><p role="status" data-album-image-status hidden></p></div>
+    <div class="album-image-frame">
+      <div class="album-image-viewport" data-album-image-frame data-image-stage></div>
+      <p role="status" data-album-image-status hidden></p>
+    </div>
     <button type="button" class="action-button" data-album-image-step="1" aria-label="下一張" aria-keyshortcuts="ArrowRight">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2"/></svg>
     </button>
@@ -116,7 +126,9 @@
 <script src="{{ url_for('static', filename='js/browse_presentation.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browse_thumbnails.js') }}"></script>
 <script src="{{ url_for('static', filename='js/gallery_media.js') }}"></script>
+<script src="{{ url_for('static', filename='js/image_viewport.js') }}"></script>
 <script src="{{ url_for('static', filename='js/album_image_dialog.js') }}"></script>
 {% endif %}
+<script src="{{ url_for('static', filename='js/album_thumbnails.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/classification_editor.js') }}"></script>
 {% endblock %}

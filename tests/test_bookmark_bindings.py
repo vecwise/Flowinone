@@ -181,7 +181,15 @@ def test_excluded_nodes_not_imported_and_renames_keep_binding(seeded):
         assert conn.execute(text("SELECT COUNT(*) FROM resources")).scalar() == 1
         assert conn.execute(text("SELECT COUNT(*) FROM catalog_items")).scalar() == 1
         assert conn.execute(text("SELECT folder_path FROM bookmark_bindings")).scalar() == "Bookmarks Bar / renamed hin"
-    assert protected(seed) == before
+        assert set(conn.execute(text("""
+            SELECT t.name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.source='folder'
+        """)).scalars()) == {'folder:Bookmarks Bar', 'folder:renamed hin'}
+    after = protected(seed)
+    assert after['item_user_state'] == before['item_user_state']
+    assert after['resource_tags'] == before['resource_tags']
+    assert [r for r in after['catalog_item_tags'] if r[2] != 'folder'] == [
+        r for r in before['catalog_item_tags'] if r[2] != 'folder'
+    ]
 
 
 def test_stale_or_edited_preview_rolls_back_every_binding(seeded):
@@ -621,7 +629,7 @@ def test_mirror_dedup_then_url_change_preserves_surviving_row_and_user_metadata(
         assert conn.execute(text('SELECT status FROM bookmark_bindings')).scalar()=='matched'
         assert conn.execute(text('SELECT favorite FROM item_user_state')).scalar()==1
         assert conn.execute(text("SELECT count(*) FROM resource_tags WHERE source='user'")).scalar()==1
-        assert conn.execute(text("SELECT count(*) FROM catalog_tags t JOIN catalog_item_tags x ON x.tag_id=t.id WHERE x.source='folder' AND t.name='Moved folder'")).scalar()==1
+        assert conn.execute(text("SELECT count(*) FROM catalog_tags t JOIN catalog_item_tags x ON x.tag_id=t.id WHERE x.source='folder' AND t.name='folder:Moved folder'")).scalar()==1
         assert conn.execute(text("SELECT count(*) FROM catalog_fts WHERE catalog_fts MATCH 'Renamed'")).scalar()==1
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status']=='complete'
     with seed.db.engine.connect() as conn:
@@ -675,6 +683,158 @@ def test_mirror_replaying_same_snapshot_keeps_resource_revision(seeded, monkeypa
             SELECT t.name FROM tags t JOIN resource_tags rt ON rt.tag_id=t.id
             WHERE rt.source='chrome_folder'
         """).scalars().all() == ['Moved folder']
+
+
+@pytest.mark.parametrize('title,url,mode,expected', [
+    ('AI Reviews Machine Learning', '', 'non-h', ('機器學習',)),
+    ('Chair Design', 'https://calendar.google.com.example.org/?q=python', 'non-h', ()),
+    ('情感投資的秘密', '', 'non-h', ()),
+    ('出國留學 · AI翻譯', '', 'h', ()),
+    ('Live session', 'https://youtu.be/example', 'non-h', ()),
+    ('Notes on Linear Algebra', '', 'non-h', ('線性代數',)),
+    ('面試時被問上份工作薪水', '', 'non-h', ('面試談薪',)),
+    ('图像处理基础', '', 'non-h', ('圖像處理',)),
+    ('Math notes | by 資料分析那些事', 'https://medium.com/@data-analysis/math-notes', 'non-h', ()),
+    ('[畫室 (範例甲)] 作品標題', 'https://comic.test/albums-index-aid-100.html', 'h',
+     ('漫畫社團:畫室', '漫畫署名:範例甲')),
+    ('［範例甲］另一部作品', 'https://www.comic.test/albums-index-aid-101.html', 'h', ('漫畫署名:範例甲',)),
+    ('[Fantia] [漢化] 作品標題', 'https://comic.test/albums-index-aid-100.html', 'h', ()),
+    ('[General] Reference Notes', 'https://example.org/notes', 'h', ()),
+])
+def test_bookmark_auto_tags_require_topic_evidence(title, url, mode, expected):
+    from src.flowinone.bookmarks.auto_tags import infer_bookmark_tags
+
+    assert set(infer_bookmark_tags((title,), (url,), mode=mode)) == set(expected)
+
+
+def test_mirror_import_recalculates_only_generated_bookmark_tags(seeded, monkeypatch, tmp_path):
+    from src.flowinone.bookmarks.auto_tags import AUTO_TAG_SOURCE
+    from src.flowinone.catalog.classification import ClassificationService
+
+    seed = seeded()
+    enable_mirror(seed, monkeypatch, tmp_path)
+    seed.nodes.append({**seed.nodes[0], 'id': '101', 'guid': str(uuid.uuid4()),
+                       'url': 'https://example.com/new', 'name': 'sampleartist — AI generated'})
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    with seed.db.engine.connect() as conn:
+        item_id = conn.execute(text("SELECT id FROM catalog_items WHERE title='sampleartist — AI generated'")).scalar_one()
+
+    def links():
+        with seed.db.engine.connect() as conn:
+            return {(name, source) for name, source in conn.execute(text('''
+                SELECT t.name,it.source FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id
+                WHERE it.catalog_item_id=:id AND it.source IN ('user',:auto)
+            '''), {'id': item_id, 'auto': AUTO_TAG_SOURCE})}
+
+    assert links() == {('sampleartist', AUTO_TAG_SOURCE), ('AI 生成作品', AUTO_TAG_SOURCE)}
+    ClassificationService(seed.db).replace_tags(item_id, ['sampleartist', '我的標籤'])
+    seed.nodes[-1]['name'] = 'Deep Learning Study Notes'
+    root = seed.payload['roots']['bookmark_bar']
+    root['children'].append(seed.nodes.pop())
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    expected = {('sampleartist', 'user'), ('我的標籤', 'user'), ('深度學習', AUTO_TAG_SOURCE)}
+    assert links() == expected
+    assert CatalogService(seed.db).get(item_id)['browse_mode'] == 'non-h'
+    replay = seed.sync.sync(('bookmarks',))['bookmarks']
+    assert replay['snapshot_reused'] and not replay['data_changed']
+    assert links() == expected
+
+    # A previously synchronized deployment gets tags even if Chrome has not changed.
+    with seed.db.write_transaction() as conn:
+        conn.execute(text('DELETE FROM runtime_state WHERE component=:auto'), {'auto': AUTO_TAG_SOURCE})
+        conn.execute(text('DELETE FROM catalog_item_tags WHERE source=:auto'), {'auto': AUTO_TAG_SOURCE})
+    backfill = seed.sync.sync(('bookmarks',))['bookmarks']
+    assert backfill['snapshot_reused'] and backfill['data_changed']
+    assert links() == expected
+
+
+def test_runtime_bookmark_recommendations_follow_a_synced_folder_move(seeded, monkeypatch, tmp_path):
+    from src.flowinone.catalog.discovery import DiscoveryService
+    from src.flowinone.catalog.query import CatalogQuery
+
+    seed = seeded()
+    enable_mirror(seed, monkeypatch, tmp_path)
+    root = seed.payload['roots']['bookmark_bar']
+    hin = root['children'][0]
+
+    def node(number, title):
+        return {**seed.nodes[0], 'id': str(number), 'guid': str(uuid.uuid4()),
+                'url': f'https://example.com/estuary/{number}', 'name': title}
+
+    h = node(101, 'Coastal Estuary Hydrology Atlas')
+    moved = node(102, 'Coastal Estuary Hydrology Notes')
+    non_h = node(103, 'Coastal Estuary Hydrology Survey')
+    temp = {'type': 'folder', 'name': 'temp', 'guid': str(uuid.uuid4()), 'children': [moved]}
+    entr = {'type': 'folder', 'name': 'ENTR', 'guid': str(uuid.uuid4()), 'children': [temp, non_h]}
+    hin['children'].append(h)
+    root['children'].append(entr)
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    with seed.db.engine.connect() as conn:
+        ids = dict(conn.execute(text('SELECT guid,catalog_item_id FROM bookmark_bindings')).all())
+    h_id, moved_id, non_h_id = (ids[n['guid']] for n in (h, moved, non_h))
+    service = DiscoveryService(seed.db)
+    h_scope, non_h_scope = (CatalogQuery.create(mode=m, sources=['bookmarks']) for m in ('h', 'non-h'))
+
+    def targets(item_id, scope):
+        return [item['id'] for item in service.related_items(item_id, context=scope)]
+
+    assert targets(h_id, h_scope) == []
+    assert targets(moved_id, non_h_scope) == [non_h_id]
+    entr['children'].remove(temp)
+    hin['children'].append(temp)
+    write_nodes(seed)
+    result = seed.sync.sync(('bookmarks',))['bookmarks']
+    assert result['status'] == 'complete' and result['new_bindings'] == result['deleted_bindings'] == 0
+    assert targets(h_id, h_scope) == [moved_id]
+    assert targets(moved_id, h_scope) == [h_id]
+    assert targets(moved_id, non_h_scope) == [] and targets(non_h_id, non_h_scope) == []
+
+
+def test_bookmark_folder_tags_never_drive_recommendations(seeded, monkeypatch, tmp_path):
+    from src.flowinone.catalog.classification import ClassificationService
+    from src.flowinone.catalog.discovery import DiscoveryService
+    from src.flowinone.catalog.query import CatalogQuery
+
+    seed = seeded()
+    enable_mirror(seed, monkeypatch, tmp_path)
+    root = seed.payload['roots']['bookmark_bar']
+    template = seed.nodes[0]
+    folder_only = {**template, 'id': '30', 'guid': str(uuid.uuid4()),
+                   'url': 'https://example.com/anchor', 'name': 'Crimson Glass'}
+    unrelated = {**template, 'id': '31', 'guid': str(uuid.uuid4()),
+                 'url': 'https://other.example/unrelated', 'name': 'Seismic Faults'}
+    music = {'type': 'folder', 'name': 'Music', 'guid': str(uuid.uuid4()), 'children': [folder_only, unrelated]}
+    root['children'].append(music)
+    for number in range(40, 56):
+        root['children'].append({**template, 'id': str(number), 'guid': str(uuid.uuid4()),
+                                 'url': f'https://example.com/matrix/{number}',
+                                 'name': f'Linear Algebra Matrix Proof {number}'})
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    with seed.db.engine.connect() as conn:
+        ids = dict(conn.execute(text('SELECT guid,catalog_item_id FROM bookmark_bindings')).all())
+    anchor, other = (ids[node['guid']] for node in (folder_only, unrelated))
+    content = ids[root['children'][-1]['guid']]
+    scope = CatalogQuery.create(mode='non-h', sources=['bookmarks'])
+    catalog, discovery = CatalogService(seed.db), DiscoveryService(seed.db)
+    assert 'folder:Music' in catalog.get(anchor)['tags']
+    assert not {'音樂', 'Music'} & set(catalog.get(anchor)['tags'])
+    # Content discovery reaches 15 even when the user didn't specify a cap.
+    assert len(discovery.related_items(content, context=scope)) == 15
+    classifier = ClassificationService(seed.db)
+    classifier.replace_tags(anchor, ['folder:Shared'])
+    classifier.replace_tags(other, ['folder:Shared'])
+    assert discovery.related_items(anchor, context=scope) == []
+
+    music['name'] = '未整理'
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert {'folder:Shared', 'folder:未整理'} <= set(catalog.get(anchor)['tags'])
+    assert 'folder:Music' not in catalog.get(anchor)['tags']
+    assert discovery.related_items(anchor, context=scope) == []
 
 
 def test_mirror_updates_only_added_renamed_moved_and_removed_nodes(seeded, monkeypatch, tmp_path):

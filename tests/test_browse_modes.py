@@ -92,6 +92,118 @@ def test_mode_partitions_all_sources_before_counts_paging_and_search(mode_librar
     assert DiscoveryService(db).related_items(same, context=CatalogQuery.create(mode=mode))
 
 
+def test_bookmark_related_ignores_root_and_keeps_the_anchors_mode(mode_library):
+    _app, client, db, _ids = mode_library
+    sync = CatalogSyncService(db)
+    ids = {}
+    with db.write_transaction() as conn:
+        for key, title, folder, tags, source in (
+            ('anchor', 'Alpine field Atlas', 'hin', ('Trail notes',), 'bookmarks'),
+            ('title', 'Alpine field Index', 'hin', (), 'bookmarks'),
+            ('folder', 'Marsh wildlife', 'hin', ('Trail notes',), 'bookmarks'),
+            ('root', 'Kitchen supplies', 'hin', (), 'bookmarks'),
+            ('other_mode', 'Alpine field Atlas', 'Leetcode刷', ('Trail notes',), 'bookmarks'),
+            ('other_mode_peer', 'River training', 'Leetcode刷', ('Trail notes',), 'bookmarks'),
+            ('resource', 'Alpine field Notes', '', ('Trail notes',), 'resources'),
+        ):
+            ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
+                item_type='web_page', title=title, original_url=f'https://example.test/{key}',
+                detail_uri=f'https://example.test/{key}',
+                metadata={'folder_path': f'Bookmarks Bar / {folder}', 'browse_mode': 'h' if source == 'resources' else ''},
+                tags=(('Bookmarks Bar', 'chrome_folder'), (' bookmarks BAR ', 'resource'),
+                      *((tag, 'user') for tag in tags)))
+        for target in ('title', 'root', 'other_mode', 'resource'):
+            conn.execute(text('''INSERT INTO item_relations VALUES
+                (:source,:target,'metadata_similar',1,:reason,'metadata-v1','2026-11-26')'''),
+                {'source': ids['anchor'], 'target': ids[target],
+                 'reason': json.dumps({'shared': ['tag:bookmarks bar', 'word:alpine'] if target == 'title'
+                                       else ['tag:bookmarks bar'], 'same_source': True})})
+        conn.execute(text('''INSERT INTO item_relations VALUES
+            (:source,:target,'metadata_similar',1,'{}','metadata-v1','2026-11-26')'''),
+            {'source': ids['other_mode'], 'target': ids['anchor']})
+
+    discovery = DiscoveryService(db)
+    # No browse preference is needed to enforce the anchor's mode and source.
+    related = discovery.related_items(ids['anchor'])
+    assert [(item['id'], item['recommendation_reason']) for item in related] == [
+        (ids['title'], '標題相近：alpine、field'), (ids['folder'], '共同標籤：Trail notes'),
+    ]
+    assert related[0]['reason']['kind'] == 'title' and related[1]['reason']['kind'] == 'tag'
+    assert [item['id'] for item in discovery.related_items(ids['other_mode'])] == [ids['other_mode_peer']]
+    assert not discovery.related_items(ids['root'])
+    assert not discovery.related_items(ids['anchor'], context=CatalogQuery.create(mode='non-h'))
+
+    url = f"/api/catalog/items/{ids['anchor']}/related?source=bookmarks&source=resources"
+    client.set_cookie(COOKIE_NAME, 'h')
+    response = client.get(url)
+    assert response.status_code == 200
+    assert [(item['id'], item['launch_source']) for item in response.json['items']] == [
+        (ids['title'], 'bookmarks'), (ids['folder'], 'bookmarks'),
+    ]
+    client.set_cookie(COOKIE_NAME, 'non-h')
+    assert client.get(url).json['items'] == []
+
+    discovery.rebuild_item_relations()
+    with db.engine.connect() as conn:
+        assert not conn.execute(text('''SELECT 1 FROM item_relations r
+            JOIN catalog_items a ON a.id=r.source_item_id JOIN catalog_items b ON b.id=r.target_item_id
+            WHERE a.browse_mode!=b.browse_mode LIMIT 1''')).scalar()
+        assert not conn.execute(text('''SELECT 1 FROM item_relations
+            WHERE source_item_id=:id AND instr(reason_json,'tag:bookmarks bar')>0'''),
+            {'id': ids['anchor']}).scalar()
+        assert conn.execute(text('''SELECT 1 FROM item_relations
+            WHERE source_item_id=:source AND target_item_id=:target'''),
+            {'source': ids['anchor'], 'target': ids['title']}).scalar() == 1
+
+
+def test_bookmark_runtime_ranks_project_title_and_persisted_tags_before_one_broad_match(mode_library):
+    from src.flowinone.bookmarks.auto_tags import AUTO_TAG_SOURCE
+
+    _app, client, db, _ids = mode_library
+    sync = CatalogSyncService(db)
+    repository = 'https://github.com/waterways/estuary-study'
+    with db.write_transaction() as conn:
+        def add(key, title, tag=None, *, url=None, day=11):
+            url = url or f'https://example.test/{key}'
+            return sync._upsert(conn, identity_key=key, source_kind='bookmarks', source_key=key,
+                item_type='web_page', title=title, original_url=url, detail_uri=url,
+                tags=((tag, AUTO_TAG_SOURCE),) if tag else (), captured_at=f'2026-11-{day:02d}')
+
+        anchor = add('coastal-anchor', 'Coastal Hydrology Atlas', '深度學習', url=repository)
+        project = add('coastal-project', 'Version changelog', url=repository + '/releases', day=3)
+        title = add('coastal-title', 'Coastal Hydrology Survey', day=4)
+        manual_tag = add('coastal-manual', 'Training on glaciers', day=5)
+        broad = {add('coastal-broad-ai', 'Prompt basics', 'AI'), add('coastal-broad-llm', 'Tokenization', 'LLM')}
+        add('coastal-unrelated', 'Garden watering intervals')
+    ClassificationService(db).replace_tags(manual_tag, ['深度學習'])
+
+    endpoint = f'/api/catalog/items/{anchor}/related?source=bookmarks'
+    cards = client.get(endpoint).json['items']
+    assert [(card['id'], card['reason']['kind']) for card in cards[:3]] == [
+        (project, 'project'), (title, 'title'), (manual_tag, 'tag'),
+    ]
+    assert len(cards) == 4 and cards[-1]['id'] in broad and cards[-1]['reason']['kind'] == 'broad'
+
+    # Warm the index before editing and verify the published manual change is visible.
+    edit = cards[-1]['id']
+    ClassificationService(db).replace_tags(edit, ['深度學習'])
+    assert [card['reason']['kind'] for card in client.get(endpoint).json['items']] == [
+        'project', 'title', 'tag', 'tag', 'broad',
+    ]
+    extra_locations = ('Andes', 'Himalaya', 'Patagonia', 'Alaska', 'Estonia', 'Japan',
+                       'Nepal', 'Canada', 'Portugal', 'Spain', 'Vietnam', 'Iceland')
+    with db.write_transaction() as conn:
+        for number, place in enumerate(extra_locations):
+            add(f'manual-{number}', f'Glacier photographs {place}', '深度學習')
+        CatalogService.mark_browse_data_changed(db, connection=conn)
+    capped = client.get(endpoint).json['items']
+    assert len(capped) == 15
+    assert [card['id'] for card in capped[:2]] == [project, title]
+    assert all(card['reason']['kind'] == 'tag' for card in capped[2:])
+    assert client.get(endpoint + '&limit=1').json['items'] == capped[:1]
+    assert client.get(endpoint + '&limit=70').json['items'] == capped
+
+
 def test_preference_persists_and_stale_urls_saved_views_and_cursors_do_not_switch_mode(mode_library):
     _app, client, db, ids = mode_library
     home = client.get('/home/music/')
@@ -337,10 +449,16 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
                 page.locator('#navigator-q').press('Enter')
                 page.wait_for_load_state('networkidle')
                 assert page.locator('[data-navigator-item]').count() == 4
-                page.locator('[data-gallery-detail-open]').first.click()
+                page.locator('[data-card-source="local"] [data-gallery-detail-open]').first.click()
                 page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
                 page.locator('[data-gallery-detail-related] button').first.wait_for()
                 assert page.locator('[data-gallery-detail-related] button').count() == 3
+                page.keyboard.press('Escape')
+                bookmark = page.locator('[data-card-source="bookmarks"]')
+                bookmark.hover()
+                bookmark.locator('[data-gallery-detail-open]').first.click()
+                page.locator('[data-gallery-detail-related]').get_by_text('目前條件下沒有相關內容。', exact=False).wait_for()
+                assert page.locator('[data-gallery-detail-related] button').count() == 0
                 page.keyboard.press('Escape')
                 if capture:
                     page.screenshot(path=str(capture / f'search-{mode}-{ui}-{width}.png'), full_page=True)

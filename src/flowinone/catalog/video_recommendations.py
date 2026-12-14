@@ -9,17 +9,11 @@ from sqlalchemy import text
 
 from .aliases import AliasMap, normalized, tag_display_sql
 from .classification import filter_sql
-from .modes import DEFAULT_RULES
 from .quick_explore import TECHNICAL_TAG
+from .recommendation_tags import BASELINE, EXCLUDED_TAG_SOURCES, GENERIC_TAGS, TAG_QUALITY, WEIGHTED_TAGS, useful_tag
 from .web_metrics import website_target
 
 FIELD_REASONS = (('people', '同人物'), ('series', '同系列'), ('topics', '共同題材'))
-FOLDER_TAG_SOURCES = "('folder', 'chrome_folder', 'eagle_folder_member')"
-GENERIC_TAGS = {
-    'bookmarks bar', 'other bookmarks', 'mobile bookmarks', '書籤列', '其他書籤', '行動裝置書籤',
-    'video', '影片', 'non-h',
-    *(tag for rules in DEFAULT_RULES.values() for tag in rules['tags']),
-}
 GENERIC_WORDS = {'video', 'youtube', 'official', 'episode', 'part', 'watch', 'full', 'with', 'the', 'and', 'mp4'}
 EPISODE_MARKER = re.compile(r'\s*(?:第\s*\d+\s*[集話话期]|\b(?:ep(?:isode)?\.?|part)\s*\d+\b)', re.I)
 
@@ -46,7 +40,7 @@ def _work_keys(item, origins):
     return keys
 
 
-def related_videos(service, item, query, limit=4, *, series_ids=()):
+def related_videos(service, item, query, limit=4, *, series_ids=(), ranking=WEIGHTED_TAGS):
     scope = replace(query, sort='recently_added', reverse=False, cursor='')
     scope_sql, bindings = service.membership_query(scope)
     fields = item['classification']['fields']
@@ -86,24 +80,35 @@ def related_videos(service, item, query, limit=4, *, series_ids=()):
         # dominate even when they happen to match manually named tags.
         aliases = AliasMap(conn)
         label = tag_display_sql('t.name')
-        source_tags = conn.execute(text(f'''SELECT DISTINCT {label}
+        source_tags = conn.execute(text(f'''SELECT {label} AS label, MAX({TAG_QUALITY}) AS quality
             FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id
-            WHERE it.catalog_item_id=:id AND it.source NOT IN {FOLDER_TAG_SOURCES}'''), {'id': item['id']}).scalars()
-        tags = {tag for tag in source_tags if normalized(tag) not in GENERIC_TAGS and not TECHNICAL_TAG.match(tag)}
+            WHERE it.catalog_item_id=:id AND it.source NOT IN {EXCLUDED_TAG_SOURCES}
+            GROUP BY label'''), {'id': item['id']}).mappings()
+        tags = {row['label']: row['quality'] for row in source_tags if
+                (normalized(row['label']) not in GENERIC_TAGS and not TECHNICAL_TAG.match(row['label'])
+                 if ranking == BASELINE else useful_tag(row['label']) and row['quality'] > 0)}
         if tags:
-            variants = sorted({value for tag in tags for value in aliases.variants('tag', tag)})
-            tag_sql = f'''{eligible}, tag_matches AS (
-                SELECT DISTINCT it.catalog_item_id AS id, {label} AS label
-                FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id
-                JOIN eligible e ON e.id=it.catalog_item_id
-                WHERE t.normalized_name IN (SELECT value FROM json_each(:related_tags))
-                  AND it.source NOT IN {FOLDER_TAG_SOURCES}
+            variants = {variant: tag for tag in tags for variant in aliases.variants('tag', tag)}
+            quality = '1.0' if ranking == BASELINE else f'MAX({TAG_QUALITY})'
+            contribution = ('1.0 / f.total' if ranking == BASELINE else
+                            'MIN(m.quality,m.anchor_quality) / (1.0 + 0.15*(f.total-1))')
+            contribution_filter = '' if ranking == BASELINE else 'WHERE m.quality > 0'
+            tag_sql = f'''{eligible}, selected AS MATERIALIZED (
+                SELECT t.id AS tag_id,t.normalized_name,j.value AS label,a.value AS anchor_quality
+                FROM json_each(:related_tags) j CROSS JOIN catalog_tags t ON t.normalized_name=j.key
+                CROSS JOIN json_each(:anchor_tags) a ON a.key=j.value
+            ), tag_matches AS MATERIALIZED (
+                SELECT it.catalog_item_id AS id,t.label,t.anchor_quality,{quality} AS quality
+                FROM selected t CROSS JOIN catalog_item_tags it ON it.tag_id=t.tag_id
+                WHERE it.catalog_item_id IN (SELECT id FROM eligible) AND it.source NOT IN {EXCLUDED_TAG_SOURCES}
+                GROUP BY it.catalog_item_id,t.label
             ), frequency AS (SELECT label, count(*) AS total FROM tag_matches GROUP BY label)
-            SELECT m.id, sum(1.0 / f.total) AS score, group_concat(m.label,char(31)) AS labels
-            FROM tag_matches m JOIN frequency f USING(label) JOIN catalog_items i ON i.id=m.id
+            SELECT m.id, sum({contribution}) AS score, group_concat(m.label,char(31)) AS labels
+            FROM tag_matches m JOIN frequency f USING(label) JOIN catalog_items i ON i.id=m.id {contribution_filter}
             GROUP BY m.id
             ORDER BY score DESC, i.captured_at DESC, i.id LIMIT :related_pool'''
-            for row in conn.execute(text(tag_sql), {**bindings, 'related_tags': json.dumps(variants, ensure_ascii=False)}):
+            for row in conn.execute(text(tag_sql), {**bindings, 'related_tags': json.dumps(variants),
+                                                    'anchor_tags': json.dumps(tags)}):
                 labels = '、'.join(sorted(row.labels.split(chr(31)))[:2])
                 matches[row.id]['tags'] = (row.score, f'共同標籤：{labels}')
 
@@ -111,10 +116,11 @@ def related_videos(service, item, query, limit=4, *, series_ids=()):
         if words:
             expression = 'title : (' + ' OR '.join(f'"{word}"' for word in sorted(words)[:12]) + ')'
             title_sql = f'''{eligible}
-                SELECT i.id, i.title FROM catalog_fts JOIN eligible e ON e.id=catalog_fts.catalog_item_id
-                JOIN catalog_items i ON i.id=e.id
-                WHERE catalog_fts MATCH :related_fts
-                ORDER BY rank, i.captured_at DESC, i.id LIMIT :related_pool'''
+                SELECT i.id, i.title FROM catalog_fts
+                CROSS JOIN catalog_fts_rowids ref ON ref.fts_rowid=catalog_fts.rowid
+                CROSS JOIN catalog_items i ON i.id=ref.catalog_item_id
+                WHERE catalog_fts MATCH :related_fts AND i.id IN (SELECT id FROM eligible)
+                ORDER BY catalog_fts.rank, i.captured_at DESC, i.id LIMIT :related_pool'''
             for row in conn.execute(text(title_sql), {**bindings, 'related_fts': expression}):
                 other = _title_words(row.title)
                 overlap = len(words & other)

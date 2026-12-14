@@ -309,6 +309,7 @@ class CatalogListQuery(ApiQuery):
 
 class RelatedLimitQuery(CatalogListQuery):
     limit: int = Field(default=18, ge=1, le=100)
+    surface: Literal['career-preview'] | None = None
 
 
 class CatalogSearchSuggestionsQuery(CatalogListQuery):
@@ -438,6 +439,7 @@ class CatalogItemOutput(ApiOutput):
     sources: list[str] = []
     match_reason: dict[str, str] | None = None
     playback_uri: str | None = None
+    topic_collections: list[dict[str, str]] | None = None
     browse_targets: list[CatalogBrowseTargetOutput] = []
     website_metrics: dict[str, Any] | None = None
     preference: dict[str, Any] | None = None

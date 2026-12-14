@@ -20,7 +20,7 @@
     }
 
     function start(target) {
-      if (cover === target || reducedMotion.matches || gallery.dataset.galleryView !== 'grid') return;
+      if (cover === target || reducedMotion.matches || gallery.dataset.galleryView === 'list') return;
       stop();
       cover = target;
       delay = setTimeout(() => {
@@ -86,9 +86,36 @@
   const watch = document.querySelector('[data-video-watch]');
   if (!watch) return;
 
+  const playlist = watch.querySelector('[data-video-playlist-cards]');
+  const current = playlist?.querySelector('[aria-current="true"]');
+  if (current) {
+    const viewport = playlist.getBoundingClientRect();
+    const card = current.getBoundingClientRect();
+    if (card.bottom > viewport.bottom) {
+      playlist.scrollTop = card.top - viewport.top - (playlist.clientHeight - card.height) / 2;
+    }
+  }
+
+  const back = watch.querySelector('.video-watch-back');
+  // Document handlers get first chance to close a menu or timeline preview.
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing
+        || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
+        || document.querySelector('dialog[open]')) return;
+    if (document.fullscreenElement) {
+      event.preventDefault();
+      void document.exitFullscreen().catch(() => {});
+      return;
+    }
+    if (event.target.isContentEditable
+        || event.target.closest?.('input:not([type="range"]), textarea, select, [role="textbox"]')) return;
+    event.preventDefault();
+    back.click();
+  });
+
   let recorded = false;
   function recordOpen() {
-    if (recorded) return;
+    if (recorded || !watch.dataset.videoWatch) return;
     recorded = true;
     void fetch(`/api/catalog/items/${encodeURIComponent(watch.dataset.videoWatch)}/events`, {
       method: 'POST',

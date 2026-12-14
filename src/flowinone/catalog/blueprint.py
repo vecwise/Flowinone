@@ -40,6 +40,8 @@ from .presentation import SOURCE_LABELS, bookmark_source_health as _bookmark_sou
 from .query import CATALOG_SOURCES, CatalogQuery
 from .query_params import query_from_params, query_pairs
 from .reading import ReadingService
+from .recommendation_activity import prepare_cards, visit_context, visit_token
+from .recommendation_tags import ALBUM_RANKING
 from .preferences import PreferenceChanged
 from .media import MEDIA_LABELS
 from .channels import CHANNEL_LABELS, MEDIA_CHANNELS, MODE_CHANNELS
@@ -96,15 +98,17 @@ def _album_return_url():
     return value if value and value.split("?", 1)[0].split("#", 1)[0] == "/navigator/" else None
 
 
-def _navigator_view() -> str:
-    """Keep old knowledge links readable through the remaining list layout."""
-    return browse_view()
+def _video_browse(query: CatalogQuery) -> bool:
+    return query.channel == "video" and not query.target.startswith("collection:")
 
 
 def _navigator_url(query: CatalogQuery, *, cursor: str | None = None, keep_view: bool = False) -> str:
     pairs = _navigator_query_pairs(query, cursor=cursor)
-    if keep_view and _navigator_view() == "list":
-        pairs.append(("view", "list"))
+    video_browse = _video_browse(query)
+    if keep_view or video_browse:
+        view = browse_view(allow_masonry=video_browse)
+        if view != "grid":
+            pairs.append(("view", view))
     if request.args.get("shape") in {"landscape", "portrait", "square"}:
         pairs.append(("shape", request.args["shape"]))
     if request.args.get("names") in {"auto", "show", "hide"}:
@@ -113,6 +117,8 @@ def _navigator_url(query: CatalogQuery, *, cursor: str | None = None, keep_view:
     if context and apply_source_preference(CatalogQuery.create(**context["query"])).signature() == query.signature():
         pairs.append(("context", context["id"]))
     path = getattr(g, 'album_path', None) if query.album_reading else None
+    if path and (token := visit_token(g.album_item_id, query.mode, 'album')):
+        pairs.append(('rec', token))
     return f"{path or url_for('catalog.navigator_page')}?{urlencode(pairs)}"
 
 
@@ -411,9 +417,10 @@ def collection_entry(collection_key):
     if collection.key.startswith('series-'):
         from .series import series_query
         return redirect(_navigator_url(series_query(collection.key, collection.default_media, _navigator_query())))
+    topic = collection.key.startswith('topic-')
     query = apply_source_preference(CatalogQuery.create(
-        target=f'collection:{collection.key}', media=collection.default_media,
-        presentation='works' if collection.key.startswith('auto-') or request.args.get('presentation') == 'works' else '',
+        target=f'collection:{collection.key}', media=collection.default_media, mode=collection.mode if topic else '',
+        presentation='works' if topic or collection.key.startswith('auto-') or request.args.get('presentation') == 'works' else '',
         archive=(collection.rules or {}).get('filters', {}).get('archive'),
     ))
     if query.mode != collection.mode:
@@ -491,8 +498,11 @@ def album_page(item_id):
         return _navigator_results(service, _navigator_query(params), album=album, classification_error=error)
 
     context = _album_detail.detail_context(service, album, query, _album_return_url(), external=True)
+    prepare_cards(context['related'], _album_detail.search_scope(query), item_id, 'album', 'album_detail_uri',
+                  ranking=ALBUM_RANKING)
     return render_album_detail(
         album_detail=context, title=f"{album['title']} · Flowinone", query=query,
+        recommendation_visit=visit_context(item_id, query, 'album', observable=False),
         payload={'items': [], 'total_estimate': 0}, next_url=None, view='grid',
         **_album_detail.editor_context(_classification_fields(), request.full_path.rstrip('?'), error),
     ), 400 if error else 200
@@ -502,6 +512,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     fragment = request.headers.get('X-Flowinone-Fragment', '') if request.method == 'GET' else ''
     batch = fragment == 'gallery'
     g.album_path = url_for('catalog.album_page', item_id=album['id']) if album else None
+    g.album_item_id = album['id'] if album else None
     g.album_reader_url = None
     try:
         g.navigator_target = BrowseTargetService(_database()).describe(query.target) if query.target else None
@@ -522,7 +533,8 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     if not classification_error and preferred and (tuple(request.args.getlist("source")) != preferred
                       or request.args.get("scope", "all") != "all"):
         return redirect(_navigator_url(query, cursor=query.cursor, keep_view=True))
-    view = _navigator_view()
+    video_browse = _video_browse(query)
+    view = browse_view(allow_masonry=video_browse)
     context_id = request.args.get("context", "").strip()
     if context_id:
         try:
@@ -580,8 +592,10 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
         back = _album_return_url()
         context = _reading_web.return_context()
         next_book = ReadingService(_database()).next_album(album['id'], context, return_to=back) if context else None
-        return render_template('components/_album_related_fragment.html', query=query,
-                               album_detail=_album_detail.related_context(service, album, effective_query, back, next_book))
+        context = _album_detail.related_context(service, album, effective_query, back, next_book)
+        scope = replace(_album_detail.search_scope(effective_query), archive=effective_query.archive)
+        prepare_cards(context['related'], scope, album['id'], 'album', 'album_detail_uri', ranking=ALBUM_RANKING)
+        return render_template('components/_album_related_fragment.html', query=query, album_detail=context)
     large_inventory = not batch and service.has_large_inventory()
     defer_stats = (not fragment and not album and large_inventory and active_sources and not query.album_reading
                    and query.sort != 'website_views' and request.args.get('stats') != '1'
@@ -628,7 +642,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     next_url = _navigator_url(query, cursor=payload["next_cursor"], keep_view=True) if payload["next_cursor"] else None
     if batch:
         return render_gallery_batch(
-            payload=payload, next_url=next_url, query=query, view=view, collection=collection,
+            payload=payload, next_url=next_url, query=query, view=view, collection=collection, video_browse=video_browse,
             album_index=query.channel == 'album' and not query.album_reading,
             album_detail=album, album_reader=bool(album),
             item_type_labels=ITEM_TYPE_LABELS,
@@ -659,7 +673,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     share_url = (
         url_for(
             "catalog.navigator_saved_view", saved_search_id=active_context["id"],
-            view="list" if view == "list" else None, _external=True,
+            view=view if view != "grid" else None, _external=True,
         )
         if active_context else request.url_root.rstrip("/") + _navigator_url(
             CatalogQuery.create(**{**query.public_dict(), "cursor": ""}), keep_view=True,
@@ -712,10 +726,16 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     album_context_args = {}
     fields = _classification_fields()
     if album:
+        context = _album_detail.detail_context(
+            service, album, effective_query, album_return_url, next_book=album_reader['next'] if album_reader else None,
+            defer_related=defer_related)
+        scope = replace(_album_detail.search_scope(effective_query), archive=effective_query.archive)
+        prepare_cards(context.get('related', []), scope, album['id'], 'album', 'album_detail_uri', ranking=ALBUM_RANKING)
+        page_count = len(album_reader['pages']) if album_reader else 0
         album_context_args = {
-            'album_detail': _album_detail.detail_context(
-                service, album, effective_query, album_return_url, next_book=album_reader['next'] if album_reader else None,
-                defer_related=defer_related),
+            'album_detail': context,
+            'recommendation_visit': visit_context(album['id'], effective_query, 'album',
+                                                  observable=bool(page_count), album_size=page_count or None),
             'album_reader_path': g.album_path,
             'album_image_sequence_url': url_for('catalog.image_sequence') + '?' + urlencode(query_pairs(effective_query)),
             **_album_detail.editor_context(fields, g.album_reader_url, classification_error),
@@ -747,6 +767,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
             "return_url": None,
         } if show_context else None,
         view=view,
+        video_browse=video_browse,
         album_index=album_index,
         resume_scroll=request.args.get("resume_scroll", ""),
         payload=payload,
@@ -768,7 +789,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
         all_sources_url=_navigator_url(_with_scope(query, "all")),
         search_fields=search_fields,
         sort_fields=[pair for pair in applied_pairs if pair[0] not in {"sort", "reverse"}]
-                    + ([("view", "list")] if view == "list" else [])
+                    + ([("view", "list")] if not video_browse and view == "list" else [])
                     + ([("shape", request.args["shape"])] if request.args.get("shape") else []),
         recent_sessions=_navigator_recent_sessions(service, query),
         saved_searches=_navigator_saved_searches(service, query),

@@ -9,11 +9,14 @@ from flask import request, url_for
 from sqlalchemy import text
 
 from .albums import album_detail_link
+from .album_title_recommendations import related_album_titles, unique_album_installments
 from .discovery import DiscoveryService
 from .folders import eagle_folder_paths
 from .presentation import visible_items
 from .query import CatalogQuery
 from .query_params import query_pairs
+from .recommendation_tag_roles import translation_credit
+from .recommendation_tags import ALBUM_RANKING, ALBUM_TAGS_ONLY, BASELINE, WEIGHTED_TAGS, album_tag_matches
 from .series import series_navigation
 from .site_domains import site_domain_from_url
 from .targets import BrowseTarget
@@ -73,46 +76,97 @@ def _metadata(item, scope, domain):
     return rows
 
 
-def _recommendations(service, item, scope, back, domain, excluded):
+def _recommendations(service, item, scope, back, domain, excluded, *, ranking):
     limit = RECOMMENDATION_LIMIT
     matches = defaultdict(set)
+    weighted = {}
+    title_clues = {}
+    primary = set()
+    deduplicate = ranking == ALBUM_RANKING
+    clean = ranking in {ALBUM_TAGS_ONLY, ALBUM_RANKING}
+    keys = ('people', 'member_people', 'tags', 'topics') if ranking == BASELINE else (
+        'people', 'member_people', 'topics', 'tags', 'legacy_tags', 'author', 'artist', 'title')
+
+    def rank_key(item_id):
+        return (item_id not in primary, *(key not in matches[item_id] for key in keys),
+                -weighted.get(item_id, (0,))[0])
+
     excluded_json = json.dumps(sorted(excluded))
     # Reuse Catalog's exact facet predicates, including effective fields and aliases.
     with service.database.engine.connect() as conn:
-        def collect(query, field):
+        def collect(query, field, *, fill=False):
+            count = 4 - len(matches) if fill else limit
+            if count <= 0:
+                return
             sql, params = service.membership_query(query)
-            candidates = conn.execute(text(f'''SELECT i.id FROM ({sql}) eligible
+            candidates = list(conn.execute(text(f'''SELECT i.id FROM ({sql}) eligible
                 JOIN catalog_items i ON i.id=eligible.id
                 WHERE i.id NOT IN (SELECT value FROM json_each(:excluded_albums))
                 ORDER BY i.captured_at DESC,i.id LIMIT :candidate_limit'''),
-                {**params, 'excluded_albums': excluded_json, 'candidate_limit': limit}).scalars()
+                {**params, 'excluded_albums': json.dumps(sorted(excluded | matches.keys())) if fill else excluded_json,
+                 'candidate_limit': limit if fill else count}).scalars())
+            if fill:
+                candidates = unique_album_installments(conn, candidates, excluded | matches.keys())[:count]
             for item_id in candidates:
                 matches[item_id].add(field)
 
         people = _fields(item, 'people')
         for name in people[:6]:
-            collect(replace(scope, attribute=(f'people={name}',)), 'people')
+            if not deduplicate or not translation_credit(name):
+                collect(replace(scope, attribute=(f'people={name}',)), 'people')
         for name in _partial_people(item, people)[:6]:
-            collect(replace(scope, attribute=(f'people={name}',), attribute_scope='members'), 'member_people')
-        tags = _recommendation_tags(item)
-        if tags:
-            collect(replace(scope, tags=tuple(tags[:24])), 'tags')
+            if not deduplicate or not translation_credit(name):
+                collect(replace(scope, attribute=(f'people={name}',), attribute_scope='members'), 'member_people')
+        if ranking == BASELINE:
+            tags = _recommendation_tags(item)
+            if tags:
+                collect(replace(scope, tags=tuple(tags[:24])), 'tags')
+        else:
+            weighted = album_tag_matches(conn, service, item['id'], scope, excluded, limit * 3,
+                                         clean=clean, domain=domain, exclude_translators=deduplicate)
+            for item_id in weighted:
+                matches[item_id].add('tags')
         for topic in _fields(item, 'topics')[:4]:
-            collect(replace(scope, attribute=(f'topics={topic}',)), 'topics')
+            if not deduplicate or not translation_credit(topic):
+                collect(replace(scope, attribute=(f'topics={topic}',)), 'topics')
+        if ranking == WEIGHTED_TAGS and len(matches) < limit and (tags := _recommendation_tags(item)):
+            collect(replace(scope, tags=tuple(tags[:24])), 'legacy_tags')
+        if deduplicate:
+            unique = unique_album_installments(conn, sorted(matches, key=rank_key), excluded)
+            matches = defaultdict(set, ((item_id, matches[item_id]) for item_id in unique))
+        if deduplicate and len(matches) < 4:
+            primary = set(matches)
+            for field in ('author', 'artist'):
+                for name in _fields(item, field)[:4]:
+                    if not translation_credit(name):
+                        collect(replace(scope, attribute=(f'{field}={name}',)), field, fill=True)
+            if len(matches) < 4:
+                title_clues = dict(related_album_titles(conn, service, item, scope, domain,
+                                                        excluded | set(matches), 4 - len(matches)))
+                for item_id in title_clues:
+                    matches[item_id].add('title')
 
-    keys = ('people', 'member_people', 'tags', 'topics')
-    ranked = sorted(matches, key=lambda item_id: tuple(key not in matches[item_id] for key in keys))[:limit]
-    reasons = {'people': '同人物', 'member_people': '部分頁面有同人物', 'tags': '共同標籤', 'topics': '共同題材'}
+    ranked = sorted(matches, key=rank_key)[:limit]
+    reasons = {'people': '同人物', 'member_people': '部分頁面有同人物', 'tags': '共同標籤',
+               'topics': '共同題材', 'legacy_tags': '共同標籤', 'author': '同作者', 'artist': '同繪師',
+               'title': '標題線索'}
     related = []
     if ranked:
         batch = service.list(replace(scope, limit=limit), candidate_ids=tuple(ranked), include_facets=False)['items']
         by_id = {book['id']: book for book in batch}
         for item_id in ranked:
             if item_id in by_id:
-                reason = next(reasons[key] for key in keys if key in matches[item_id])
+                key = next(key for key in keys if key in matches[item_id])
+                reason = reasons[key]
+                if key == 'tags' and item_id in weighted:
+                    _, label, from_pages = weighted[item_id]
+                    reason = f'頁面共同標籤：{label}' if from_pages else f'共同標籤：{label}'
+                if key == 'title':
+                    reason = f'標題線索：{title_clues[item_id]}'
                 related.append({**by_id[item_id], 'recommendation_reason': reason})
     seen = excluded | {book['id'] for book in related}
-    if len(related) < limit:
+    # Historical rankers are retained for comparisons of the original lists.
+    if not clean and len(related) < limit:
         candidates = DiscoveryService(service.database).related_items(item['id'], limit=limit + len(excluded), context=scope)
         for book in candidates:
             if book['id'] not in seen:
@@ -120,7 +174,7 @@ def _recommendations(service, item, scope, back, domain, excluded):
                 seen.add(book['id'])
                 if len(related) == limit:
                     break
-    if domain and len(related) < limit:
+    if not clean and domain and len(related) < limit:
         same_site = service.list(replace(scope, site_domain=domain, limit=limit + len(excluded)),
                                  include_facets=False)['items']
         related.extend({**book, 'recommendation_reason': '同原始網站'} for book in same_site if book['id'] not in seen)
@@ -163,21 +217,22 @@ def _next_card(next_book, series):
     return None
 
 
-def _related(service, item, scope, back, domain, next_book, series):
+def _related(service, item, scope, back, domain, next_book, series, *, ranking=ALBUM_RANKING):
     next_card = _next_card(next_book, series)
     excluded = {item['id']}
     if next_card:
         excluded.add(next_card['id'])
     sections = _related_sections(service, item, scope, back, excluded)
     excluded.update(card['id'] for section in sections for group in section['groups'] for card in group['cards'])
-    related = _recommendations(service, item, scope, back, domain, excluded)
+    related = _recommendations(service, item, scope, back, domain, excluded, ranking=ranking)
     return {'related': related, 'related_sections': sections, 'next_card': next_card}
 
 
-def related_context(service, item, query, back, next_book):
+def related_context(service, item, query, back, next_book, *, ranking=ALBUM_RANKING):
     scope = replace(search_scope(query), archive=query.archive)
     series = series_navigation(service, item['id'], scope) if not next_book else None
-    return _related(service, item, scope, back or _browse_url(scope), _site_domain(service, item, scope), next_book, series)
+    return _related(service, item, scope, back or _browse_url(scope), _site_domain(service, item, scope), next_book, series,
+                    ranking=ranking)
 
 
 def detail_context(service, item, query, back, *, external=False, next_book=None, defer_related=False):
@@ -190,7 +245,9 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
         folder = BrowseTarget.parse(query.target)
         eagle_paths = eagle_folder_paths(service, [folder.reference], scope)
     series = series_navigation(service, item['id'], scope)
+    from .topic_collection_web import topic_cards
     return {'item': item, 'metadata': _metadata(item, search, domain), 'search_url': _browse_url(search),
+            'topic_collections': topic_cards(service, item['id'], query),
             'back': back, 'external': external, 'eagle_paths': eagle_paths,
             'series': series,
             **({} if defer_related else _related(service, item, scope, back, domain, next_book, series))}

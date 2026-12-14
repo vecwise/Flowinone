@@ -57,6 +57,12 @@ def get_collection(key: str, database=None) -> Collection:
             from src.flowinone.web.database import request_database
             database = request_database()
         return SmartCollectionService(database).get(key)
+    if key.startswith('topic-'):
+        from .topic_collections import TopicCollectionService
+        if database is None:
+            from src.flowinone.web.database import request_database
+            database = request_database()
+        return TopicCollectionService(database).get(key)
     if key.startswith('series-'):
         from .series import SeriesService
         if database is None:
@@ -68,7 +74,8 @@ def get_collection(key: str, database=None) -> Collection:
 
 def all_collections(database):
     from .smart_collections import SmartCollectionService
-    return [*COLLECTIONS.values(), *SmartCollectionService(database).list()]
+    from .topic_collections import TopicCollectionService
+    return [*COLLECTIONS.values(), *SmartCollectionService(database).list(), *TopicCollectionService(database).list()]
 
 
 def collection_predicate(key: str, *, sources, eagle_allowed: bool, archive="active", database=None):
@@ -78,6 +85,10 @@ def collection_predicate(key: str, *, sources, eagle_allowed: bool, archive="act
     'resume' does not admit 'resumed'. Folder matches use selected, active
     origins only. Bare 'CV' is intentionally ambiguous and is not a rule.
     """
+    if key.startswith('topic-'):
+        return ('''EXISTS (SELECT 1 FROM catalog_topic_collection_items tm
+            WHERE tm.collection_id=:topic_collection_id AND tm.catalog_item_id=i.id
+              AND tm.matched=1 AND tm.excluded=0)''', {'topic_collection_id': key})
     if key.startswith('series-'):
         return ("i.id IN (SELECT catalog_item_id FROM catalog_series_members WHERE series_id=:series_id)",
                 {'series_id': key})

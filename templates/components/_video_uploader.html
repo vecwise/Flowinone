@@ -1,0 +1,4 @@
+{% set uploader_label = uploader.name or uploader.provider ~ ' 會員 #' ~ uploader.member_id %}
+<a class="video-uploader-chip" data-video-uploader href="{{ uploader.url|ui_href }}"
+   aria-label="同上傳者作品 · {{ uploader_label }}"
+   title="{{ uploader.name ~ ' · ' if uploader.name else '' }}{{ uploader.provider }} 會員 #{{ uploader.member_id }}">上傳者 · {{ uploader_label }}</a>

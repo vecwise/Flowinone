@@ -1,8 +1,8 @@
 {% set cast = video_metadata.cast %}
 <section id="video-cast" class="media-reading-group video-cast" aria-labelledby="video-cast-title">
   <h2 id="video-cast-title">演員</h2>
-  {% if cast['cast'] %}
-  <div class="gallery-tags">{% for actor in cast['cast'] %}<a data-performer="{{ actor.id }}" href="{{ actor.url|ui_href }}">{{ actor.name }}</a>{% endfor %}</div>
+  {% if cast %}
+  <div class="gallery-tags">{% for actor in cast %}<a data-performer="{{ actor.id }}" href="{{ actor.url|ui_href }}">{{ actor.name }}</a>{% endfor %}</div>
   {% else %}
   <p class="media-reading-facts">尚未確認</p>
   {% endif %}
@@ -10,23 +10,14 @@
   {% for message in get_flashed_messages(category_filter=['video-cast-error']) %}<p role="alert">{{ message }}</p>{% endfor %}
   <div class="action-row">
     <a class="action-button" href="{{ video_metadata.cast_toggle_url }}">{{ '完成編輯' if video_metadata.cast_editing else '編輯演員' }}</a>
-    {% if cast.eagle and cast.status %}
-      {% if cast.status == 'complete' %}<span class="media-reading-facts">已更新 Eagle 備註</span>
-      {% elif cast.status in ('failed', 'cancelled') %}
-      <form method="post" action="{{ video_metadata.cast_form_url }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="action-button" type="submit" name="action" value="retry">重試寫回 Eagle</button>
-      </form>
-      {% else %}<span class="media-reading-facts">等待寫回 Eagle</span>{% endif %}
-    {% endif %}
   </div>
   {% if video_metadata.cast_editing %}
   <div class="video-cast-editor">
-    {% if cast['cast'] %}
+    {% if cast %}
     <details>
       <summary>修改或移除已確認演員</summary>
       <p class="media-reading-facts">改名會套用到這位演員的所有作品。移除只影響這部影片。</p>
-      {% for actor in cast['cast'] %}
+      {% for actor in cast %}
       <form method="post" action="{{ video_metadata.cast_form_url }}" class="action-row">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="person_id" value="{{ actor.id }}">
@@ -76,7 +67,7 @@
 {% endif %}
 {% endfor %}
 {% if video_metadata.facts %}
-<details class="media-reading-metadata">
+<details class="media-reading-metadata"{% if video_facts_open %} open{% endif %}>
   <summary>其他作品資料</summary>
   <dl>{% for field in video_metadata.facts %}<dt>{{ field.label }}</dt><dd>{{ field['values']|join('、') }}</dd>{% endfor %}</dl>
 </details>

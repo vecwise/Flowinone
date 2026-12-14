@@ -7,6 +7,7 @@ from werkzeug.datastructures import MultiDict
 from sqlalchemy import text
 from .http import bp, _database
 from .reading import ReadingService
+from .recommendation_activity import visit_token, with_recommendation
 from .query import CatalogQuery
 from .query_params import query_from_params, query_pairs
 from src.flowinone.web.api import ApiInput, api_error, parse_json
@@ -99,6 +100,8 @@ def reading_resume(item_id):
             target = urlsplit(destination)
             action = 'focus_thumbnail' if focus_thumbnail else 'open_viewer'
             destination = urlunsplit(target._replace(query=target.query + f'&{action}=1&resume_scroll=0'))
+        if destination.startswith('/albums/') and (token := visit_token(item_id, context.mode, 'album')):
+            destination = with_recommendation(destination, token)
         return redirect(destination)
     except LookupError as exc:
         abort(404,description=str(exc))
@@ -118,11 +121,11 @@ def album_reader(query, context, *, return_to=None, include_next=True):
             'resume_page':request.args.get('resume_page','')}
 
 
-def media_reader(origin):
+def media_reader(item_id):
     from src.flowinone.web.detail_recommendations import detail_query
-    service=ReadingService(_database());item_id=service.for_origin(*origin)
     if not item_id:
         return None
+    service=ReadingService(_database())
     query=detail_query()
     try:
         item=service.require(item_id,replace(scope(),mode=query.mode))

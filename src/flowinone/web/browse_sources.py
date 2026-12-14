@@ -48,8 +48,8 @@ def source_return_url(value: str, sources: tuple[str, ...]) -> str:
     if not is_ui_url(value):
         value = url_for("catalog.navigator_page")
     target = urlsplit(value)
-    if target.path.startswith(('/albums/', '/watch/')):
-        channel = 'video' if target.path.startswith('/watch/') else 'album'
+    if target.path.startswith(('/albums/', '/watch/', '/video/', '/EAGLE_video/')):
+        channel = 'album' if target.path.startswith('/albums/') else 'video'
         from .ui import safe_browse_return
         back = dict(parse_qsl(target.query)).get('return_to')
         target = urlsplit(safe_browse_return(back) or '')
@@ -101,10 +101,10 @@ def register_browse_sources(app):
 
     @app.context_processor
     def browse_source_context():
-        from .browse_channels import current_channel
+        from .browse_channels import VIDEO_WATCH_ENDPOINTS, current_channel
         from src.flowinone.catalog.channels import CHANNEL_LABELS, MEDIA_CHANNELS
         channel, sources = current_channel(), current_sources()
-        if channel and request.endpoint != 'catalog.navigator_page':
+        if request.endpoint in VIDEO_WATCH_ENDPOINTS or (channel and request.endpoint != 'catalog.navigator_page'):
             from .detail_recommendations import detail_query
             sources = detail_query().sources
         return {"browse_source_options": SOURCE_OPTIONS, "browse_selected_sources": sources,

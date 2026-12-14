@@ -57,6 +57,17 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     album_route = page.select_one('[data-route-endpoint="catalog.album_page"]')
     assert album_route.select_one('.route-guide-template code').get_text() == 'album_detail.html'
     assert '缺少樣本' in album_route.get_text()
+    video_route = page.select_one('[data-route-endpoint="catalog.video_watch"]')
+    assert video_route.find_parent("section")["id"] == "routes-detail"
+    assert video_route.select_one('h3').get_text() == '影片播放'
+    assert video_route.select_one('.route-guide-template code').get_text() == 'video_watch.html'
+    assert '缺少樣本' in video_route.get_text()
+    assert video_route.select_one("a")["href"] == "/navigator/?channel=video"
+    credits_route = page.select_one('[data-route-endpoint="catalog.album_credit_review"]')
+    assert credits_route.find_parent("section")["id"] == "routes-manage"
+    assert credits_route.select_one('h3').get_text() == '圖集署名待確認'
+    assert credits_route.select_one('.route-guide-template code').get_text() == 'manage.html'
+    assert client.get(credits_route.select_one("a")["href"]).status_code == 200
     assert page.select_one("#routes-compare") is None
     assert page.select_one('.app-settings a[aria-current="page"]')["href"] == "/route-guide/"
     assert page.select_one('main form[method="post"]') is None
@@ -65,9 +76,11 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     assert page.select_one('[data-route-endpoint="debug.debug_print"] a')["href"] == "/debug/"
     assert client.get("/debug/").status_code == 404
     represented = {row["data-route-endpoint"] for row in page.select("[data-route-endpoint]")}
-    non_pages = {"static", "media.serve_image_by_full_path", "media.serve_video_by_full_path",
+    non_pages = {"static", "ready", "media.serve_thumbnail_by_full_path",
+                 "media.serve_image_by_full_path", "media.serve_video_by_full_path",
                  "resource_library.resource_asset", "catalog.catalog_video_playback",
                  "catalog.catalog_image_content", "media.browse_media_content"}
+    assert not (non_pages & represented)
     html_endpoints = {rule.endpoint for rule in app.url_map.iter_rules()
                       if "GET" in rule.methods and not rule.rule.startswith("/api/")
                       and rule.endpoint not in non_pages}
@@ -119,6 +132,38 @@ def test_examples_preserve_local_source_and_encoded_paths_and_existing_resource(
     assert target("catalog.navigator_saved_view").path == f'/navigator/views/{saved["id"]}/'
     for row in page.select('[data-route-method="POST"]'):
         assert row.select_one("a")["href"] == "/library/sources/#local-maintenance"
+
+
+def test_new_guide_links_keep_ui_and_video_example_respects_mode_and_sources(guide):
+    _, client, database, _ = guide
+    sync = CatalogSyncService(database)
+    with database.write_transaction() as conn:
+        for key, source, mode in (("local-h", "local", "h"), ("local-non-h", "local", "non-h"),
+                                  ("bookmark-h", "bookmarks", "h")):
+            item_id = sync._upsert(
+                conn, identity_key=key, source_kind=source, source_key=key, item_type="video",
+                title=key, detail_uri=f"/video/{key}.mp4",
+                metadata={"browse_mode": mode, "folder_path": "hin" if mode == "h" else "Non-H"},
+            )
+            if key == "local-h":
+                expected = item_id
+    client.set_cookie("flowinone_browse_mode", "h")
+    client.set_cookie("flowinone_media_scope", "non-h")
+    client.set_cookie("flowinone_browse_sources", "local")
+
+    page = BeautifulSoup(client.get("/route-guide/?ui=workbench").data, "html.parser")
+    row = page.select_one('[data-route-endpoint="catalog.video_watch"]')
+    assert "可測試" in row.get_text()
+    href = row.select_one("a")["href"]
+    target = urlsplit(href)
+    assert target.path == f"/watch/{expected}/"
+    assert parse_qs(target.query) == {"mode": ["h"], "ui": ["workbench"]}
+    response = client.get(href)
+    assert response.status_code == 200
+    watch = BeautifulSoup(response.data, "html.parser")
+    assert watch.select_one("main[data-video-watch]")["data-video-watch"] == expected
+    credits = page.select_one('[data-route-endpoint="catalog.album_credit_review"] a')
+    assert credits["href"] == "/library/album-credit-review/?ui=workbench"
 
 
 def test_eagle_metadata_provides_real_folder_ids_without_loading_galleries(guide, monkeypatch):

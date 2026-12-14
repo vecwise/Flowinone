@@ -144,6 +144,8 @@ class ModeService:
     @classmethod
     def expression(cls, conn):
         """Compile the write-time classification for Catalog item alias i."""
+        from src.flowinone.bookmarks.auto_tags import AUTO_TAG_SOURCE
+
         alias = 'i'
         rules, params = cls._load_rules(conn), {'bookmark_h_folder': BOOKMARK_H_FOLDER}
         folders = cls.eagle_folders(conn)
@@ -154,7 +156,8 @@ class ModeService:
             params[f'mode_{mode}_folder'] = (r'(?i)(?:^|[/\\])\s*(?:' + '|'.join(re.escape(v) for v in group['folders']) + r')\s*(?:[/\\]|$)') if group['folders'] else r'(?!)'
             params[f'mode_{mode}_eagle_folders'] = json.dumps(cls.eagle_folder_ids(folders, group['folders']))
             tags = f'''EXISTS(SELECT 1 FROM catalog_item_tags mt JOIN catalog_tags mtag ON mtag.id=mt.tag_id
-                WHERE mt.catalog_item_id={alias}.id AND mtag.normalized_name IN (SELECT value FROM json_each(:mode_{mode}_tags)))'''
+                WHERE mt.catalog_item_id={alias}.id AND mt.source!='{AUTO_TAG_SOURCE}'
+                AND mtag.normalized_name IN (SELECT value FROM json_each(:mode_{mode}_tags)))'''
             # Only the hostname component matches; paths and lookalike domains cannot qualify.
             domain = "flowinone_mode_hostname(mo.original_url)"
             origins = f'''EXISTS(SELECT 1 FROM catalog_origins mo WHERE mo.catalog_item_id={alias}.id AND mo.stale=0 AND (

@@ -211,6 +211,88 @@ def test_gallery_missing_cover_is_generated_by_worker(covers, monkeypatch, tmp_p
     assert client.get(url).mimetype == 'image/webp'
 
 
+def test_eagle_album_prefers_native_cover_then_cache_then_small_original(covers, monkeypatch, tmp_path):
+    from src.flowinone.catalog.media_thumbnails import generated_image_cover, image_fingerprint
+    from src.flowinone.catalog.presentation import _card_thumbnail
+    from src.flowinone.resource_library.jobs import JobQueue
+
+    app, _, (original, sidecar) = covers
+    monkeypatch.setenv('FLOWINONE_DATA_DIR', str(tmp_path / 'data'))
+    reference = _build_thumbnail_route(original)
+    origin = {'source_kind': 'eagle'}
+    urls = [_card_thumbnail({'item_type': kind, 'thumbnail_ref': reference}, origin, {}, album_reading=reading)
+            for kind, reading in [('album', False), ('image', True)]]
+    assert urls == [reference + '?fallback=album'] * 2
+    client = app.test_client()
+
+    Image.new('RGB', (1600, 900), 'red').save(original)
+    # Trailing data leaves the JPEG dimensions intact and hits the byte limit exactly.
+    original.write_bytes(original.read_bytes().ljust(256 * 1024, b'\0'))
+    generated = generated_image_cover(original, image_fingerprint(original))
+    generated.parent.mkdir(parents=True)
+    Image.new('RGB', (120, 96), 'green').save(generated)
+    Image.new('RGB', (120, 96), 'blue').save(sidecar, format='WEBP')
+    assert client.get(urls[0]).mimetype == 'image/webp'
+    assert client.get(urls[0]).data == sidecar.read_bytes()
+
+    sidecar.write_bytes(b'corrupt thumbnail')
+    response = client.get(urls[1])
+    assert response.mimetype == 'image/webp'
+    assert response.data == generated.read_bytes()
+
+    generated.unlink()
+    response = client.get(urls[0])
+    assert response.mimetype == 'image/jpeg'
+    assert response.data == original.read_bytes()
+    assert response.cache_control.max_age == 0
+    db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    queue = JobQueue(db)
+    assert not queue.list_active('catalog_image_thumbnail')
+
+    original.write_bytes(b'corrupt original')
+    response = client.get(urls[0])
+    assert response.mimetype == 'image/svg+xml'
+    assert response.headers['Server-Timing'] == 'album-thumbnail-pending'
+    job, = queue.list_active('catalog_image_thumbnail')
+    assert queue.fail(job['id'], 'unreadable image') == 'retry'
+    assert queue.fail(job['id'], 'unreadable image') == 'failed'
+    assert 'Server-Timing' not in client.head(urls[0]).headers
+    assert not queue.list_active('catalog_image_thumbnail')
+
+
+@pytest.mark.parametrize(('dimensions', 'minimum_bytes'), [((900, 1601), 0), ((900, 1200), 256 * 1024 + 1)])
+def test_eagle_album_queues_original_above_either_limit(covers, monkeypatch, tmp_path, dimensions, minimum_bytes):
+    from src.flowinone.resource_library.jobs import JobQueue
+    from src.flowinone.resource_library.worker import ResourceWorker
+
+    app, _, (original, sidecar) = covers
+    monkeypatch.setenv('FLOWINONE_DATA_DIR', str(tmp_path / 'data'))
+    sidecar.unlink()
+    Image.new('RGB', dimensions, 'red').save(original)
+    if minimum_bytes:
+        original.write_bytes(original.read_bytes().ljust(minimum_bytes, b'\0'))
+    else:
+        assert original.stat().st_size < 256 * 1024
+
+    client = app.test_client()
+    url = _build_thumbnail_route(original) + '?fallback=album'
+    for method in (client.get, client.head):
+        response = method(url)
+        assert response.mimetype == 'image/svg+xml'
+        assert response.cache_control.max_age == 0
+        assert response.cache_control.no_store
+        assert response.headers['Server-Timing'] == 'album-thumbnail-pending'
+    db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    queue = JobQueue(db)
+    assert len(queue.list_active('catalog_image_thumbnail')) == 1
+    assert ResourceWorker(db).run_until_idle() == 1
+    response = client.get(url)
+    assert response.mimetype == 'image/webp'
+    assert 'Server-Timing' not in response.headers
+    assert len(response.data) < original.stat().st_size
+    assert not queue.list_active('catalog_image_thumbnail')
+
+
 def test_cover_route_uses_video_poster_and_ignores_out_of_root_symlinks(covers, tmp_path):
     app, (original, thumbnail), _ = covers
     client = app.test_client()
@@ -228,3 +310,107 @@ def test_cover_route_uses_video_poster_and_ignores_out_of_root_symlinks(covers, 
     assert client.get(cover).data == poster.read_bytes()
     poster.unlink()
     assert client.get(cover).mimetype == "image/svg+xml"
+
+
+def test_eagle_folder_covers_respect_custom_cover_visibility_and_descendants(covers, monkeypatch, tmp_path):
+    app, _, _ = covers
+    eagle = tmp_path / 'Eagle.library'
+    folders = [
+        {'id': 'parent', 'name': 'Parent', 'children': [{'id': 'child', 'name': 'Child'}]},
+        {'id': 'manual', 'name': 'Manual', 'coverId': 'preferred'},
+        {'id': 'empty', 'name': 'Empty'},
+        {'id': 'broken', 'name': 'Broken', 'coverId': 'missing'},
+    ]
+    monkeypatch.setattr(eagle_integration, '_get_eagle_library_info', lambda: {
+        'status': 'success', 'data': {'id': 'fixture-library', 'path': str(eagle), 'folders': folders},
+    })
+    monkeypatch.setattr('src.flowinone.catalog.folders.get_eagle_catalog_folders', eagle_integration.get_eagle_catalog_folders)
+    requests = []
+
+    def list_items(**kwargs):
+        requests.append(kwargs)
+        return {'status': 'success', 'data': []}
+
+    monkeypatch.setattr(eagle_integration.EG, 'EAGLE_list_items', list_items)
+    database = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    sync = CatalogSyncService(database)
+    assets = {}
+    with database.write_transaction() as conn:
+        for key, title, folder in [('child-cover', '01', 'child'), ('preferred', '02', 'manual'),
+                                   ('auto', '01', 'manual'), ('missing', '01', 'broken'),
+                                   ('recovery', '02', 'broken')]:
+            path = eagle / 'images' / f'{key}.info' / f'{title} %20 #+.jpg'
+            poster = _photo(path) if key != 'missing' else None
+            item_id = sync._upsert(conn, identity_key=key, source_kind='eagle', source_key=key,
+                                  title=title, item_type='image', metadata={'folders': [folder]},
+                                  thumbnail_ref=_build_thumbnail_route(path), detail_uri=f'/EAGLE_image/{key}/')
+            assets[key] = (item_id, poster)
+
+    client = app.test_client()
+
+    def assert_cover(page, title, key):
+        thumbnail = _card(page, title).select_one('.gallery-card-media img')['src']
+        if key is None:
+            assert thumbnail == '/static/collection_non_h.svg'
+        else:
+            assert thumbnail.endswith('?fallback=album'), (title, thumbnail)
+            assert client.get(thumbnail).data == assets[key][1].read_bytes()
+
+    page = client.get('/EAGLE_folders/?mode=non-h')
+    assert page.status_code == 200
+    assert not requests
+    for folder, key in [('Parent', 'child-cover'), ('Manual', 'preferred'), ('Broken', 'recovery'), ('Empty', None)]:
+        assert_cover(page, folder, key)
+    assert_cover(client.get('/EAGLE_folder/parent/?mode=non-h'), 'Child', 'child-cover')
+    assert len(requests) == 1
+
+    CatalogService(database).record_event(assets['preferred'][0], 'hide')
+    assert_cover(client.get('/EAGLE_folders/?mode=non-h'), 'Manual', 'auto')
+    monkeypatch.setattr(eagle_integration.EG, 'EAGLE_get_smart_folders', lambda: {
+        'status': 'success', 'data': [{'id': 'smart', 'name': 'Smart'}],
+    })
+    monkeypatch.setattr(eagle_integration.EG, 'EAGLE_get_smart_folder_items', lambda *_, **__: {
+        'status': 'success', 'data': [{'id': key, 'name': f'{title} %20 #+', 'ext': 'jpg'}
+                                     for key, title in [('preferred', '02'), ('auto', '01')]],
+    })
+    assert_cover(client.get('/EAGLE_smart_folders/?mode=non-h'), 'Smart', 'auto')
+
+
+def test_media_thumbnail_routes_keep_literal_percent_and_serve_native_poster_for_shortcuts(covers):
+    app, (original, _), _ = covers
+    encoded_path = original.with_name('literal %20 #+ music.jpg')
+    _photo(encoded_path)
+    client = app.test_client()
+    assert client.get(_build_file_route(encoded_path, 'external')).data == encoded_path.read_bytes()
+
+    shortcut = original.with_name('shortcut.url')
+    shortcut.write_text('[InternetShortcut]\nURL=https://example.test/', encoding='utf-8')
+    url = _build_thumbnail_route(shortcut, fallback_to_original=False)
+    assert client.get(url).mimetype == 'image/svg+xml'
+    poster = shortcut.with_name('shortcut_thumbnail.png')
+    Image.new('RGB', (40, 30), 'orange').save(poster, format='WEBP')
+    response = client.get(url)
+    assert response.mimetype == 'image/webp'
+    assert response.data == poster.read_bytes()
+
+
+def test_local_thumbnail_resolves_moved_library_from_indexed_relative_path(covers, tmp_path):
+    from sqlalchemy import text
+
+    app, (original, thumbnail), _ = covers
+    db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    old = tmp_path / 'old library' / original.name
+    with db.engine.begin() as conn:
+        conn.execute(text("UPDATE catalog_items SET thumbnail_ref=:ref WHERE title='Cover local'"),
+                     {'ref': _build_file_route(old, 'external')})
+
+    client = app.test_client()
+    page = client.get('/navigator/?q=Cover&source=local&scope=all')
+    url = _card(page, 'Cover local').select_one('.gallery-card-media img')['src']
+    assert client.get(url).data == thumbnail.read_bytes()
+    original.unlink()
+    thumbnail.unlink()
+    page = client.get('/navigator/?q=Cover&source=local&scope=all')
+    url = _card(page, 'Cover local').select_one('.gallery-card-media img')['src']
+    response = client.get(url)
+    assert response.status_code == 200 and response.mimetype == 'image/svg+xml'

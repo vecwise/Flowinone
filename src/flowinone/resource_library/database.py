@@ -209,6 +209,7 @@ class ResourceDatabase:
         from src.flowinone.ordering import natural_sort_key
         from src.flowinone.catalog.modes import mode_hostname
         from src.flowinone.catalog.site_domains import site_domain_from_url
+        from src.flowinone.catalog.recommendation_tag_roles import tag_names_site
         dbapi_connection.create_function("flowinone_natural_key", 1, natural_sort_key, deterministic=True)
         from src.flowinone.catalog.aliases import normalized
         from src.flowinone.catalog.search import label_matches
@@ -216,6 +217,7 @@ class ResourceDatabase:
         dbapi_connection.create_function('flowinone_search_label', 2, label_matches, deterministic=True)
         dbapi_connection.create_function('flowinone_mode_hostname', 1, mode_hostname, deterministic=True)
         dbapi_connection.create_function('flowinone_site_domain', 1, site_domain_from_url, deterministic=True)
+        dbapi_connection.create_function('flowinone_tag_names_site', 2, tag_names_site, deterministic=True)
         from src.flowinone.catalog.preferences import similarity_score
         dbapi_connection.create_function('flowinone_preference_score', 4, similarity_score, deterministic=True)
         cursor = dbapi_connection.cursor()

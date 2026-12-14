@@ -84,9 +84,19 @@
     const label = silent ? '取消靜音' : '靜音';
     volume.value = silent ? 0 : video.volume;
     mute.setAttribute('aria-label', label);
-    mute.title = label;
+    mute.title = `${label} (M)`;
     mute.querySelector('[data-sound-icon]').toggleAttribute('hidden', silent);
     mute.querySelector('[data-muted-icon]').toggleAttribute('hidden', !silent);
+  }
+
+  function toggleMute() {
+    if (video.volume === 0) {
+      video.volume = lastAudibleVolume;
+      video.muted = false;
+    } else {
+      video.muted = !video.muted;
+    }
+    syncVolume();
   }
 
   function setVolume(value) {
@@ -175,15 +185,19 @@
     seekFeedback.textContent = '';
   }
 
+  function displaySeekFeedback(label, forward) {
+    seekFeedback.dataset.direction = forward ? 'forward' : 'backward';
+    seekFeedback.textContent = label;
+    clearTimeout(seekFeedbackTimer);
+    seekFeedbackTimer = setTimeout(clearSeekFeedback, 800);
+  }
+
   function showSeekFeedback(delta) {
     if (!delta) return;
     seekTotal = Math.sign(seekTotal) === Math.sign(delta) ? seekTotal + delta : delta;
     const forward = seekTotal > 0;
     const seconds = Number(Math.abs(seekTotal).toFixed(1)) || '<0.1';
-    seekFeedback.dataset.direction = forward ? 'forward' : 'backward';
-    seekFeedback.textContent = `${forward ? '+' : '−'}${seconds} 秒`;
-    clearTimeout(seekFeedbackTimer);
-    seekFeedbackTimer = setTimeout(clearSeekFeedback, 800);
+    displaySeekFeedback(`${forward ? '+' : '−'}${seconds} 秒`, forward);
   }
 
   slider.addEventListener('pointermove', (event) => {
@@ -214,28 +228,34 @@
   });
   const seekSteps = { arrowleft: -5, arrowright: 5, j: -10, l: 10 };
   const timelineSteps = { pagedown: -30, pageup: 30, home: -Infinity, end: Infinity };
-  const physicalShortcuts = { KeyJ: 'j', KeyK: 'k', KeyL: 'l' };
+  const physicalShortcuts = { KeyF: 'f', KeyJ: 'j', KeyK: 'k', KeyL: 'l', KeyM: 'm', Space: ' ' };
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
     const { target } = event;
     if (!(target instanceof Element) || target.isContentEditable) return;
     if (!stage.contains(target) && target.closest('input, textarea, select, [role="textbox"]')) return;
-    // Input methods can replace the key label. Use the physical J/K/L keys outside text fields.
+    // Input methods can replace the key label. Fall back to the physical shortcut outside text fields.
     const physicalKey = physicalShortcuts[event.code];
     if (event.isComposing && !physicalKey) return;
     const label = event.key.toLowerCase();
     const key = physicalKey && (event.isComposing || !/^[a-z]$/.test(label)) ? physicalKey : label;
     const onTimeline = target === slider;
-    if (onTimeline && key === 'escape') {
+    if (onTimeline && key === 'escape' && !tooltip.hidden && !document.fullscreenElement) {
+      event.preventDefault();
       keyboard = false;
       hide();
       return;
     }
     if (key === 'k' || (key === ' ' && !event.shiftKey)) {
-      showControls();
-      if (key === ' ' && target.closest('button, summary, [role="button"]')) return;
       event.preventDefault();
+      showControls();
       if (!event.repeat) togglePlay();
+      return;
+    }
+    if (key === 'm') {
+      event.preventDefault();
+      showControls();
+      if (!event.repeat) toggleMute();
       return;
     }
     if (key === 'f' && !fullscreen.hidden) {
@@ -259,15 +279,20 @@
       return;
     }
     if (slider.disabled) return;
+    const percent = /^[0-9]$/.test(key) ? Number(key) * 10 : null;
     const shortcut = seekSteps[key];
     const step = shortcut ?? (onTimeline ? timelineSteps[key] : undefined);
-    if (typeof step !== 'number') return;
+    if (percent === null && typeof step !== 'number') return;
     event.preventDefault();
     showControls();
     const start = video.currentTime;
-    const destination = Math.max(0, Math.min(video.duration, start + step));
+    const destination = percent === null ? Math.max(0, Math.min(video.duration, start + step))
+      : video.duration * percent / 100;
     video.currentTime = destination;
-    if (shortcut !== undefined) showSeekFeedback(destination - start);
+    if (percent !== null) {
+      seekTotal = 0;
+      displaySeekFeedback(`${percent}% · ${clock(destination)}`, destination >= start);
+    } else if (shortcut !== undefined) showSeekFeedback(destination - start);
     else clearSeekFeedback();
     sync();
     if (onTimeline) {
@@ -281,15 +306,7 @@
     stage.focus({preventScroll: true});
     togglePlay();
   });
-  mute.addEventListener('click', () => {
-    if (video.volume === 0) {
-      video.volume = lastAudibleVolume;
-      video.muted = false;
-    } else {
-      video.muted = !video.muted;
-    }
-    syncVolume();
-  });
+  mute.addEventListener('click', toggleMute);
   volume.addEventListener('input', () => setVolume(volume.valueAsNumber));
   ['pointermove', 'pointerdown', 'pointerup', 'focusin', 'focusout'].forEach((name) => {
     stage.addEventListener(name, showControls);

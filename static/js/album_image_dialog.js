@@ -17,6 +17,7 @@
   const start = reader?.querySelector('[data-album-start]');
   const resume = reader?.querySelector('[data-album-resume]');
   const config = reader && JSON.parse(reader.dataset.albumReader);
+  const viewport = createImageViewport({root: dialog, move, shortcutsEnabled: () => dialog.open});
   const images = new Map();
   let savedId = config?.progress?.member_id;
   let displayedImage;
@@ -123,6 +124,7 @@
     if (!displayedImage) frame.prepend(picture);
     displayedImage = picture;
     displayedId = id;
+    viewport.setImage(picture);
     updateControls();
     message('');
     preloadNeighbors();
@@ -206,6 +208,7 @@
 
   close.addEventListener('click', () => dialog.close());
   seeRelated.addEventListener('click', () => dialog.close('related'));
+  dialog.querySelector('[data-album-image-collections]')?.addEventListener('click', () => dialog.close('collections'));
   document.addEventListener('flowinone:fragment-loaded', event => {
     if (event.detail === related) updateContinuation();
   });
@@ -214,11 +217,13 @@
     requestId++;
     displayedImage?.remove();
     displayedImage = displayedId = currentId = null;
+    viewport.setImage(null);
     images.clear();
     message('');
-    if (dialog.returnValue === 'related') {
-      relatedHeading.scrollIntoView({block: 'start'});
-      relatedHeading.focus({preventScroll: true});
+    if (dialog.returnValue === 'related' || dialog.returnValue === 'collections') {
+      const destination = dialog.returnValue === 'related' ? relatedHeading : document.getElementById('topic-collections-heading');
+      destination.scrollIntoView({block: 'start'});
+      destination.focus({preventScroll: true});
       return;
     }
     const button = lastId && imageButton(lastId);
@@ -235,11 +240,6 @@
   for (const button of steps) {
     button.addEventListener('click', () => move(Number(button.dataset.albumImageStep)));
   }
-  dialog.addEventListener('keydown', event => {
-    if (event.ctrlKey || event.metaKey || event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-    event.preventDefault();
-    move(event.key === 'ArrowLeft' ? -1 : 1);
-  });
 
   document.addEventListener('DOMContentLoaded', () => {
     const url = new URL(window.location.href);

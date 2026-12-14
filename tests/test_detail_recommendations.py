@@ -85,7 +85,7 @@ def recommendations(page):
     return soup, {card["data-related-item"]: card for card in soup.select("[data-related-item]")}
 
 
-@pytest.mark.parametrize("path", ["/image/anchor.jpg", "/video/anchor.mp4", "/EAGLE_image/anchor/", "/EAGLE_video/anchor/", "resource"])
+@pytest.mark.parametrize("path", ["/image/anchor.jpg", "/EAGLE_image/anchor/", "resource"])
 @pytest.mark.parametrize("rebuilt", [False, True])
 def test_all_readers_match_preview_candidates_and_reasons(readers, path, rebuilt):
     client, db, anchor, resource, ids, filters = readers
@@ -160,7 +160,12 @@ def test_media_reader_places_one_subject_before_metadata_and_recommendations(rea
     assert len(soup.select(".media-reading-stage img, .media-reading-stage video")) == 1
     assert len(soup.select("main h1")) == 1
     assert soup.select_one(".side-rail") is None
-    assert soup.select_one(".media-reading-group a")
+    if kind == "video":
+        assert soup.select_one(".video-reading-tags a")
+        assert page.data.index(b'video-reading-header') < page.data.index(b'media-reading-stage')
+        assert "播放後會自動保存時間" not in soup.get_text()
+    else:
+        assert soup.select_one(".media-reading-group a")
     assert page.data.index(b'media-reading-stage') < page.data.index(b'media-reading-info') < page.data.index(b'id="related"')
     assert soup.select_one("video[autoplay]") is None
 

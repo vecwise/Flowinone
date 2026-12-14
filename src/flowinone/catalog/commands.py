@@ -16,6 +16,35 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-refresh-topic-collections')
+    def catalog_refresh_topic_collections():
+        """Build the evidence-based Collections from locally indexed metadata."""
+        from .topic_collections import TopicCollectionService
+
+        service = TopicCollectionService(_database())
+        service.refresh()
+        for entry in service.list():
+            count = sum(row['matched'] and not row['excluded'] for row in service.records(entry.key))
+            click.echo(f'{entry.label}  {count}')
+
+    @app.cli.command('catalog-compare-recommendations')
+    @click.option('--samples', default=40, type=click.IntRange(1, 200), show_default=True)
+    @click.option('--seed', default=41, type=int, show_default=True)
+    @click.option('--review-sheet', type=click.Path(path_type=Path, dir_okay=False))
+    @click.option('--judgments', type=click.Path(path_type=Path, exists=True, dir_okay=False))
+    def catalog_compare_recommendations(samples, seed, review_sheet, judgments):
+        """Compare each ranker's first four cards; optionally export a blind review sheet."""
+        import json
+        from .recommendation_evaluation import compare_top_four
+
+        try:
+            with app.test_request_context():
+                report = compare_top_four(_database(), samples=samples, seed=seed,
+                                          review_sheet=review_sheet, judgments=judgments)
+        except (KeyError, OSError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(json.dumps(report, ensure_ascii=False, indent=2))
+
     @app.cli.command('catalog-album-credit-scan')
     def catalog_album_credit_scan():
         """Scan Eagle folder notes into the album credit review queue."""

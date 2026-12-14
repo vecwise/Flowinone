@@ -7,15 +7,79 @@ import subprocess
 from threading import Thread
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
+from PIL import Image
 import pytest
+from sqlalchemy import text
 from werkzeug.serving import make_server
 from playwright.sync_api import sync_playwright,expect
+from src.file_handler.paths import _build_thumbnail_route
 from src.flowinone.catalog.albums import album_source_key
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.classification import ClassificationService
 from src.flowinone.catalog.query_params import query_pairs
+from src.flowinone.resource_library.worker import ResourceWorker
 from test_eagle_albums import albums
 from test_reading_progress import book_data
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
+def test_album_large_thumbnails_update_in_place_after_background_worker(albums, tmp_path, monkeypatch, width, ui):
+    app, _, db, _, _, book, pages = book_data(albums)
+    ready_id, pending_id, appended_id = [pages[i]['id'] for i in (0, 1, 12)]
+    monkeypatch.setenv('FLOWINONE_DATA_DIR', str(tmp_path / 'data'))
+    app.config['FLOWINONE_MEDIA_ROOTS'] = [str(tmp_path)]
+    with db.write_transaction() as conn:
+        for item_id, filename in [(ready_id, 'ready'), (pending_id, 'pending'), (appended_id, 'appended')]:
+            original = tmp_path / f'{filename}.jpg'
+            Image.new('RGB', (900, 1800), 'teal').save(original)
+            if filename == 'ready':
+                Image.new('RGB', (320, 480), 'navy').save(tmp_path / 'ready_thumbnail.png')
+            conn.execute(text('UPDATE catalog_items SET thumbnail_ref=:ref WHERE id=:id'),
+                         {'ref': _build_thumbnail_route(original), 'id': item_id})
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            requests = []
+            page.on('request', lambda request: requests.append((request.method, urlsplit(request.url).path)))
+            page.goto(f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit=12&shape=auto')
+            ready, pending, appended = [page.locator(f'#item-{item} .gallery-card-media img')
+                                        for item in (ready_id, pending_id, appended_id)]
+            expect(ready).to_have_js_property('naturalWidth', 320)
+            ready_src = ready.get_attribute('src')
+            original_node = pending.element_handle()
+            pending.evaluate('(image) => image.decode()')
+            assert pending.get_attribute('src').endswith('?fallback=album')
+            page.locator('[data-browse-next]').click()
+            appended.scroll_into_view_if_needed()
+            appended.evaluate('(image) => image.decode()')
+            page.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+            placeholder = pending.bounding_box()
+            scroll = page.evaluate('scrollY')
+            anchor_top = appended.bounding_box()['y']
+            assert scroll > 0
+            assert ResourceWorker(db).run_until_idle() == 2
+
+            for updated in (pending, appended):
+                expect(updated).to_have_js_property('naturalHeight', 640, timeout=15000)
+                expect(updated).to_have_attribute('src', re.compile(r'[?&]thumbnail_version='))
+            assert original_node.evaluate('(image) => image.isConnected && image.naturalHeight === 640')
+            for axis in ('width', 'height'):
+                assert pending.bounding_box()[axis] == pytest.approx(placeholder[axis], abs=1)
+            assert page.evaluate('scrollY') == pytest.approx(scroll, abs=1)
+            assert appended.bounding_box()['y'] == pytest.approx(anchor_top, abs=1)
+            expect(ready).to_have_attribute('src', ready_src)
+            assert [method for method, path in requests if path.endswith('/ready.jpg')] == ['GET']
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+        server.server_close()
 
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
@@ -67,7 +131,50 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
             opener.press('Enter')
             viewer = page.get_by_role('dialog', name='圖集圖片')
             expect(viewer.locator('[data-album-image-position]')).to_have_text('第 1／100 張')
+            stage = viewer.locator('[data-image-stage]')
+            picture = stage.locator('img')
+            scale = viewer.locator('[data-image-fit]')
+            zoom_in = viewer.get_by_role('button', name='放大', exact=True)
+            zoom_in.click()
+            expect(scale).to_have_text('150% · 重設')
+            page.keyboard.press('=')
+            expect(scale).to_have_text('200% · 重設')
+            page.keyboard.press('-')
+            expect(scale).to_have_text('150% · 重設')
+            bounds = stage.bounding_box()
+            x, y = bounds['x'] + bounds['width'] / 2, bounds['y'] + bounds['height'] / 2
+            scroll_top = stage.evaluate('(el) => el.scrollTop')
+            page.mouse.move(x, y)
+            page.mouse.down()
+            page.mouse.move(x, y - 80, steps=4)
+            page.mouse.up()
+            assert stage.evaluate('(el) => el.scrollTop') > scroll_top
+            expect(scale).to_have_text('150% · 重設')
+            if review:
+                page.screenshot(path=str(Path(review) / f'album-zoom-{width}.png'))
+            page.keyboard.press('0')
+            expect(scale).to_have_text('適合視窗')
+            assert stage.evaluate('(el) => el.scrollTop === 0')
+            zoom_in.focus()
+            for _ in range(6):
+                page.keyboard.press('+')
+            expect(scale).to_have_text('400% · 重設')
+            expect(zoom_in).to_be_disabled()
+            page.keyboard.press('-')
+            expect(scale).to_have_text('350% · 重設')
+            scale.click()
+            picture.click()
+            expect(scale).to_have_text('200% · 重設')
+            picture.click()
+            expect(scale).to_have_text('適合視窗')
+            picture.click()
             page.keyboard.press('Escape')
+            expect(opener).to_be_focused()
+            expect(opener).to_be_in_viewport()
+            opener.press('Enter')
+            expect(viewer.locator('[data-album-image-position]')).to_have_text('第 1／100 張')
+            expect(scale).to_have_text('適合視窗')
+            viewer.get_by_role('button', name='關閉').click()
             expect(opener).to_be_focused()
 
             page.locator('[data-browse-next]').click()
@@ -134,12 +241,18 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
             original = viewer.locator('img')
             expect(original).to_have_attribute('src', re.compile(first))
             expect(viewer.get_by_role('button', name='上一張')).to_be_disabled()
-            viewer.get_by_role('button', name='下一張').click()
+            scale = viewer.locator('[data-image-fit]')
+            page.keyboard.press('+')
+            expect(scale).to_have_text('150% · 重設')
+            page.keyboard.press('ArrowRight')
             expect(original).to_have_attribute('src', re.compile(first))
             expect(position).to_have_text('第 1／100 張')
+            expect(scale).to_have_text('150% · 重設')
             deliver(pending[0])
             expect(position).to_have_text('第 2／100 張')
             expect(original).to_have_attribute('src', re.compile(second))
+            expect(scale).to_have_text('適合視窗')
+            assert viewer.locator('[data-image-stage]').evaluate('(el) => el.scrollLeft === 0 && el.scrollTop === 0')
             assert requests.count(second) == 1
             page.keyboard.press('Escape')
             second_cover = page.locator(f'#item-{second} button.gallery-card-media')

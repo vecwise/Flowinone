@@ -1,7 +1,7 @@
     {% macro cards(items, grouped=false) %}
     <ul class="album-related-grid">
       {% for book in items %}
-      <li><a href="{{ book.album_detail_uri|ui_href }}" class="album-recommendation" data-related-album="{{ book.id }}">
+      <li><a href="{{ book.album_detail_uri|ui_href }}" class="album-recommendation" data-related-album="{{ book.id }}"{% if book.recommendation_token %} data-recommendation-token="{{ book.recommendation_token }}"{% endif %}>
         <span class="album-recommendation-cover">
           {% if book.thumbnail_ref and not book.thumbnail_is_fallback %}
           <img src="{{ book.thumbnail_ref }}" alt="" width="300" height="400" loading="lazy" decoding="async">

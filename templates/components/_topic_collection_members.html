@@ -1,0 +1,29 @@
+<section class="resource-surface smart-collections" aria-labelledby="topic-members-heading">
+  <div class="smart-heading">
+    <div><h2 id="topic-members-heading">{{ topic_collection.label }}</h2><p>{{ topic_collection.description }}。手動排除會保留到下次更新。</p></div>
+    <a class="action-button" href="{{ topic_url|ui_href }}">開啟 Collection</a>
+  </div>
+  {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
+  {% if topic_members %}
+  <table class="smart-collection-table">
+    <thead><tr><th scope="col">作品</th><th scope="col">收錄狀態</th><th scope="col">操作</th></tr></thead>
+    <tbody>
+      {% for item in topic_members %}
+      <tr data-topic-member="{{ item.id }}">
+        <th scope="row">{{ item.title }}</th>
+        <td>{{ '已手動排除' if item.excluded else '已收錄' }}</td>
+        <td>
+          <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="item_id" value="{{ item.id }}">
+            <button class="action-button" type="submit" name="action" value="{{ 'restore' if item.excluded else 'exclude' }}"
+                    aria-label="{{ ('取消排除 ' if item.excluded else '排除 ') ~ item.title }}">{{ '取消排除' if item.excluded else '排除' }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p>目前沒有符合規則的作品。</p>{% endif %}
+  <p><a href="{{ url_for('catalog.collection_settings') }}">返回集合管理</a></p>
+</section>

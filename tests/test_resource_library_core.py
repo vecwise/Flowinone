@@ -192,12 +192,46 @@ def test_file_import_refreshes_resource_catalog(resource_service, tmp_path):
     bookmarks = tmp_path / "bookmarks.html"
     bookmarks.write_text(
         '<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>'
-        '<DT><A HREF="https://example.com/imported">Imported</A></DL><p>',
+        '<DT><A HREF="https://calendar.google.com/calendar/">Imported</A></DL><p>',
         encoding="utf-8",
     )
     assert resource_service.import_file(bookmarks, format_hint="html", enqueue=False).created == 1
     query = CatalogQuery.create(sources=["resources"])
-    assert CatalogService(resource_service.database).list(query)["items"][0]["title"] == "Imported"
+    catalog = CatalogService(resource_service.database)
+    item = catalog.list(query)["items"][0]
+    assert item["title"] == "Imported"
+    assert '行事曆' in item['tags']
+    assert [item['id'] for item in catalog.list(CatalogQuery.create(q='行事曆'))['items']] == [item['id']]
+
+
+def test_reimport_replaces_generated_tags_without_changing_recommendations(resource_service, tmp_path):
+    from src.flowinone.catalog.classification import ClassificationService
+    from src.flowinone.catalog.discovery import DiscoveryService
+
+    bookmarks = tmp_path / 'bookmarks.html'
+
+    def import_titles(*titles):
+        bookmarks.write_text('<!DOCTYPE NETSCAPE-Bookmark-file-1><DL>' + ''.join(
+            f'<DT><A HREF="https://example.com/{index}">{title}</A>' for index, title in enumerate(titles)) + '</DL>')
+        return resource_service.import_file(bookmarks, enqueue=False)
+
+    assert import_titles('Research', 'Tutorial').created == 2
+    db = resource_service.database
+    catalog, discovery = CatalogService(db), DiscoveryService(db)
+    items = {item['title']: item['id'] for item in catalog.list(CatalogQuery.create(sources=['resources']))['items']}
+    anchor, other = items['Research'], items['Tutorial']
+    assert not discovery.related_items(anchor)
+
+    assert import_titles('Deep Learning', '神經網路').duplicates == 2
+    assert '深度學習' in catalog.get(anchor)['tags'] and '深度學習' in catalog.get(other)['tags']
+    assert not discovery.related_items(anchor)
+    assert discovery.rebuild_item_relations()['relations'] == 0
+
+    ClassificationService(db).replace_tags(anchor, ['深度學習', '手動新增'])
+    assert import_titles('Gcal', '神經網路').duplicates == 2
+    assert set(catalog.get(anchor)['tags']) == {'深度學習', '手動新增', '行事曆'}
+    assert set(catalog.get(anchor)['classification']['user_tags']) == {'手動新增', '深度學習'}
+    assert not discovery.related_items(anchor)
 
 
 def test_find_similar_uses_explainable_tag_and_type_overlap(resource_service):

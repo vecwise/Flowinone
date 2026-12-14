@@ -353,6 +353,7 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             expect(syntax).to_be_focused()
             page.keyboard.press('Space')
             expect(panel.locator('dt')).to_have_text(['空格代表 AND', '雙引號搜尋片語', '指定欄位'])
+            expect(panel.locator('dd').first).to_contain_text('可分別命中標題、標籤、國家或人物')
             mixed_example = '夜景 tag:街拍 country:日本 person:"Alex Lee"'
             examples = panel.locator('button[data-search-example]')
             expect(examples).to_have_text(['街拍 夜景', '"street photography"', mixed_example])
@@ -392,19 +393,21 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
 
             search.press('Backspace')
             expect(search).to_have_value(mixed_example[:-1])
-            search.fill(QUALIFIED_SEARCH)
+            keywords = 'night portrait Japan Alex Lee'
+            search.fill(keywords)
             with page.expect_navigation():
                 search.press('Enter')
-            expect(search).to_have_value(QUALIFIED_SEARCH)
-            expect(page.locator('[data-navigator-item]')).to_have_count(1)
+            expect(search).to_have_value(keywords)
+            expect(page.locator('[data-navigator-item]')).to_have_count(2)
             expect(page.locator(f'[data-navigator-item="{ids["local"]}"]')).to_be_visible()
+            expect(page.locator(f'[data-navigator-item="{ids["split"]}"]')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             with page.expect_navigation():
                 page.locator('a.catalog-clear').click()
             expect(search).to_have_value('')
             page.go_back()
-            expect(search).to_have_value(QUALIFIED_SEARCH)
-            expect(page.locator('[data-navigator-item]')).to_have_count(1)
+            expect(search).to_have_value(keywords)
+            expect(page.locator('[data-navigator-item]')).to_have_count(2)
             page.goto(f'{base}/library/classification/?ui={ui}')
             initial_url = page.url
             header_search = page.locator('.search-container')

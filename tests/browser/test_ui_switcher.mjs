@@ -139,7 +139,7 @@ test('retired reader UI normalizes to baseline while preserving filters and nest
 
 test('inventory pages preserve appearance while batch and API destinations stay undecorated', () => {
   const {api} = setup();
-  for (const path of ['/library/', '/library/overview/', '/library/sources/', '/library/classification/', '/library/modes/', '/library/items/one/']) {
+  for (const path of ['/library/', '/library/overview/', '/library/sources/', '/library/classification/', '/library/modes/', '/library/album-credit-review/', '/library/items/one/']) {
     const target = new URL(api.withUI(path + '?source=local&sort=title#inventory-items', 'workbench', 'http://localhost'), 'http://localhost');
     assert.equal(target.searchParams.get('ui'), 'workbench');
     assert.equal(target.searchParams.get('source'), 'local');

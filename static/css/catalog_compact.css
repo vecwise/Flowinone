@@ -206,3 +206,24 @@ html[data-ui] .navigator-detail-dialog .media-stage img { max-height: 48vh; }
 .navigator-detail-related-item { border-radius: 8px; }
 .navigator-detail-related-item small { display: block; margin-top: 5px; line-height: 1.5; }
 .navigator-detail-dialog .navigator-detail-related-item strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; font-size: .86rem; line-height: 1.5; }
+.navigator-career-card { min-width: 0; }
+.navigator-career-card .navigator-detail-related-item small { overflow-wrap: anywhere; }
+.navigator-career-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.navigator-career-actions button {
+    min-height: 29px;
+    padding: 3px 7px;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--fo-text);
+    font: inherit;
+    font-size: .75rem;
+    cursor: pointer;
+}
+.navigator-career-actions button:hover { background: var(--fo-surface); }
+.navigator-career-actions button[aria-pressed="true"] { border-color: var(--fo-strong-border); background: var(--fo-surface); }
+.navigator-career-actions button[aria-disabled="true"] { color: var(--fo-muted-text); cursor: wait; }
+.navigator-career-actions button:focus-visible, .navigator-career-card input:focus-visible { outline: 2px solid var(--fo-ring); outline-offset: 1px; }
+.navigator-career-card input { width: 100%; margin-top: 6px; }
+.navigator-career-status { color: var(--fo-muted-text); font-size: .75rem; overflow-wrap: anywhere; }
+.navigator-career-status:not(:empty) { margin: 4px 7px 0; line-height: 1.5; }

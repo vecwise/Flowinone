@@ -2,13 +2,14 @@
 {% set showing_versions = detail_view == 'versions' %}
 {% block custom_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/topic_collections.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/resource_library.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/detail_reading.css') }}">
+{% if image_viewer %}<link rel="stylesheet" href="{{ url_for('static', filename='css/image_viewport.css') }}">{% endif %}
 {% endblock %}
-{% block surface_style %}{% if detail.kind == 'video' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/video_browse.css') }}">{% endif %}{% endblock %}
 {% block page_content %}
-<main id="main-content" class="container gallery-page detail-page resource-page{% if showing_versions %} resource-versions-page{% elif detail.kind in ['image', 'video'] %} media-reading-page{% endif %}" data-page-family="detail">
+<main id="main-content" class="container gallery-page detail-page resource-page{% if showing_versions %} resource-versions-page{% elif detail.kind == 'image' %} media-reading-page{% endif %}" data-page-family="detail">
   {% if notice %}<div class="resource-alert is-success" role="status">{{ notice }}</div>{% endif %}
   {% if error %}<div class="resource-alert is-error" role="alert">{{ error }}</div>{% endif %}
   {% if showing_versions %}
@@ -18,13 +19,13 @@
     {% if current_context %}{% include '_current_context.html' %}{% else %}<a class="detail-back" href="{{ detail.parent_url }}">← 返回收藏</a>{% endif %}
   </div>
   {% endif %}
-  {% if showing_versions or detail.kind not in ['image', 'video'] %}
+  {% if showing_versions or detail.kind != 'image' %}
     {% with page_heading='內容版本與差異' if showing_versions else detail.title, page_description=resource.title if showing_versions else detail.source_label, page_links=[] %}{% include 'components/_page_header.html' %}{% endwith %}
   {% endif %}
   {% if showing_versions %}
     {% include 'components/_version_comparison.html' %}
   {% else %}
-    {% if detail.kind in ['image', 'video'] %}
+    {% if detail.kind == 'image' %}
       {% include 'components/_media_reading.html' %}
     {% else %}
       {% with preview=false %}{% include 'components/_detail_content.html' %}{% endwith %}
@@ -33,6 +34,8 @@
   {% endif %}
 </main>
 <script src="{{ url_for('static', filename='js/current_context.js') }}"></script>
-{% if image_viewer %}<script src="{{ url_for('static', filename='js/image_viewer.js') }}"></script>{% endif %}
-{% if detail.kind == 'video' %}<script src="{{ url_for('static', filename='js/video_timeline.js') }}" defer></script>{% endif %}
+{% if image_viewer %}
+<script src="{{ url_for('static', filename='js/image_viewport.js') }}"></script>
+<script src="{{ url_for('static', filename='js/image_viewer.js') }}"></script>
+{% endif %}
 {% endblock %}

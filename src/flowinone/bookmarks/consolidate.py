@@ -12,6 +12,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 
+from .auto_tags import refresh_bookmark_tags
 from .backfill import digest, read_bookmarks
 from .identity import origin_key
 from .mirror import _refresh_titles_tags
@@ -215,6 +216,7 @@ def apply_plan(conn, plan: dict, bookmarks: Path) -> dict:
         bindings.extend(_rows(conn, "SELECT * FROM bookmark_bindings WHERE catalog_item_id=:id",
                               {"id": case["chosen"]["keep_catalog_item_id"]}))
     _refresh_titles_tags(conn, bindings, records, now)
+    refresh_bookmark_tags(conn, {binding["catalog_item_id"] for binding in bindings})
     if sha != plan["chrome_sha256"] or read_bookmarks(bookmarks)[1] != sha:
         raise ValueError("Chrome changed during consolidation; rolling back")
     if conn.exec_driver_sql("PRAGMA foreign_key_check").first():

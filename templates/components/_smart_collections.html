@@ -5,3 +5,14 @@
     {% for entry in custom_collections %}<tr data-custom-collection="{{ entry.key }}"><td><strong>{{ entry.label }}</strong><p>{{ entry.description }}</p></td><td>{{ mode_labels[entry.mode] }}</td><td><a href="{{ url_for('catalog.collection_editor', key=entry.key) }}">編輯 {{ entry.label }}</a><a href="{{ url_for('catalog.collection_home', mode=entry.mode) }}">開啟 {{ mode_labels[entry.mode] }} 首頁</a></td></tr>{% endfor %}
   </tbody></table>{% else %}<p>還沒有自訂集合。先建立「水彩」，用關鍵字、標籤或資料夾收攏相關資源。</p>{% endif %}
 </section>
+{% if topic_collections %}
+<section class="resource-surface smart-collections" aria-labelledby="automatic-collections-heading">
+  <h2 id="automatic-collections-heading">自動主題 Collection</h2>
+  <table class="smart-collection-table">
+    <thead><tr><th scope="col">集合</th><th scope="col">收錄依據</th><th scope="col">操作</th></tr></thead>
+    <tbody>{% for entry in topic_collections %}
+      <tr><th scope="row">{{ entry.label }}</th><td>{{ entry.description }}</td><td><a href="{{ url_for('catalog.topic_collection_members', key=entry.key) }}">整理作品<span class="sr-only"> · {{ entry.label }}</span></a></td></tr>
+    {% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}

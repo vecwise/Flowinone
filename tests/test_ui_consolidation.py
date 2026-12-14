@@ -161,8 +161,14 @@ def test_navigation_exposes_all_enabled_source_views(ui_client, monkeypatch):
         "eagle": True, "chrome": True, "youtube": True, "db": True,
     })
     page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
-    assert [link.get_text(strip=True) for link in page.select('.nav-links a')] == ["首頁", "我的收藏", "影片", "漫畫／圖集", "管理收藏"]
-    assert 'channel=video' in page.select_one('.nav-links a[href*="channel=video"]')['href']
+    links = [(link.get_text(strip=True), link["href"]) for link in page.select('.nav-links a')]
+    channels = {"non-H": "non-h", "Music": "music", "影片": "video", "漫畫／圖集": "album"}
+    assert [label for label, _ in links] == ["首頁", "我的收藏", *channels, "管理收藏"]
+    destinations = dict(links)
+    for label, channel in channels.items():
+        target = urlsplit(destinations[label])
+        assert target.path == "/navigator/"
+        assert parse_qs(target.query)["channel"] == [channel]
     assert page.select_one('.app-settings a[href="/route-guide/"]')
     assert page.select_one('.app-settings a[data-ui-lab-entry]')
     assert page.select_one('.nav-links a[aria-current="page"]')["href"] == "/library/"

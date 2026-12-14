@@ -16,6 +16,7 @@ from src.flowinone.resource_library.canonical import hash_text
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.web.api import api_error, parse_json, parse_query, validated_json
 from src.flowinone.web.common import path_is_within_roots
+from src.flowinone.web.browse_modes import current_mode
 from src.flowinone.web.browse_sources import apply_source_preference, source_preference
 from src.flowinone.web.schemas import (
     CatalogEventRequest, CatalogFacetsOutput, CatalogItemOutput, CatalogItemsOutput,
@@ -36,6 +37,7 @@ from src.flowinone.web.schemas import (
 from . import http
 from .artifacts import PersonService
 from .browse import CatalogService
+from . import career_recommendations
 from .discovery import DiscoveryService
 from .http import bp, _database
 from .query import CATALOG_SOURCES, CatalogQuery
@@ -199,8 +201,13 @@ def api_item(item_id: str):
         )
         if visible and visible[0]["item_type"] == "video" and visible[0].get("launch_source") in {"local", "eagle"}:
             visible[0]["playback_uri"] = visible[0]["media_uri"]
+        preview = visible[0] if visible else item
+        from .topic_collection_web import topic_cards
+        if preview.get('media_category') in {'image', 'video', 'album'}:
+            preview['topic_collections'] = topic_cards(service, item_id, context,
+                                                      include_parent=preview['media_category'] == 'image')
         return validated_json(
-            visible[0] if visible else item, CatalogItemOutput
+            preview, CatalogItemOutput
         )
     except LookupError:
         return api_error("Catalog item not found", 404)
@@ -316,20 +323,34 @@ def api_related(item_id: str):
     query = parse_query(RelatedLimitQuery, list_fields=("source", "tags", "attribute"))
     context = _catalog_query_from_params(query)
     service = CatalogService(_database())
+    if query.surface == 'career-preview':
+        if context.target != career_recommendations.TARGET or context.mode != 'non-h' or context.album_reading:
+            return api_error('目前條件不支援履歷與求職推薦。', 400)
+        related, scope = career_recommendations.related_resources(service, item_id, context, limit=query.limit)
+        items = visible_items(service, {'items': related}, scope)
+        return validated_json({'items': items}, CatalogItemsOutput)
     try:
-        related = DiscoveryService(_database()).related_items(item_id, limit=query.limit, context=context)
+        related, context = DiscoveryService(_database()).related_items_with_scope(item_id, limit=query.limit, context=context)
     except LookupError:
         return api_error("Catalog item not found", 404)
-    return validated_json(
-        {
-            "items": visible_items(
-                service,
-                {"items": related},
-                context,
-            )
-        },
-        CatalogItemsOutput,
-    )
+    items = visible_items(service, {"items": related}, context)
+    if context.sources == ("bookmarks",):
+        items = [item for item in items if item["launch_source"] == "bookmarks"]
+    return validated_json({"items": items}, CatalogItemsOutput)
+
+
+@bp.post('/api/catalog/career-recommendation-feedback')
+def api_career_recommendation_feedback():
+    payload = parse_json(career_recommendations.CareerFeedbackRequest)
+    if current_mode() != 'non-h':
+        return api_error('模式已切換，請重新開啟預覽。', 409)
+    try:
+        career_recommendations.save_feedback(_database(), payload.token, payload.feedback)
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+    except LookupError as exc:
+        return api_error(str(exc), 404)
+    return '', 204
 
 
 def _preview_query() -> CatalogQuery:

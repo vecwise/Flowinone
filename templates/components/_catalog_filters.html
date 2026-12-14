@@ -10,6 +10,7 @@
   <div class="workbench-search-home" data-workbench-search-home></div>
   <form id="navigator-query" class="gallery-query navigator-query" method="get" {% if query.album_reading %}action="{{ url_for('catalog.navigator_page') }}"{% endif %} role="search" aria-label="{{ '搜尋漫畫／圖集' if query.album_reading else '收藏搜尋與篩選' }}">
     {% for key, value in search_fields %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% if video_browse %}<input type="hidden" name="view" data-video-browse-view value="{{ view }}"{% if view == 'grid' %} disabled{% endif %}>{% endif %}
     {{ presentation_fields() }}
     {% if not query.album_reading %}
       {% if current_context and current_context.named %}<input type="hidden" name="context" value="{{ request.args.get('context') }}">{% endif %}

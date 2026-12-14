@@ -70,9 +70,10 @@ def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: 
     ):
         page = client.get(detail_url)
         assert page.status_code == 200
-        source = BeautifulSoup(page.data, "html.parser").select_one("video source")
+        watch = BeautifulSoup(page.data, "html.parser").select_one(".video-watch-page")
+        assert watch.select_one(".video-watch-layout + [data-video-recommendations]")
+        source = watch.select_one(".video-watch-stage video")
         assert source["src"].startswith("/serve_video/")
-        assert source["type"] == "video/mp4"
         stream = client.get(source["src"], headers={"Range": "bytes=0-5"})
         assert stream.status_code == 206
         assert stream.data == expected_bytes[:6]

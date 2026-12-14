@@ -13,6 +13,7 @@ from src.flowinone.catalog.bookmark_archive import origin_archive_sql
 from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.media import media_category_sql
 from src.flowinone.catalog.modes import ModeService
+from src.flowinone.catalog.query import CatalogQuery
 
 from .browse_modes import current_mode
 from .browse_sources import current_sources
@@ -22,11 +23,18 @@ from .common import get_feature_flags
 def _examples(database, flags):
     examples = {}
     sources = [source for source in current_sources() if source != 'eagle' or flags.get('eagle')]
-    mode_clause, mode_params = ModeService(database).predicate(current_mode())
+    mode = current_mode()
+    mode_clause, mode_params = ModeService(database).predicate(mode)
+    catalog = CatalogService(database, eagle_allowed=None if "eagle" in sources else False)
     with database.engine.connect() as connection:
         inventory_id = connection.execute(text("SELECT i.id FROM catalog_items i WHERE EXISTS(SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id) LIMIT 1")).scalar()
         if inventory_id:
             examples["inventory_item"] = {"item_id": inventory_id}
+        topic_key = connection.execute(text(
+            'SELECT id FROM catalog_topic_collections ORDER BY id LIMIT 1'
+        )).scalar()
+        if topic_key:
+            examples['topic_collection'] = {'key': topic_key}
         album_id = connection.execute(text(f"""
             SELECT i.id FROM catalog_items i LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
             WHERE i.is_deleted=0 AND COALESCE(us.hidden,0)=0 AND ({media_category_sql(reviewed=True)})='album'
@@ -38,6 +46,12 @@ def _examples(database, flags):
         """), {**mode_params, 'album_sources': json.dumps(sources)}).scalar()
         if album_id:
             examples["album"] = {"item_id": album_id}
+        if sources:
+            query = CatalogQuery.create(channel="video", mode=mode, sources=sources)
+            membership, params = catalog.membership_query(query)
+            video_id = connection.execute(text(f"SELECT id FROM ({membership}) LIMIT 1"), params).scalar()
+            if video_id:
+                examples["video"] = {"item_id": video_id, "mode": mode}
         for source in ("local", "eagle"):
             for kind in ("image", "video"):
                 rows = connection.execute(text(
@@ -86,7 +100,7 @@ def _examples(database, flags):
                 examples["local_folder"] = {"folder_path": folder.name, "src": src}
                 break
 
-    saved = CatalogService(database).list_saved_searches(limit=1)
+    saved = catalog.list_saved_searches(limit=1)
     if saved:
         examples["saved_view"] = {"saved_search_id": saved[0]["id"]}
     if flags.get("eagle"):
@@ -109,7 +123,7 @@ def build_route_guide(database):
     rules = {rule.endpoint: rule.rule for rule in current_app.url_map.iter_rules()}
 
     def entry(endpoint, label, template, *, sample=None, feature=None, values=None,
-              note="", fallback="local.content_library", method="GET", route=None):
+              note="", fallback="local.content_library", fallback_values=None, method="GET", route=None):
         params = examples.get(sample) if sample else (values or {})
         available = not feature or flags.get(feature)
         status = "可測試" if available else "來源未就緒"
@@ -124,7 +138,7 @@ def build_route_guide(database):
         link = url_for(endpoint, **params) if params is not None else None
         links = [{"label": "開啟測試", "url": link}] if link else []
         if not link:
-            links.append({"label": "前往準備資料", "url": url_for(fallback)})
+            links.append({"label": "前往準備資料", "url": url_for(fallback, **(fallback_values or {}))})
         if method == "POST":
             status = "需提交表單" if available else status
             links = [{"label": "前往操作頁", "url": url_for("local.source_management") + ("#local-maintenance" if available else "")}]
@@ -160,11 +174,13 @@ def build_route_guide(database):
     ])
     detail = [
         entry('catalog.reading_resume', '從作品進度續看', '→ album_detail.html / detail.html', sample='inventory_item'),
+        entry("catalog.video_watch", "影片播放", "video_watch.html", sample="video",
+              fallback="catalog.navigator_page", fallback_values={"channel": "video"}),
         entry('catalog.album_page', '圖集詳情與閱讀', 'album_detail.html', sample='album', fallback='catalog.navigator_page'),
         entry("media.view_image", "本機圖片詳情", "detail.html", sample="local_image"),
-        entry("media.view_video", "本機影片詳情", "detail.html", sample="local_video"),
+        entry("media.view_video", "本機影片觀看", "video_watch.html", sample="local_video"),
         entry("eagle.view_eagle_image", "Eagle 圖片詳情", "detail.html", sample="eagle_image", feature="eagle"),
-        entry("eagle.view_eagle_video", "Eagle 影片詳情", "detail.html", sample="eagle_video", feature="eagle"),
+        entry("eagle.view_eagle_video", "Eagle 影片觀看", "video_watch.html", sample="eagle_video", feature="eagle"),
         entry("resource_library.resource_detail", "Resource 摘要與全文", "detail.html", sample="resource", fallback="resource_library.resource_index"),
         entry("resource_library.resource_versions", "Resource 內容版本與差異", "detail.html", sample="resource", fallback="resource_library.resource_index"),
     ]
@@ -178,8 +194,11 @@ def build_route_guide(database):
         entry('catalog.mode_settings', '瀏覽模式與規則', 'manage.html'),
         entry('catalog.preference_settings', '偏好管理', 'manage.html'),
         entry('catalog.media_review', '媒體待確認', 'manage.html'),
+        entry("catalog.album_credit_review", "圖集署名待確認", "manage.html"),
         entry('catalog.series_preview', '同系列候選', 'manage.html'),
         entry('catalog.collection_settings', '自訂智慧 Collections', 'manage.html'),
+        entry('catalog.topic_collection_members', '整理自動主題 Collection', 'manage.html',
+              sample='topic_collection', fallback='catalog.collection_settings'),
         entry('catalog.home_collection_settings', '首頁集合整理與恢復', 'manage.html'),
         entry('catalog.home_collection_options', '集合封面與順序', 'manage.html', values={'key': 'career'}),
         entry('catalog.collection_editor', '建立智慧 Collection', 'manage.html'),

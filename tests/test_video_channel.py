@@ -27,9 +27,6 @@ def channel_library(tmp_path, monkeypatch, request):
         (root / name).mkdir(parents=True)
     monkeypatch.setattr('src.flowinone.config.DB_route_external', str(root))
     monkeypatch.setattr('src.flowinone.config.DB_route_internal', '')
-    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
-        'eagle': True, 'chrome': False, 'youtube': False, 'db': True,
-    })
     monkeypatch.setattr(CatalogService, '_eagle_allowed', lambda self: True)
     monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: True)
     monkeypatch.setattr('src.flowinone.catalog.presentation.resolve_bookmark_ids', lambda *args: [])
@@ -42,6 +39,10 @@ def channel_library(tmp_path, monkeypatch, request):
     app = create_app({'TESTING': True, 'FLOWINONE_CATALOG_SYNC_INLINE': False,
                       'FLOWINONE_RESOURCE_DB_PATH': str(tmp_path / 'videos.db'),
                       'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})
+    # Patch after route imports so other modules cannot retain this fixture's stub.
+    monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
+        'eagle': True, 'chrome': False, 'youtube': False, 'db': True,
+    })
     db = get_resource_database(tmp_path / 'videos.db')
     resources = {}
     for mode in ('non-h', 'h', 'music'):
@@ -208,7 +209,10 @@ def test_eagle_refresh_metadata_links_and_404_notes_on_video_details(channel_lib
     for path in (f'/watch/{item_id}/', f'/EAGLE_video/{source_key}/'):
         detail = soup(client, path + '?' + back)
         assert detail.select_one('.media-reading-actions .favorite-button')['data-favorite-url'] == f'/api/catalog/items/{item_id}/events'
-        assert 'Field work' in detail.select_one('.media-reading-metadata dl').get_text()
+        facts = detail.select_one('.video-metadata > details.media-reading-metadata')
+        assert 'Field work' in facts.select_one('dl').get_text()
+        assert facts.has_attr('open')
+        assert detail.select_one('.video-watch-page')
         for group, label, key, value in (
             ('人物', 'Alex Lee', 'attribute', 'people=Alex Lee'),
             ('題材', 'Conservation', 'attribute', 'topics=Conservation'),
@@ -351,8 +355,9 @@ def test_previews_readers_and_typed_targets_keep_the_channel_context(channel_lib
         assert page.select_one('#globalSearch')['placeholder'] == f'搜尋{label}'
         assert page.select_one('.search-container input[name=channel]')['value'] == channel
         assert [node['value'] for node in page.select('.search-container input[name=source]')] == ['local', 'eagle', 'resources']
-        assert page.select('.navigator-browse-group a')
-        for link in page.select('.navigator-browse-group a'):
+        browse_links = page.select('.navigator-browse-group a, .video-reading-tags a')
+        assert browse_links
+        for link in browse_links:
             assert params(link['href'])['channel'] == [channel]
         for link in page.select('[data-related-item]'):
             assert params(link['href'])['return_to'] == [root]
@@ -383,7 +388,9 @@ def test_saved_search_sessions_source_changes_and_mode_changes_keep_the_channel(
     assert params(changed.location)['channel'] == [channel]
     assert 'target' not in params(changed.location) and 'cursor' not in params(changed.location)
     assert len(soup(client, changed.location).select('.gallery-card')) == 1
-    detail_url = '/video/Watch/local-non-h-video.mp4?' + urlencode({'return_to': f'/navigator/?channel={channel}'})
+    detail_path = ('/video/Watch/local-non-h-video.mp4' if channel == 'video'
+                   else f'/albums/{ids["local-non-h-album"]}/')
+    detail_url = detail_path + '?' + urlencode({'return_to': f'/navigator/?channel={channel}'})
     changed = client.post('/browse-mode/', data={'csrf_token': csrf, 'mode': 'h', 'scope': 'media', 'return_to': detail_url})
     assert changed.status_code == 303
     assert params(changed.location)['channel'] == [channel] and params(changed.location)['mode'] == ['h']
@@ -528,6 +535,10 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
         assert watch.select_one('.nav-links [aria-current=page]').text == '影片'
         assert all(urlsplit(a['href']).path.startswith('/watch/') for a in watch.select('[data-related-item]'))
         assert bool(watch.select_one('.video-watch-stage video')) == (card['data-card-source'] in {'local', 'eagle'})
+    mixed = soup(client, '/navigator/?scope=all&media=video&mode=non-h')
+    assert {urlsplit(cover['href']).path for cover in mixed.select('.gallery-card-media')} == {
+        f'/watch/{ids[f"{source}-non-h-video"]}/' for source in ('local', 'eagle', 'bookmarks', 'resources')
+    }
     assert client.get(f'/watch/{ids["local-h-video"]}/').status_code == 404
     assert client.get(f'/watch/{ids["local-non-h-image"]}/').status_code == 404
 
@@ -540,3 +551,44 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
     assert watch.select_one('[data-video-embed]')['data-video-embed'] == 'https://www.youtube-nocookie.com/embed/M7lc1UVf-VE'
     assert watch.select_one('.media-reading-actions a')['href'].startswith('https://www.youtube.com/watch?')
     assert watch.select_one('iframe') is None
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+def test_eagle_video_alias_keeps_origin_scope_and_uses_watch_ranking(channel_library):
+    app, database, _, _, _, _ = channel_library
+    sync = CatalogSyncService(database)
+
+    def add(conn, key, domain, *, source='eagle', mode='h', kind='video'):
+        return sync._upsert(
+            conn, identity_key=key, source_kind=source, source_key=key, item_type=kind,
+            title=f'Field recording {key}', original_url=f'https://{domain}/v/{key}',
+            detail_uri=f'/EAGLE_video/{key}/', tags=[(mode, source), ('Field observation', 'user')],
+        )
+
+    with database.write_transaction() as conn:
+        anchor = add(conn, 'anchor', 'example.test')
+        match = add(conn, 'match', 'example.test')
+        add(conn, 'wrong-site', 'different.test')
+        add(conn, 'wrong-source', 'example.test', source='local')
+        add(conn, 'wrong-mode', 'example.test', mode='non-h')
+        add(conn, 'wrong-media', 'example.test', kind='image')
+
+    client = app.test_client()
+    client.set_cookie('flowinone_browse_mode', 'non-h')
+    client.set_cookie('flowinone_browse_sources', 'local')
+    original = ('/navigator/?scope=all&mode=h&source=eagle&site_domain=example.test'
+                f'&sort=recently_added&limit=48#item-{anchor}')
+    args = urlencode({'return_to': original})
+    for path in ('/EAGLE_video/anchor/', f'/watch/{anchor}/'):
+        page = soup(client, f'{path}?{args}')
+        assert page.select_one('[data-video-watch]')['data-video-watch'] == anchor
+        assert page.select_one('.video-watch-back')['href'] == original
+        assert page.select_one('.video-watch-layout > .video-watch-sidebar a[rel="next"], '
+                               '.video-watch-layout > .video-watch-sidebar a[rel="prev"]')
+        assert not page.select('.video-watch-sidebar [data-related-item]')
+        cards = page.select('.video-watch-layout + #related [data-related-item]')
+        assert [card['data-related-item'] for card in cards] == [match]
+        assert cards[0]['data-recommendation-token']
+        assert urlsplit(cards[0]['href']).path == f'/watch/{match}/'
+        assert params(cards[0]['href']) == {'mode': ['h'], 'return_to': [original],
+                                            'rec': [cards[0]['data-recommendation-token']]}

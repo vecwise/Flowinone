@@ -17,8 +17,13 @@ ITEM_TYPE_LABELS = {
 SOURCE_LABELS = {"local": "本機", "eagle": "Eagle", "chrome": "Chrome 書籤"}
 
 
-def browse_view() -> str:
-    return "list" if request.args.get("view") in {"list", "continuous", "knowledge", "reader", "single", "linear"} else "grid"
+def browse_view(*, allow_masonry: bool = False) -> str:
+    view = request.args.get("view")
+    if view in {"list", "continuous", "knowledge", "reader", "single", "linear"}:
+        return "list"
+    if allow_masonry and view == "masonry":
+        return "masonry"
+    return "grid"
 
 
 def source_cards(data: list[dict], source: str) -> list[dict]:
@@ -111,6 +116,14 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
     data = [] if excluded else filter_source_records(database, data, source_kind, mode)
     if data and source == "local":
         _apply_local_folder_covers(database, data, mode)
+    if data and source == 'eagle':
+        from src.flowinone.catalog.eagle_folder_covers import eagle_folder_covers, eagle_smart_folder_covers
+
+        folders = {record['id']: record for record in data if record.get('media_type') == 'folder' and record.get('id')}
+        covers = (eagle_smart_folder_covers(database, folders.values(), mode) if metadata.get('category') == 'smart-collections'
+                  else eagle_folder_covers(database, folders.keys(), mode))
+        for folder_id, cover in covers.items():
+            folders[folder_id]['thumbnail_route'] = cover
     filtered = len(data) != original_count
     cards = source_cards(data, source)
     categories = {item["media_category"] for item in cards}
@@ -170,49 +183,54 @@ def _render_catalog_surface(template, context):
 def render_media_detail(**context):
     media, metadata = context["media"], context["metadata"]
     origin = context.pop("catalog_origin", None)
-    description = metadata.get("description")
-    if origin and origin[0] == "eagle" and context["media_kind"] == "video" and isinstance(description, str):
-        from src.flowinone.catalog.video_cast import split_cast_note
+    local_source = context.pop('local_source', None)
+    from .image_viewer import image_viewer_context
 
-        description, _ = split_cast_note(description)
+    item_id = None
+    targets = []
     if origin:
         from .database import request_database
         from .browse_modes import current_mode
+        from .detail_recommendations import detail_query
         from src.flowinone.catalog.modes import ModeService
-        modes = ModeService(request_database())
-        modes.require_origin(*origin, current_mode(), {**media, **metadata, 'relative_path': origin[1]})
-        context['related_items'] = modes.filter_records(context.get('related_items') or [], origin[0], current_mode())
-    targets = detail_browse_targets(*origin) if origin else []
-    if origin:
+        from src.flowinone.catalog.query import CatalogQuery
         from src.flowinone.catalog.reading import ReadingService
         from src.flowinone.catalog.reading_web import media_reader
-        reading = ReadingService(request_database())
-        reader = context['media_reader'] = media_reader(origin)
-        item_id = (reader.get('member_id') or reader['item_id']) if reader else reading.for_origin(*origin)
-        item = None
+        from src.flowinone.catalog.targets import BrowseTargetService
+        from src.flowinone.catalog.topic_collection_web import topic_cards
+
+        database = request_database()
+        modes = ModeService(database)
+        record = {**media, **metadata, 'relative_path': origin[1]}
+        if local_source and metadata.get('path'):
+            record['url'] = metadata['path']
+        modes.require_origin(*origin, current_mode(), record)
+        context['related_items'] = modes.filter_records(context.get('related_items') or [], origin[0], current_mode())
+        reading = ReadingService(database)
+        item_id = reading.for_origin(*origin, local_source=local_source)
+        context['media_reader'] = media_reader(item_id)
         if item_id:
             try:
                 item = reading.catalog.get(item_id)
             except LookupError:
-                pass
-        context['favorite_item'] = item
-        if context['media_kind'] == 'video' and item:
-            from src.flowinone.catalog.series import series_navigation
-            from src.flowinone.catalog.video_metadata import video_metadata_context
-            from .detail_recommendations import detail_query
-
-            query = detail_query()
-            context['series'] = series_navigation(reading.catalog, item_id, query)
-            if reader:
-                context['video_metadata'] = video_metadata_context(reading.catalog, item, query, targets)
-    from .image_viewer import image_viewer_context
-    context['image_viewer'] = image_viewer_context(origin, context['media_kind'])
+                item = None
+            context['favorite_item'] = item
+            if item:
+                query = detail_query()
+                context['topic_collections'] = topic_cards(reading.catalog, item_id, query, include_parent=True)
+                if origin[0] in query.sources and reading.visible(item_id, CatalogQuery.create(sources=query.sources)):
+                    targets = BrowseTargetService(database).for_item(
+                        item_id, sources=query.sources, eagle_allowed=reading.catalog._eagle_allowed(), context=query,
+                    )
+    parent = (safe_browse_return(request.args.get("return_to")) or safe_browse_return(media.get("parent_url"))
+              or url_for('catalog.navigator_page'))
+    context['image_viewer'] = image_viewer_context(origin, item_id, parent)
     context.setdefault("title", f"{metadata.get('name') or media.get('name') or '項目詳情'} · Flowinone")
     return render_template("detail.html", detail={
         "kind": context["media_kind"], "title": metadata.get("name") or media.get("name"),
         "source_label": " · ".join(filter(None, (SOURCE_LABELS.get(origin[0]) if origin else None, ITEM_TYPE_LABELS[context["media_kind"]]))),
-        "description": description, "tags": metadata.get("tags") or [],
-        "parent_url": safe_browse_return(request.args.get("return_to")) or safe_browse_return(media.get("parent_url")) or url_for("local.index"),
+        "description": metadata.get("description"), "tags": metadata.get("tags") or [],
+        "parent_url": parent,
         "thumbnail_url": media.get("thumbnail_route"), "source_url": media.get("source_url"),
         "mime_type": media.get("mime_type"), "download_url": media.get("download_url"),
         "original_url": media.get("original_url"),
@@ -240,7 +258,7 @@ def safe_browse_return(value):
     if target.scheme or target.netloc or not target.path.startswith("/"):
         return None
     allowed = ("/navigator/", "/albums/", "/both/", "/chrome/", "/chrome_youtube/", "/EAGLE_", "/folders/", "/library/")
-    return value if target.path == "/" or target.path == "/search" or target.path.startswith(allowed) else None
+    return value if target.path in {"/", "/search", "/navigator"} or target.path.startswith(allowed) else None
 
 
 def render_resource_detail(**context):

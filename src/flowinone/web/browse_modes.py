@@ -39,9 +39,14 @@ def current_mode():
         return path_mode
     channel = current_channel()
     mode = request.args.get('mode', '')
-    if channel and request.args.get('return_to'):
+    if mode == 'h' and request.args.get('target', '').startswith('collection:topic-'):
+        return 'h'
+    if request.args.get('return_to'):
         original = navigator_return(request.args.to_dict(flat=False))
         params = parse_qs(urlsplit(original or '').query)
+        if params.get('mode') == ['h'] and params.get('target', [''])[0].startswith('collection:topic-'):
+            return 'h'
+    if channel and request.args.get('return_to'):
         mode = mode or params.get('mode', [''])[0]
         original_channel = channel_for_url(original)
         if not mode and original_channel in MODE_CHANNELS:
@@ -52,6 +57,8 @@ def current_mode():
 
 
 def apply_mode_preference(query):
+    if query.mode == 'h' and query.target.startswith('collection:topic-'):
+        return query
     allow_music = query.album_reading or request.endpoint == 'catalog.album_page'
     if query.channel in MEDIA_CHANNELS and query.mode == 'music' and not allow_music:
         # Existing media links that explicitly select music open the same set in Music.

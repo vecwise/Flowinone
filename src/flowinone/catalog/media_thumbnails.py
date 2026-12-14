@@ -17,6 +17,8 @@ from src.flowinone.paths import data_dir
 from src.flowinone.resource_library.models import new_id, utc_now_text
 
 JOB_TYPE = 'catalog_image_thumbnail'
+ALBUM_ORIGINAL_MAX_BYTES = 256 * 1024
+ALBUM_ORIGINAL_MAX_EDGE = 1600
 
 
 def image_fingerprint(source: Path) -> str | None:
@@ -38,7 +40,19 @@ def generated_image_cover(source, fingerprint):
     return data_dir() / 'thumbnails' / 'items' / 'images' / key[:2] / f'{key}-{fingerprint}.webp'
 
 
-def request_image_cover(database, source, root, fingerprint):
+def is_small_album_original(source: Path) -> bool:
+    """Check the file size and image header without decoding pixels."""
+    try:
+        if source.stat().st_size > ALBUM_ORIGINAL_MAX_BYTES:
+            return False
+        with Image.open(source) as image:
+            return max(image.size) <= ALBUM_ORIGINAL_MAX_EDGE
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+
+
+def request_image_cover(database, source, root, fingerprint) -> bool:
+    """Report whether the cover can still be generated for this version."""
     payload = json.dumps({'source': str(source), 'root': str(root), 'fingerprint': fingerprint})
     values = {'id': new_id(), 'key': f'global:{JOB_TYPE}:{_source_key(source)}', 'type': JOB_TYPE,
               'payload': payload, 'fingerprint': fingerprint, 'now': utc_now_text()}
@@ -46,6 +60,13 @@ def request_image_cover(database, source, root, fingerprint):
         # File requests may arrive in bursts. SQLite coordinates concurrent
         # enqueues while media responses stay independent of a busy writer.
         with closing(sqlite3.connect(database.path, timeout=0)) as conn, conn:
+            existing = conn.execute(
+                'SELECT status,input_hash FROM processing_jobs WHERE job_key=:key', values,
+            ).fetchone()
+            if existing:
+                status, input_hash = existing
+                if status == 'running' or (input_hash == fingerprint and status != 'complete'):
+                    return status != 'failed'
             conn.execute('''
                 INSERT INTO processing_jobs(
                     id,job_key,job_type,status,priority,attempts,max_attempts,payload_json,
@@ -64,8 +85,9 @@ def request_image_cover(database, source, root, fingerprint):
                   AND (processing_jobs.input_hash!=excluded.input_hash OR processing_jobs.status='complete')
             ''', values)
     except sqlite3.OperationalError:
-        # Another image visit can enqueue it after the writer is available.
-        pass
+        # The next check can enqueue it after the writer is available.
+        return True
+    return True
 
 
 def generate_image_cover(payload):

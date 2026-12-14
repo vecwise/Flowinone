@@ -2,15 +2,17 @@
 from dataclasses import replace
 import json
 import time
-from urllib.parse import urlencode, parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import text
 from .albums import album_content_query, album_detail_link, album_page_path, album_source_key
 from .browse import CatalogService
+from .folders import local_root
 from . import home_cache
 from .query import CatalogQuery
 from .query_params import query_pairs
 from .targets import BrowseTarget, BrowseTargetService
+from .video_durations import video_duration_label
 from src.flowinone.ordering import natural_sort_key
 from src.flowinone.resource_library.models import utc_now_text
 
@@ -48,11 +50,25 @@ class ReadingService:
             raise LookupError('這筆作品不在目前模式與來源範圍。')
         return self.catalog.get(item_id)
 
-    def for_origin(self,source,key):
+    def for_origin(self, source, key, *, local_source=None):
         with self.database.engine.connect() as conn:
-            return conn.execute(text('''SELECT catalog_item_id FROM catalog_origins WHERE source_kind=:source
-                AND (source_key=:key OR source_path=:key) AND stale=0 ORDER BY id LIMIT 1'''),
-                {'source':source,'key':key}).scalar()
+            rows = conn.execute(text("""
+                SELECT catalog_item_id, detail_uri FROM catalog_origins WHERE source_kind=:source
+                AND (source_key=:key OR source_path=:key) AND stale=0
+                ORDER BY source_key=:key DESC, id
+            """), {'source': source, 'key': key}).mappings()
+            if source != 'local' or local_source is None:
+                first = rows.first()
+                return first['catalog_item_id'] if first else None
+            root = local_root(local_source)
+            same_root_id = None
+            for row in rows:
+                src = parse_qs(urlsplit(row['detail_uri'] or '').query).get('src', ['external'])[0]
+                if src == local_source:
+                    return row['catalog_item_id']
+                if same_root_id is None and root is not None and local_root(src) == root:
+                    same_root_id = row['catalog_item_id']
+            return same_root_id
 
     def album_id(self,query):
         if not query.target.startswith('eagle_folder:') or 'eagle' not in query.sources:
@@ -193,3 +209,6 @@ class ReadingService:
                 item['reading_progress']=row
                 item['reading_label']=('已讀完' if row['kind']=='album' else '已看完') if row['completed'] else (
                     f"續看第 {int(row['position'])} 頁" if row['kind']=='album' else f"續看 {int(row['position'])//60}:{int(row['position'])%60:02d}")
+                if row['kind'] == 'video' and row['duration'] > 0 and (row['completed'] or row['position'] > 0):
+                    position = min(row['position'], row['duration'])
+                    item['video_progress_label'] = '已看完' if row['completed'] else f'看到 {video_duration_label(position)}'

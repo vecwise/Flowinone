@@ -197,11 +197,11 @@ def content_card_from_db_item(
 
 
 def catalog_related_for_origin(
-    source_kind: str, source_key: str, limit: int = 12
+    source_kind: str, source_key: str, limit: int | None = None, *, local_source=None
 ) -> list[dict]:
     from .detail_recommendations import related_for_origin
 
-    return related_for_origin(source_kind, source_key, limit=limit)
+    return related_for_origin(source_kind, source_key, limit=limit, local_source=local_source)
 
 
 def build_detail_actions(media_kind: str, metadata: dict | None) -> list[dict]:

@@ -4,7 +4,7 @@
   const parse = value => { try { return JSON.parse(value || 'null'); } catch (_) { return null; } };
   const clock = seconds => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
   function writer(config, status, accepted) {
-    let pending = null, busy = false, failed = null, retry;
+    let pending = null, busy = false, failed = null, retry, running;
     const pump = async () => {
       if (busy || !pending) return;
       busy = true;
@@ -29,13 +29,18 @@
           if (!retry) {
             retry = root.createElement('button'); retry.type = 'button'; retry.className = 'action-button';
             retry.textContent = '重試儲存';
-            retry.addEventListener('click', () => { pending = {...failed, observed_at: Date.now()}; void pump(); });
+            retry.addEventListener('click', () => { void enqueue(failed); });
             status.after(retry);
           }
         }
-      } finally { busy = false; if (pending) void pump(); }
+      } finally { busy = false; if (pending) await pump(); }
     };
-    return value => { pending = {...value, observed_at: Date.now()}; void pump(); };
+    function enqueue(value) {
+      pending = {...value, observed_at: Date.now()};
+      if (!busy) running = pump();
+      return running;
+    }
+    return enqueue;
   }
 
   const album = root.querySelector('[data-album-reader]');
@@ -142,9 +147,30 @@
       };
       const flush = () => {
         if (!played || !Number.isFinite(video.duration) || video.duration <= 0) return;
-        save({position: video.currentTime, duration: video.duration, completed: video.ended});
         last = Date.now();
+        return save({position: video.currentTime, duration: video.duration, completed: video.ended});
       };
+      const watch = stage?.closest('[data-video-watch]');
+      let leaving = false;
+      watch?.addEventListener('click', async (event) => {
+        const link = event.target.closest('a[data-video-leave]');
+        if (!link) return;
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (leaving) {
+          event.preventDefault();
+          return;
+        }
+        const saved = flush();
+        if (!saved) return;
+        event.preventDefault();
+        leaving = true;
+        // Save the current clip even when the user switches immediately after a seek.
+        let timeout;
+        await Promise.race([saved, new Promise(resolve => { timeout = setTimeout(resolve, 750); })]);
+        clearTimeout(timeout);
+        window.location.assign(link.href);
+      });
+      if (watch) window.addEventListener('pageshow', () => { leaving = false; });
       const select = selected => {
         Object.assign(settings, selected); settings.progress = selected.progress || null;
         played = false; last = 0; restored = false;

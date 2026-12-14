@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import text
 
+from .auto_tags import refresh_bookmark_tags
 from .identity import origin_key, reconcile_bound_bookmarks, stable_id, write_origins
 from .node_fingerprint import SNAPSHOT_FIELDS, record_snapshot_fields, snapshot_fingerprint
 from src.flowinone.catalog.fts import CatalogSearchIndex
@@ -146,22 +147,8 @@ def _refresh_titles_tags(conn, bindings, records, now, *, scoped=False):
             updated = conn.execute(text("UPDATE resources SET title=:title WHERE id=:id AND title IS NOT :title"), {'title':primary['title'],'id':rid})
             if not scoped or updated.rowcount:
                 resource_search.update_title(rid, primary['title'])
-        # Folder tags reflect all active placements, including other sources.
+        # Resources retain the leaf labels used by their own importer.
         folders = [r['folder_path'] for r in _rows(conn, "SELECT folder_path FROM bookmark_bindings WHERE catalog_item_id=:id", {'id':cid})]
-        catalog_folder_tags = set()
-        for label in sorted({p.strip() for folder in folders for p in folder.split(' / ') if p.strip()}):
-            from src.flowinone.catalog.query import _normalize_tag
-            normalized = _normalize_tag(label)
-            tid = stable_id('catalog-folder:'+normalized)
-            conn.execute(text("INSERT INTO catalog_tags(id,name,normalized_name,created_at) VALUES(:id,:name,:norm,:now) ON CONFLICT(normalized_name) DO NOTHING"),
-                         {'id':tid,'name':label[:160],'norm':normalized,'now':now})
-            tid = conn.execute(text("SELECT id FROM catalog_tags WHERE normalized_name=:name"), {'name':normalized}).scalar()
-            catalog_folder_tags.add(tid)
-            conn.execute(text("INSERT OR IGNORE INTO catalog_item_tags(catalog_item_id,tag_id,source,created_at) VALUES(:cid,:tid,'folder',:now)"), {'cid':cid,'tid':tid,'now':now})
-        conn.execute(text("""
-            DELETE FROM catalog_item_tags WHERE catalog_item_id=:id AND source='folder'
-            AND tag_id NOT IN (SELECT value FROM json_each(:tag_ids))
-        """), {'id': cid, 'tag_ids': json.dumps(sorted(catalog_folder_tags))})
         resource_folder_tags = set()
         for leaf in sorted({folder.split(' / ')[-1].strip() for folder in folders if folder.strip()}):
             normalized = normalize_tag(leaf)
@@ -369,6 +356,7 @@ def reconcile_mirror(conn, records, source):
             and not conn.info.get('force_chrome_mirror')):
         reused = _reused_snapshot(conn, source, len(records))
         if reused is not None:
+            reused['data_changed'] = refresh_bookmark_tags(conn, (), backfill_if_needed=True)
             reused['snapshot_mtime'] = file_mtime
             return reused
     now = utc_now_text()
@@ -463,9 +451,12 @@ def reconcile_mirror(conn, records, source):
                 WHERE source_kind='bookmarks' AND source_key=:key
                   AND (detail_uri IS NOT :url OR original_url IS NOT :url)
             """), {'url': r['url'], 'key': origin_key(b['id'])})
+    auto_tags_changed = refresh_bookmark_tags(
+        conn, candidate_c | {b['catalog_item_id'] for b in bindings}, backfill_if_needed=True,
+    )
     if bookmark_file_sha(bookmark_path) != sha:
         raise ValueError('Chrome snapshot changed during synchronization; retry the complete source')
-    data_changed = bool(adopting or deleted_c or deleted_r or tags_changed or nodes_changed
+    data_changed = bool(adopting or deleted_c or deleted_r or tags_changed or nodes_changed or auto_tags_changed
                         or before_projection != _binding_projection(conn, source_id, affected))
     if data_changed or sha != source.get('last_snapshot_sha256'):
         conn.execute(text("UPDATE bookmark_sources SET last_snapshot_sha256=:sha,last_synced_at=:now WHERE id=:id"),

@@ -17,8 +17,8 @@
     if (query.channel) params.set('channel', query.channel);
     if (query.album_reading) {
       params.set('album_reading', '1');
-      params.set('target', query.target);
     }
+    if (query.album_reading || query.target?.startsWith('collection:topic-')) params.set('target', query.target);
     (query.sources || []).forEach((source) => params.append('source', source));
     if (query.folder) params.set('folder', query.folder);
     if (query.archive === 'archived') params.set('archive', 'archived');
@@ -35,6 +35,11 @@
     if (query.country_mode) relatedParams.set('country_mode', query.country_mode);
     if (query.favorite) relatedParams.set('favorite', '1');
     if (query.unviewed) relatedParams.set('unviewed', '1');
+    const careerPreview = query.target === 'collection:career' && query.mode === 'non-h';
+    if (careerPreview) {
+      relatedParams.set('surface', 'career-preview');
+      if (query.presentation) relatedParams.set('presentation', query.presentation);
+    }
     const relatedSuffix = relatedParams.toString() ? `?${relatedParams}` : '';
     const status = dialog.querySelector('[data-gallery-detail-status]');
     const content = dialog.querySelector('[data-gallery-detail-content]');
@@ -55,6 +60,9 @@
     const launch = dialog.querySelector('[data-gallery-detail-launch]');
     const read = dialog.querySelector('[data-gallery-detail-read]');
     const related = dialog.querySelector('[data-gallery-detail-related]');
+    const topicSection = dialog.querySelector('[data-gallery-topic-collections]');
+    const relatedHint = dialog.querySelector('[data-gallery-related-hint]');
+    if (careerPreview && relatedHint) relatedHint.textContent = '依目前搜尋與收藏主題，找同集合的資料。';
     const back = dialog.querySelector('[data-gallery-detail-back]');
     const close = dialog.querySelector('[data-gallery-detail-close]');
     let activeId = null;
@@ -108,6 +116,92 @@
       }).catch(() => {});
     };
 
+    const careerCard = (item, previewButton) => {
+      const card = root.createElement('div');
+      card.className = 'navigator-career-card';
+      card.dataset.careerRecommendation = item.id;
+      const actions = root.createElement('div');
+      actions.className = 'navigator-career-actions';
+      actions.setAttribute('role', 'group');
+      actions.setAttribute('aria-label', `${item.title}的推薦操作`);
+      const status = root.createElement('div');
+      status.className = 'navigator-career-status';
+      status.setAttribute('role', 'status');
+      card.append(previewButton, actions);
+
+      const addAction = (label) => {
+        const button = root.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        actions.append(button);
+        return button;
+      };
+
+      if (/^https?:\/\//i.test(item.original_uri || '')) {
+        const copy = addAction('複製 Markdown 連結');
+        const title = item.title.replace(/\s+/g, ' ').replace(/[\\\[\]`*_<>]/g, '\\$&');
+        const address = item.original_uri.replace(/[<>\s\\]/g, encodeURIComponent);
+        const markdown = `[${title}](<${address}>)`;
+        const field = root.createElement('input');
+        field.type = 'text';
+        field.readOnly = true;
+        field.hidden = true;
+        field.value = markdown;
+        field.setAttribute('aria-label', 'Markdown 連結');
+        card.append(field);
+        copy.addEventListener('click', async () => {
+          try {
+            await global.navigator.clipboard.writeText(markdown);
+            field.hidden = true;
+            status.textContent = '已複製 Markdown 連結。';
+          } catch (_) {
+            if (!card.isConnected) return;
+            field.hidden = false;
+            field.focus();
+            field.select();
+            status.textContent = '連結已選取，請按 ⌘C 或 Ctrl+C 複製。';
+          }
+        });
+      }
+
+      let pending = false;
+      let feedback = item.career_feedback;
+      const feedbackButtons = [
+        ['helpful', addAction('有幫助')],
+        ['irrelevant', addAction('不相關')],
+      ];
+      for (const [value, button] of feedbackButtons) {
+        button.setAttribute('aria-pressed', String(feedback === value));
+        button.addEventListener('click', async () => {
+          if (pending || feedback === value) return;
+          pending = true;
+          feedbackButtons.forEach(([, control]) => control.setAttribute('aria-disabled', 'true'));
+          status.textContent = '正在儲存回饋…';
+          try {
+            const response = await global.fetch('/api/catalog/career-recommendation-feedback', {
+              method: 'POST',
+              headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify({token: item.career_feedback_token, feedback: value}),
+            });
+            if (!response.ok) {
+              const error = await response.json().catch(() => ({}));
+              throw new Error(error.error || '無法儲存回饋，請再試一次。');
+            }
+            feedback = value;
+            feedbackButtons.forEach(([choice, control]) => control.setAttribute('aria-pressed', String(choice === value)));
+            status.textContent = `已標記為「${button.textContent}」。`;
+          } catch (error) {
+            status.textContent = error instanceof TypeError ? '無法儲存回饋，請再試一次。' : error.message;
+          } finally {
+            pending = false;
+            feedbackButtons.forEach(([, control]) => control.removeAttribute('aria-disabled'));
+          }
+        });
+      }
+      card.append(status);
+      return card;
+    };
+
     const renderRelated = (items) => {
       related.replaceChildren();
       if (!items.length) {
@@ -136,7 +230,7 @@
           trail.push(activeId);
           void load(item.id, true);
         });
-        related.append(button);
+        related.append(item.career_feedback_token ? careerCard(item, button) : button);
       });
     };
 
@@ -228,6 +322,35 @@
           destination.searchParams.set('return_to', current.pathname + current.search);
           read.href = destination.pathname + destination.search;
         }
+      }
+      if (topicSection) {
+        const entries = item.topic_collections || [];
+        topicSection.hidden = !entries.length;
+        topicSection.querySelector('ul').replaceChildren(...entries.map(entry => {
+          const row = root.createElement('li');
+          const link = root.createElement('a');
+          link.className = 'topic-collection-card';
+          link.dataset.topicCollection = entry.id;
+          link.href = entry.url;
+          const cover = root.createElement('img');
+          cover.src = entry.cover;
+          cover.alt = '';
+          cover.width = 160;
+          cover.height = 90;
+          cover.loading = 'lazy';
+          const copy = root.createElement('span');
+          const label = root.createElement('strong');
+          label.textContent = entry.label;
+          const count = root.createElement('span');
+          count.className = 'topic-collection-count';
+          count.textContent = entry.count_label;
+          const reason = root.createElement('small');
+          reason.textContent = entry.reason;
+          copy.append(label, count, reason);
+          link.append(cover, copy);
+          row.append(link);
+          return row;
+        }));
       }
       back.hidden = trail.length === 0;
       content.hidden = false;

@@ -62,29 +62,28 @@
 .album-external { display: grid; justify-items: start; gap: 12px; }
 .album-external img { max-width: min(100%, 420px); max-height: 480px; object-fit: contain; }
 
-.album-related { border-top: 1px solid var(--fo-border); margin-top: 28px; padding-top: 20px; }
-.album-related h2 { width: fit-content; margin: 0 0 14px; font-size: 1.2rem; scroll-margin-top: 110px; }
+.album-related { border-top: 1px solid var(--fo-border); margin-top: 20px; padding-top: 12px; }
+.album-related h2 { width: fit-content; margin: 0 0 8px; font-size: 1.2rem; scroll-margin-top: 110px; }
 .album-related p { color: var(--fo-muted-text); }
-.album-related-section { margin-block: 20px; }
-.album-related-section h3 { margin: 0 0 8px; font-size: 1.05rem; }
-.album-related-group { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 12px; }
+.album-related-section { margin-bottom: 12px; }
+.album-related-section h3 { margin: 0 0 4px; font-size: 1.05rem; }
+.album-related-group { display: grid; gap: 4px; }
 .album-related-group + .album-related-group { margin-top: 12px; }
-.album-related-group-heading { display: grid; align-content: start; justify-items: start; gap: 6px; padding-top: 6px; }
+.album-related-group-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .album-related-group-heading h4 { margin: 0; color: var(--fo-muted-text); font-size: .9rem; overflow-wrap: anywhere; }
 .album-related-group-heading a { color: var(--fo-primary); font-size: .9rem; white-space: nowrap; }
-.album-next-book { margin: 0 0 16px; }
+.album-next-book { margin: 0 0 12px; }
 .album-next-book a { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.album-related-group .album-related-grid { grid-template-columns: repeat(5, minmax(0, 7.5rem)); gap: 12px; }
 .album-related-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: start;
-  gap: 18px;
+  gap: 12px 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.album-recommendation { display: grid; gap: 4px; text-decoration: none; color: var(--fo-text); }
+.album-recommendation { display: grid; min-width: 0; text-decoration: none; color: var(--fo-text); }
 .album-recommendation-cover {
   display: block;
   aspect-ratio: 3 / 4;
@@ -94,12 +93,22 @@
   border-radius: 6px;
 }
 .album-recommendation-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.album-recommendation strong { font-size: .9rem; overflow-wrap: anywhere; }
+.album-recommendation strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 4px;
+  font-size: .9rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
 .album-recommendation:hover strong { text-decoration: underline; }
-.album-recommendation small { color: var(--fo-muted-text); }
-.album-more-related { margin-top: 14px; }
-.album-more-related summary { width: fit-content; cursor: pointer; color: var(--fo-primary); padding-block: 8px; }
-.album-more-related[open] summary { margin-bottom: 8px; }
+.album-recommendation small { color: var(--fo-muted-text); line-height: 1.3; overflow-wrap: anywhere; }
+.album-recommendation small:not(.sr-only) { margin-top: 2px; }
+.album-more-related { margin-top: 8px; }
+.album-more-related summary { width: fit-content; cursor: pointer; color: var(--fo-primary); padding-block: 4px; }
+.album-more-related[open] summary { margin-bottom: 4px; }
 .album-page :is(a, button, summary):focus-visible { outline: 2px solid var(--fo-ring); outline-offset: 2px; }
 
 button[data-album-image] {
@@ -150,14 +159,15 @@ button[data-album-image]:focus-visible { outline: 2px solid var(--fo-ring); outl
   height: 100%;
   min-width: 0;
   min-height: 0;
-  display: grid;
-  place-items: center;
   background: var(--fo-canvas, var(--fo-surface));
 }
-.album-image-frame img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.album-image-viewport { height: 100%; overflow: hidden; }
 .album-image-frame p {
   position: absolute;
+  left: 50%;
   bottom: 12px;
+  transform: translateX(-50%);
+  width: max-content;
   max-width: calc(100% - 24px);
   margin: 0;
   padding: 8px 12px;

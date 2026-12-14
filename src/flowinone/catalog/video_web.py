@@ -1,31 +1,113 @@
 """The video channel's shared viewing page."""
 
 from dataclasses import replace
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from flask import abort, render_template, url_for
+from sqlalchemy import text
 
 from src.flowinone.web.browse_modes import current_mode
 from src.flowinone.web.detail_recommendations import browse_return, detail_query
+from src.flowinone.web.ui import SOURCE_LABELS, safe_browse_return
 
 from .browse import CatalogService
-from .folders import eagle_folder_paths
+from .folders import eagle_folder_paths, local_root
 from .http import bp, _database
+from .modes import ModeService
 from .presentation import visible_items
 from .query import CatalogQuery
+from .query_params import query_pairs
 from .reading import ReadingService
+from .recommendation_activity import prepare_cards, visit_context
 from .series import SERIES_PREFIX, series_navigation
+from .site_domains import site_domain_from_url
 from .targets import BrowseTarget, BrowseTargetService
+from .topic_collection_web import topic_cards
+from .video_cast import split_cast_note
 from .video_durations import video_duration_label
 from .video_metadata import video_metadata_context
 from .video_playback import video_option, video_watch_url
+from .video_playlists import containing_playlists, playlist_navigation, series_playlist_navigation
 from .video_recommendations import related_videos
+
+
+def _watch_query():
+    return replace(detail_query(), channel='video', media='video', mode=current_mode(), album_reading=False)
+
+
+def _watch_back(query):
+    return browse_return() or url_for('catalog.navigator_page') + '?' + urlencode(query_pairs(query))
+
+
+def _origin_video_id(catalog, source, key, local_source):
+    with catalog.database.engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT o.catalog_item_id,o.detail_uri
+            FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
+            WHERE o.source_kind=:source AND (o.source_key=:key OR o.source_path=:key)
+              AND o.stale=0 AND i.media_category='video'
+            ORDER BY o.source_key=:key DESC, o.id
+        """), {'source': source, 'key': key}).mappings().all()
+    if source == 'local':
+        root = local_root(local_source)
+        for row in rows:
+            src = parse_qs(urlsplit(row['detail_uri'] or '').query).get('src', ['external'])[0]
+            if src == local_source or (root is not None and local_root(src) == root):
+                return row['catalog_item_id']
+        return None
+    return rows[0]['catalog_item_id'] if rows else None
+
+
+def render_source_video(source, key, metadata, media, *, local_source=None, folder_ids=()):
+    """Keep validated source URLs as aliases of the shared viewer, even before indexing."""
+    database = _database()
+    catalog = CatalogService(database)
+    query = _watch_query()
+    item_id = _origin_video_id(catalog, source, key, local_source)
+    original = media.get('original_url')
+    option = {
+        'source': media.get('source_url'), 'embed': '',
+        'original': original if site_domain_from_url(original) else None,
+    }
+    facts = (str(metadata.get('ext') or '').upper(), media.get('size_display'), media.get('modified_time'))
+    raw = {
+        'option': option,
+        'download_url': media.get('download_url'),
+        'poster': media.get('thumbnail_route'),
+        'file_facts': [value for value in facts if value],
+        'folder_ids': folder_ids,
+        'back': browse_return() or safe_browse_return(media.get('parent_url')) or _watch_back(query),
+    }
+    if item_id:
+        return _render_watch(catalog, item_id, query, raw=raw)
+    record = {**media, **metadata, 'relative_path': key}
+    if source == 'local' and metadata.get('path'):
+        record['url'] = metadata['path']
+    ModeService(database).require_origin(source, key, query.mode, record)
+    title = metadata.get('name') or media.get('name') or '影片'
+    description = metadata.get('description')
+    if source == 'eagle' and isinstance(description, str):
+        description, _ = split_cast_note(description)
+    tags = [
+        (tag, url_for('catalog.navigator_page', channel='video', mode=query.mode, source=query.sources, tags=tag))
+        for tag in metadata.get('tags') or ()
+    ]
+    return render_template(
+        'video_watch.html', title=f'{title} · Flowinone',
+        item={'title': title, 'launch_source_label': SOURCE_LABELS[source],
+              'thumbnail_ref': raw['poster'], 'card_description': description},
+        option=option, back_url=raw['back'], video_download=raw['download_url'],
+        file_facts=raw['file_facts'], source_tag_links=tags,
+        eagle_paths=eagle_folder_paths(catalog, folder_ids, query),
+    )
 
 
 @bp.get('/watch/<item_id>/')
 def video_watch(item_id):
-    database = _database()
-    catalog = CatalogService(database)
-    query = replace(detail_query(), channel='video', media='video', mode=current_mode(), album_reading=False)
+    return _render_watch(CatalogService(_database()), item_id, _watch_query())
+
+
+def _render_watch(catalog, item_id, query, *, raw=None):
     visibility = CatalogQuery.create(
         mode=query.mode, sources=query.sources, channel='video', archive=query.archive,
     )
@@ -39,11 +121,10 @@ def video_watch(item_id):
     if not cards:
         abort(404)
     item = cards[0]
-    option = video_option(item, query.mode)
-    parent = browse_return() or url_for(
-        'catalog.navigator_page', channel='video', mode=query.mode, source=query.sources,
-        archive=query.archive if query.archive != 'active' else None,
-    )
+    option = raw['option'] if raw else video_option(item, query.mode)
+    if raw and raw['poster']:
+        item['thumbnail_ref'] = raw['poster']
+    parent = raw['back'] if raw else _watch_back(query)
     series = series_navigation(catalog, item_id, visibility)
     related_scope = query
     if query.target.startswith(f'collection:{SERIES_PREFIX}'):
@@ -51,29 +132,44 @@ def video_watch(item_id):
         related_scope = replace(query, target='')
     series_ids = tuple(entry['id'] for entry in series['entries']) if series else ()
     related = visible_items(
-        catalog, {'items': related_videos(catalog, item, related_scope, series_ids=series_ids)}, related_scope,
+        catalog, {'items': related_videos(catalog, item, related_scope, limit=8, series_ids=series_ids)}, related_scope,
     )
     for card in related:
         card['watch_uri'] = video_watch_url(card['id'], query.mode, parent)
         card['duration_label'] = video_duration_label(card.get('duration_seconds'))
-    targets = BrowseTargetService(database).for_item(
+    prepare_cards(related, related_scope, item_id, 'video', 'watch_uri')
+    targets = BrowseTargetService(catalog.database).for_item(
         item_id, sources=query.sources, eagle_allowed=catalog._eagle_allowed(), context=query,
     )
     folder_ids = [BrowseTarget.parse(entry['target']).reference for entry in targets if entry['kind'] == 'eagle_folder']
+    if raw and raw['folder_ids']:
+        folder_ids = raw['folder_ids']
+    origin = browse_return()
+    navigation = playlist_navigation(catalog, item_id, query, origin)
+    if not navigation and series:
+        navigation = series_playlist_navigation(catalog, item_id, visibility, series)
+    if not navigation and not origin:
+        navigation = playlist_navigation(catalog, item_id, query, parent)
     progress = None
-    if option['source']:
+    if option['source'] and item['item_type'] == 'video':
         progress = {
             'item_id': item_id,
             'query': visibility.public_dict(),
             'context': query.public_dict(),
-            'progress': ReadingService(database).get(item_id),
+            'progress': ReadingService(catalog.database).get(item_id),
             'progress_url': url_for('catalog.reading_progress_update', item_id=item_id, mode=query.mode),
         }
     return render_template(
         'video_watch.html', title=f"{item['title']} · Flowinone",
         item=item, option=option, back_url=parent, related=related,
+        playlist_navigation=navigation,
+        playlists=containing_playlists(catalog, item_id, visibility),
+        topic_collections=topic_cards(catalog, item_id, visibility),
         video_metadata=video_metadata_context(catalog, item, visibility, targets),
         eagle_paths=eagle_folder_paths(catalog, folder_ids, visibility),
         series=series,
+        recommendation_visit=visit_context(item_id, query, 'video', observable=bool(option['source'])),
+        video_download=raw['download_url'] if raw else option['source'],
+        file_facts=raw['file_facts'] if raw else (),
         media_reader=progress, duration_label=video_duration_label(item.get('duration_seconds')),
     )
