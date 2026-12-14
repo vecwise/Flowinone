@@ -22,7 +22,7 @@ class Element {
   click(event = {}) { return this.listeners.click?.(event); }
 }
 
-function harness(firstItem = {}) {
+function harness(firstItem = {}, secondItem = {}) {
   const names = [
     'status', 'content', 'image', 'video', 'source', 'folder', 'title', 'description', 'tags',
     'launch', 'read', 'related', 'back', 'close', 'people', 'people-group', 'folders', 'folders-group',
@@ -46,6 +46,7 @@ function harness(firstItem = {}) {
     second: {id: 'second', title: 'Second', item_type: 'video', launch_source: 'local', launch_source_label: '本機', launch_uri: '/video/second', playback_uri: '/catalog/items/second/video?source=local', tags: ['design']},
   };
   Object.assign(items.first, firstItem);
+  Object.assign(items.second, secondItem);
   const window = {
     document,
     scrollY: 464,
@@ -65,6 +66,16 @@ function harness(firstItem = {}) {
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('related cards use the same server reason as standalone details', async () => {
+  for (const expected of ['共同標籤：排版', '標題線索：design、reference', '相同來源', '相關內容']) {
+    const {parts, link} = harness({}, {recommendation_reason: expected, reason: {shared: ['tag:internal']}});
+    link.click({button: 0, preventDefault() {}});
+    await flush();
+    const label = parts.related.children[0].children[1];
+    assert.equal(label.children[1].textContent, expected);
+  }
+});
 
 test('gallery detail stays in place, follows related items, and returns focus', async () => {
   const {parts, dialog, link, requests} = harness();

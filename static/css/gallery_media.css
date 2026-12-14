@@ -1,4 +1,13 @@
 /* Image-led gallery and continuous reading, shared by all desktop appearances. */
+/* Explicit desktop density shared by both appearances; default is four columns. */
+html[data-ui] .browse-page .gallery-grid[data-gallery-view="grid"] { grid-template-columns: repeat(var(--gallery-columns, 4), minmax(0, 1fr)); }
+html[data-ui] .browse-page .gallery-grid[data-gallery-view="grid"] .gallery-card-media,
+html[data-ui] .browse-page .gallery-grid[data-gallery-view="grid"] .gallery-card-media img { border-radius: 10px; }
+.gallery-columns-control { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); white-space: nowrap; }
+.gallery-columns-control > span { padding: 0 5px; color: var(--fo-muted-text); font-size: .76rem; }
+.gallery-columns-control button { min-width: 30px; min-height: 30px; padding: 4px 6px; border: 0; border-radius: 5px; color: var(--fo-muted-text); background: transparent; font: inherit; font-size: .8rem; cursor: pointer; }
+.gallery-columns-control button[aria-pressed="true"] { color: var(--fo-primary); background: var(--fo-primary-soft); font-weight: 750; }
+.browse-results:has([data-gallery-view="list"]) .gallery-columns-control { display: none; }
 html[data-ui] .browse-page .gallery-card,
 html[data-ui] .browse-page .gallery-card:hover,
 html[data-ui] .browse-page .gallery-card:focus-within {
@@ -44,3 +53,18 @@ html[data-ui] .browse-page .gallery-grid[data-gallery-view="list"] :is(img, vide
 .gallery-pagination [data-browse-load-status] { color: var(--fo-muted-text); font-size: .85rem; }
 .gallery-pagination [aria-disabled="true"] { pointer-events: none; opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .browse-page .gallery-card-actions { transition: none; } }
+
+/* Web collections expose identity and actions; image viewing keeps its quiet layout. */
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] { gap: 18px 14px; }
+html[data-ui] .navigator-page .gallery-grid[data-gallery-view="grid"] .gallery-card:not([data-media-category="image"]) .gallery-card-body { padding: 10px 2px 2px; gap: 6px; }
+.navigator-page .gallery-card:not([data-media-category="image"]) .gallery-card-source { display: flex; font-size: .72rem; font-weight: 500; }
+.navigator-page .gallery-card-source-label { font-size: .68rem; white-space: nowrap; }
+.navigator-page .gallery-card-source .gallery-site-domain { flex: 1 1 0; min-width: 0; }
+.navigator-page .gallery-card:not([data-media-category="image"]) h3 { font-weight: 600; font-size: .93rem; line-height: 1.5; }
+.gallery-card-location { display: none; margin: 0; min-width: 0; align-items: center; gap: 5px; color: var(--fo-muted-text); font-size: .73rem; }
+.navigator-page .gallery-card:not([data-media-category="image"]) .gallery-card-location { display: flex; }
+.gallery-card-location span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery-card-location svg { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.navigator-page .gallery-card:not([data-media-category="image"]) .gallery-card-actions,
+.navigator-page .gallery-card:has(.navigator-favorite[aria-pressed="true"]) .gallery-card-actions { opacity: 1; }
+.gallery-original-link { text-decoration: none; }

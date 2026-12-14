@@ -83,6 +83,36 @@ def test_collection_form_keeps_legacy_filters_in_collapsed_controls(client):
     assert "open" not in soup.select_one("details.navigator-theme-entry").attrs
 
 
+def test_quick_ranges_keep_search_sources_and_presentation_and_can_combine(client):
+    path = "/navigator/?source=local&q=design&tags=reference&folder=Research&unviewed=1&view=list&shape=square&names=show&limit=12"
+    page = BeautifulSoup(client.get(path).data, "html.parser")
+    nav = page.select_one('[aria-label="常用瀏覽範圍"]')
+    favorite = nav.select_one('[aria-label="只看我的最愛"]')
+    values = parse_qs(urlsplit(favorite["href"]).query)
+    for key, expected in {"source": "local", "q": "design", "tags": "reference", "folder": "Research", "unviewed": "1", "favorite": "1", "view": "list", "shape": "square", "names": "show", "limit": "12"}.items():
+        assert values[key] == [expected]
+    assert "cursor" not in values
+
+    combined = BeautifulSoup(client.get(favorite["href"]).data, "html.parser")
+    active = combined.select('[aria-label="常用瀏覽範圍"] [aria-current]')
+    assert [link.get_text(strip=True) for link in active] == ["我的最愛", "尚未瀏覽"]
+    # Cancelling either quick range leaves the other range and the search intact.
+    cancel = combined.select_one('[aria-label="取消只看最愛"]')
+    remaining = parse_qs(urlsplit(cancel["href"]).query)
+    assert "favorite" not in remaining
+    assert remaining["unviewed"] == ["1"]
+    assert remaining["q"] == ["design"]
+    all_items = parse_qs(urlsplit(combined.select_one('.catalog-quick-nav a')["href"]).query)
+    assert "favorite" not in all_items and "unviewed" not in all_items
+    assert all_items["tags"] == ["reference"]
+
+
+@pytest.mark.parametrize("query,heading", [("favorite=1", "我的最愛"), ("unviewed=1", "尚未瀏覽"), ("favorite=1&unviewed=1", "尚未瀏覽的最愛")])
+def test_quick_range_heading_matches_the_applied_range(client, query, heading):
+    page = BeautifulSoup(client.get(f"/navigator/?source=local&{query}").data, "html.parser")
+    assert page.select_one('.catalog-result-title h1').get_text() == heading
+
+
 @pytest.fixture
 def topic_catalog(client):
     database = get_resource_database(Path(client.application.config["FLOWINONE_RESOURCE_DB_PATH"]))

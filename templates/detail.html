@@ -4,9 +4,10 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/resource_library.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/detail_reading.css') }}">
 {% endblock %}
 {% block page_content %}
-<main id="main-content" class="container gallery-page detail-page resource-page{% if showing_versions %} resource-versions-page{% endif %}" data-page-family="detail">
+<main id="main-content" class="container gallery-page detail-page resource-page{% if showing_versions %} resource-versions-page{% elif detail.kind in ['image', 'video'] %} media-reading-page{% endif %}" data-page-family="detail">
   {% if notice %}<div class="resource-alert is-success" role="status">{{ notice }}</div>{% endif %}
   {% if error %}<div class="resource-alert is-error" role="alert">{{ error }}</div>{% endif %}
   {% if showing_versions %}
@@ -16,11 +17,17 @@
     {% if current_context %}{% include '_current_context.html' %}{% else %}<a class="detail-back" href="{{ detail.parent_url }}">← 返回收藏</a>{% endif %}
   </div>
   {% endif %}
-  {% with page_heading='內容版本與差異' if showing_versions else detail.title, page_description=resource.title if showing_versions else detail.source_label, page_links=[] %}{% include 'components/_page_header.html' %}{% endwith %}
+  {% if showing_versions or detail.kind not in ['image', 'video'] %}
+    {% with page_heading='內容版本與差異' if showing_versions else detail.title, page_description=resource.title if showing_versions else detail.source_label, page_links=[] %}{% include 'components/_page_header.html' %}{% endwith %}
+  {% endif %}
   {% if showing_versions %}
     {% include 'components/_version_comparison.html' %}
   {% else %}
-    {% with preview=false %}{% include 'components/_detail_content.html' %}{% endwith %}
+    {% if detail.kind in ['image', 'video'] %}
+      {% include 'components/_media_reading.html' %}
+    {% else %}
+      {% with preview=false %}{% include 'components/_detail_content.html' %}{% endwith %}
+    {% endif %}
     {% if detail.kind == 'resource' %}{% include 'components/_detail_resource_tools.html' %}{% endif %}
   {% endif %}
 </main>

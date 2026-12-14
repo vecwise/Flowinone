@@ -1,0 +1,201 @@
+"""Source-owned folder shortcuts, with exact descendant counts in one query."""
+from sqlalchemy import text
+
+from .bookmark_archive import origin_archive_sql
+
+
+def local_load_url(query, root, path):
+    from flask import url_for
+    from urllib.parse import urlencode
+    from .blueprint import _navigator_query_pairs
+    return url_for('catalog.workbench_local_children') + '?' + urlencode(
+        [*_navigator_query_pairs(query), ('root',root), ('path',path)])
+
+
+def library_counts(database, sources, *, eagle_allowed=True):
+    selected = [source for source in sources if source != 'eagle' or eagle_allowed]
+    if not selected:
+        return dict(all=0, favorites=0, unviewed=0, archived=0)
+    params = {f'source_{index}': source for index, source in enumerate(selected)}
+    active = origin_archive_sql('o')
+    with database.engine.connect() as conn:
+        row = conn.execute(text(f"""
+            SELECT COUNT(DISTINCT CASE WHEN {active} THEN i.id END) AS total,
+                COUNT(DISTINCT CASE WHEN {active} AND us.favorite=1 THEN i.id END) AS favorites,
+                COUNT(DISTINCT CASE WHEN {active} AND COALESCE(us.open_count,0)=0 THEN i.id END) AS unviewed,
+                COUNT(DISTINCT CASE WHEN {origin_archive_sql('o','archived')} THEN i.id END) AS archived
+            FROM catalog_items i JOIN catalog_origins o ON o.catalog_item_id=i.id
+            LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
+            WHERE i.is_deleted=0 AND o.stale=0 AND COALESCE(us.hidden,0)=0
+              AND o.source_kind IN ({','.join(':'+key for key in params)})
+        """), params).mappings().one()
+    return {'all': row['total'], 'favorites': row['favorites'], 'unviewed': row['unviewed'], 'archived': row['archived']}
+
+
+def bookmark_folder_tree(database, *, archive="active", favorite=False, unviewed=False):
+    with database.engine.connect() as conn:
+        rows = conn.execute(text(f"""
+            WITH RECURSIVE paths AS (
+                SELECT DISTINCT o.catalog_item_id AS item_id,
+                    json_extract(o.metadata_json,'$.folder_path') AS path
+                FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
+                LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
+                WHERE o.source_kind='bookmarks' AND o.stale=0 AND i.is_deleted=0
+                  AND COALESCE(us.hidden,0)=0 AND json_valid(o.metadata_json)
+                  AND (:favorite=0 OR us.favorite=1) AND (:unviewed=0 OR COALESCE(us.open_count,0)=0)
+                  AND {origin_archive_sql('o', archive)}
+            ), prefixes(item_id,path,rest) AS (
+                SELECT item_id,'',path||' / ' FROM paths WHERE path!=''
+                UNION ALL
+                SELECT item_id,
+                    CASE WHEN path='' THEN substr(rest,1,instr(rest,' / ')-1)
+                         ELSE path||' / '||substr(rest,1,instr(rest,' / ')-1) END,
+                    substr(rest,instr(rest,' / ')+3)
+                FROM prefixes WHERE instr(rest,' / ')>0
+            )
+            SELECT path,COUNT(DISTINCT item_id) AS count FROM prefixes
+            WHERE path!='' GROUP BY path ORDER BY path COLLATE NOCASE
+        """), {'favorite': favorite, 'unviewed': unviewed}).mappings().all()
+    nodes = {row['path']: {'path': row['path'], 'name': row['path'].rsplit(' / ',1)[-1],
+                          'count': row['count'], 'children': []} for row in rows}
+    roots = []
+    for path, node in nodes.items():
+        parent = path.rpartition(' / ')[0]
+        (nodes[parent]['children'] if parent in nodes else roots).append(node)
+    def sort(values):
+        values.sort(key=lambda node: (-node['count'], node['name'].casefold()))
+        for node in values:
+            sort(node['children'])
+    sort(roots)
+    return roots
+
+
+def source_folder_trees(database, query, *, eagle_allowed):
+    """One indexed member scan, no recursive filesystem walk or per-folder API calls."""
+    from urllib.parse import parse_qs, urlsplit
+    from .folders import local_root, eagle_folders
+    from src.file_handler.eagle_integration import _extract_folder_ids
+    selected = [s for s in ('local', 'eagle') if s in query.sources and (s != 'eagle' or eagle_allowed)]
+    rows = []
+    if selected and query.archive != 'archived':
+        with database.engine.connect() as conn:
+            rows = conn.execute(text("""SELECT o.catalog_item_id,o.source_kind,o.source_path,o.detail_uri,o.metadata_json
+                FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
+                LEFT JOIN item_user_state us ON us.catalog_item_id=i.id
+                WHERE o.stale=0 AND i.is_deleted=0 AND COALESCE(us.hidden,0)=0
+                  AND o.source_kind IN ('local','eagle')
+                  AND ((:local=1 AND o.source_kind='local' AND o.source_path IS NOT NULL AND o.source_path!='')
+                       OR (:eagle=1 AND o.source_kind='eagle'))
+                  AND (:favorite=0 OR us.favorite=1) AND (:unviewed=0 OR COALESCE(us.open_count,0)=0)
+            """), {'favorite': query.favorite, 'unviewed': query.unviewed,
+                       'local':'local' in selected,'eagle':'eagle' in selected}).mappings().all()
+    local, eagle = {}, {}
+    library, folders = eagle_folders(database) if 'eagle' in selected else ('', {})
+    for key, value in folders.items():
+        eagle[key] = {'key': f'eagle_tree:{library}:{key}', 'name': value['name'],
+                      'parent': value.get('parent_id'), 'children': [], 'members': set()}
+    for root in (('external', 'internal') if 'local' in selected else ()):
+        base = local_root(root)
+        if base is not None:
+            key = f'local_folder:{root}:'
+            name = base.name or root
+            if local_root('external') == local_root('internal'):
+                name += '（外部）' if root == 'external' else '（內部）'
+            local[key] = {'key': key, 'name': name, 'parent': None, 'children': [],
+                          'members': set(), 'root': root, 'path': '', 'available': base.is_dir()}
+    for row in rows:
+        if row['source_kind'] == 'eagle' and 'eagle' in selected:
+            from .query import _json
+            for key in _extract_folder_ids(_json(row['metadata_json'], {}).get('folders')):
+                seen = set()
+                while key in eagle and key not in seen:
+                    seen.add(key)
+                    eagle[key]['members'].add(row['catalog_item_id'])
+                    key = eagle[key]['parent']
+        elif row['source_kind'] == 'local' and 'local' in selected:
+            root = 'internal' if parse_qs(urlsplit(row['detail_uri'] or '').query).get('src') == ['internal'] else 'external'
+            if f'local_folder:{root}:' not in local:
+                continue
+            parent = None
+            relative = str(row['source_path'] or '').replace('\\', '/')
+            if relative.startswith('/'):
+                continue
+            parts = relative.split('/')[:-1]
+            if any(part in {'.', '..'} for part in parts):
+                continue
+            for depth in range(len(parts) + 1):
+                path = '/'.join(parts[:depth])
+                key = f'local_folder:{root}:{path}'
+                node = local.setdefault(key, {'key': key, 'name': parts[depth-1] if depth else root,
+                    'parent': parent, 'root': root, 'path': path, 'children': [], 'members': set(), 'available': True})
+                node['members'].add(row['catalog_item_id'])
+                parent = key
+    def assemble(nodes):
+        roots = []
+        parents = {key: node['parent'] for key, node in nodes.items()}
+        for key, node in nodes.items():
+            node['count'] = len(node.pop('members'))
+            parent = node.pop('parent')
+            # Break malformed source cycles without recursively rendering them.
+            seen = {key}
+            cursor = parent
+            while cursor in nodes and cursor not in seen:
+                seen.add(cursor)
+                cursor = parents[cursor]
+            if cursor in seen:
+                continue
+            (nodes[parent]['children'] if parent in nodes else roots).append(node)
+        def sort(branch):
+            branch.sort(key=lambda n: n['name'].casefold())
+            for node in branch:
+                sort(node['children'])
+        sort(roots)
+        return roots
+    return assemble(local), assemble(eagle), bool(folders)
+
+
+def sidebar_context(database, query, *, eagle_allowed):
+    from flask import request
+    from .blueprint import _navigator_url
+    from .query import CatalogQuery
+    counts = library_counts(database, query.sources, eagle_allowed=eagle_allowed)
+    ranges = []
+    selected = ('archived' if query.archive == 'archived' else 'favorites' if query.favorite else 'unviewed' if query.unviewed else 'all')
+    for key, label, flags in [('all','全部收藏',{}), ('favorites','我的最愛',{'favorite':True}),
+                              ('unviewed','尚未瀏覽',{'unviewed':True}), ('archived','已封存書籤',{'archive':'archived'})]:
+        destination = CatalogQuery.create(sources=query.sources, limit=query.limit, **flags)
+        ranges.append({'key':key, 'label':label, 'count':counts[key], 'url':_navigator_url(destination),
+                       'active': request.endpoint == 'catalog.navigator_page' and selected == key and not query.folder and not query.target})
+    bookmarks = bookmark_folder_tree(database, archive=query.archive, favorite=query.favorite, unviewed=query.unviewed) if 'bookmarks' in query.sources else []
+    local, eagle, eagle_ready = source_folder_trees(database, query, eagle_allowed=eagle_allowed)
+    def decorate(nodes, source, ancestors=()):
+        for node in nodes:
+            if source == 'bookmarks':
+                node['key'] = 'bookmarks:' + node['path']
+                active = query.folder == node['path']
+                expanded = active or query.folder.startswith(node['path']+' / ')
+            else:
+                active = query.target == node['key']
+                expanded = active
+            values = query.public_dict()
+            values.update(folder=node['path'] if source == 'bookmarks' else '', target='' if source == 'bookmarks' else node['key'], cursor='')
+            node.update(url=_navigator_url(CatalogQuery.create(**values)), active=active, expanded=expanded,
+                        search=' / '.join((*ancestors, node['name'])).casefold())
+            if source == 'local' and query.archive != 'archived':
+                node['load_url'] = local_load_url(query,node['root'],node['path'])
+            decorate(node['children'], source, (*ancestors, node['name']))
+            node['expanded'] = expanded or any(child['expanded'] for child in node['children']) or (
+                not ancestors and source in {'local','bookmarks'})
+    sections = []
+    for source,label,nodes in [('bookmarks','書籤資料夾',bookmarks),('eagle','Eagle 資料夾',eagle),('local','本機資料夾',local)]:
+        if source not in query.sources:
+            continue
+        decorate(nodes,source)
+        note = ''
+        if source != 'bookmarks' and query.archive=='archived':
+            note = '封存範圍僅支援 Chrome 書籤。'
+            nodes = []
+        elif source == 'eagle' and (not eagle_allowed or not eagle_ready):
+            note = 'Eagle 未連線或資源庫不符，其他來源仍可瀏覽。'
+        sections.append({'key':source,'label':label,'nodes':nodes,'note':note})
+    return {'workbench_nav': ranges, 'workbench_sections': sections, 'workbench_query':query}

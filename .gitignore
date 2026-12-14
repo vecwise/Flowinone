@@ -6,6 +6,7 @@ temp_for_display
 暫時封存不用
 data/
 data/**
+data-backups/
 *.db
 config.json
 .env
@@ -13,6 +14,9 @@ config.json
 !.env.example
 *.sqlite
 *.sqlite3
+*.db.bak
+*.sqlite.bak
+*.sqlite3.bak
 *.sqlite*-wal
 *.sqlite*-shm
 *.db-wal
@@ -22,11 +26,35 @@ docs/
 !docs/
 docs/*
 !docs/architecture.md
+!docs/architecture-review.md
 !docs/renderer-architecture.md
 !docs/hands-on.md
+!docs/regressions.md
 !docs/ui-consolidation.md
 !docs/ui-lab.md
+!docs/workbench.md
 !docs/gallery-reading.md
+!docs/collection-home-plan.md
+!docs/h-home-discovery-design.md
+!docs/home-discovery-implementation.md
+!docs/browse-modes.md
+!docs/smart-collections.md
+!docs/video-channel.md
+!docs/media-review.md
+!docs/flowinone2-reference-review.md
+!docs/references/
+docs/references/*
+!docs/references/flowinone2/
+docs/references/flowinone2/*
+!docs/references/flowinone2/*.png
 
 # Machine-local Flowinone extensions. Never include these in source or builds.
 .flowinone_local/
+.impeccable/review/
+
+DESIGN.md
+.codex/config.toml
+*.bundle
+docs/*-live-validation.md
+docs/*-progress.md
+docs/references/flowinone2/source-*

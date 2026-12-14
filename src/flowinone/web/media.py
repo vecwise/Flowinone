@@ -29,8 +29,6 @@ from .ui import render_media_detail
 from .common import (
     build_detail_actions,
     catalog_related_for_origin,
-    decorate_related_items,
-    merge_related,
     serialize_detail,
     to_dict,
 )
@@ -137,11 +135,8 @@ def _render_local_detail(path: str, media_kind: str):
         catalog_origin=("local", detail_dict.get("relative_path") or path),
         media=detail_dict,
         metadata=metadata_dict,
-        related_items=merge_related(
-            decorate_related_items(metadata_dict.get("similar"), metadata_dict),
-            catalog_related_for_origin(
-                "local", detail_dict.get("relative_path") or path
-            ),
+        related_items=catalog_related_for_origin(
+            "local", detail_dict.get("relative_path") or path
         ),
         recommended_actions=build_detail_actions(media_kind, metadata_dict),
     )

@@ -22,6 +22,7 @@ from .locking import database_is_locked
 from .media import media_category, media_category_sql
 from .query import CatalogQuery, _fts_query, _json
 from .targets import BrowseTargetService
+from .bookmark_archive import origin_archive_sql
 
 CATALOG_BROWSE_CACHE_MAX_ENTRIES = 128
 CATALOG_BROWSE_CACHE_COMPONENT = "catalog_browse_cache"
@@ -196,11 +197,11 @@ class CatalogService:
         with self.database.engine.connect() as conn:
             return int(conn.execute(text(f"SELECT COUNT(*) FROM catalog_items i WHERE is_deleted=0 AND {visibility}")).scalar() or 0)
 
-    def folder_children(self, parent: str = "", *, limit: int = 24) -> list[dict[str, Any]]:
+    def folder_children(self, parent: str = "", *, limit: int = 24, archive: str = "active") -> list[dict[str, Any]]:
         """Show direct Chrome folder children while counting bookmarked items below them."""
         parent = parent.strip()[:500]
         with self.database.engine.connect() as conn:
-            rows = conn.execute(text("""
+            rows = conn.execute(text(f"""
                 WITH folders AS (
                     SELECT o.catalog_item_id AS item_id,
                            CASE WHEN json_valid(o.metadata_json)
@@ -210,6 +211,7 @@ class CatalogService:
                     JOIN catalog_items i ON i.id=o.catalog_item_id AND i.is_deleted=0
                     LEFT JOIN item_user_state state ON state.catalog_item_id=i.id
                     WHERE o.source_kind='bookmarks' AND o.stale=0 AND COALESCE(state.hidden,0)=0
+                      AND {origin_archive_sql('o', archive)}
                 ), descendants AS (
                     SELECT item_id,
                            CASE WHEN :parent='' THEN path
@@ -321,25 +323,26 @@ class CatalogService:
                     continue
                 params[f"source_{index}"] = source
                 placeholders.append(f":source_{index}")
-            conditions.append(f"EXISTS (SELECT 1 FROM catalog_origins so WHERE so.catalog_item_id=i.id AND so.stale=0 AND so.source_kind IN ({','.join(placeholders)}))" if placeholders else "0=1")
+            conditions.append(f"EXISTS (SELECT 1 FROM catalog_origins so WHERE so.catalog_item_id=i.id AND so.stale=0 AND so.source_kind IN ({','.join(placeholders)}) AND {origin_archive_sql('so', query.archive)})" if placeholders else "0=1")
         if query.media:
             params["media"] = query.media
             conditions.append(f"({media_category_sql()})=:media")
         if query.item_type:
             params["item_type"] = query.item_type
             if query.item_type == "bookmark":
-                conditions.append("EXISTS (SELECT 1 FROM catalog_origins bo WHERE bo.catalog_item_id=i.id AND bo.source_kind='bookmarks' AND bo.stale=0)")
+                conditions.append(f"EXISTS (SELECT 1 FROM catalog_origins bo WHERE bo.catalog_item_id=i.id AND bo.source_kind='bookmarks' AND bo.stale=0 AND {origin_archive_sql('bo', query.archive)})")
             else:
                 conditions.append("i.item_type=:item_type")
         if query.folder:
             if "bookmarks" not in query.sources:
                 conditions.append("0=1")
             params["folder"] = query.folder
-            conditions.append("""
+            conditions.append(f"""
                 EXISTS (
                     SELECT 1 FROM catalog_origins folder_origin
                     WHERE folder_origin.catalog_item_id=i.id
                       AND folder_origin.source_kind='bookmarks' AND folder_origin.stale=0
+                      AND {origin_archive_sql('folder_origin', query.archive)}
                       AND json_valid(folder_origin.metadata_json)
                       AND (json_extract(folder_origin.metadata_json,'$.folder_path')=:folder
                            OR substr(json_extract(folder_origin.metadata_json,'$.folder_path'),1,length(:folder)+3)=:folder||' / ')
@@ -473,7 +476,7 @@ class CatalogService:
                    ({sort_expression}) AS sort_value,
                    {match_select}
                    (SELECT GROUP_CONCAT(name, char(31)) FROM (SELECT DISTINCT t.name AS name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=i.id ORDER BY t.name)) AS tag_names,
-                   (SELECT GROUP_CONCAT(DISTINCT source_kind) FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0 {eagle_clause}) AS source_names
+                   (SELECT GROUP_CONCAT(DISTINCT source_kind) FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0 {eagle_clause} AND {origin_archive_sql('o', query.archive)}) AS source_names
             FROM catalog_items i {' '.join(joins)}
             WHERE {' AND '.join(page_conditions)}
             ORDER BY sort_value {direction}, i.id ASC LIMIT :limit
@@ -513,8 +516,10 @@ class CatalogService:
     ) -> dict[str, Any]:
         """Return catalog facets with live sync state kept outside the cache."""
         cache_key, cache_revision = cache_context or self._browse_cache_context(query)
-        visibility = self._visibility_sql()
         origin_visibility = "1=1" if self._eagle_allowed() else "source_kind!='eagle'"
+        archive_clause = origin_archive_sql('catalog_origins', query.archive)
+        visibility = (self._visibility_sql() + " AND EXISTS (SELECT 1 FROM catalog_origins "
+                      "WHERE catalog_item_id=i.id AND stale=0 AND " + origin_visibility + " AND " + archive_clause + ")")
         cached = self._browse_cache.get_facets(cache_key, cache_revision)
         if cached is None:
             with self.database.engine.connect() as conn:
@@ -523,7 +528,7 @@ class CatalogService:
                     for source, count in conn.execute(
                         text(
                             "SELECT source_kind,COUNT(DISTINCT catalog_item_id) "
-                            f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} GROUP BY source_kind"
+                            f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} AND {archive_clause} GROUP BY source_kind"
                         )
                     ).all()
                 )
@@ -662,7 +667,7 @@ class CatalogService:
         return result
 
     def get_origins_for_items(
-        self, item_ids: Iterable[str], *, include_stale: bool = False, folder: str = ""
+        self, item_ids: Iterable[str], *, include_stale: bool = False, folder: str = "", archive: str = "active"
     ) -> dict[str, dict[str, dict[str, Any]]]:
         """Load the newest origin for every item/source pair in one query."""
         selected = tuple(dict.fromkeys(str(item_id) for item_id in item_ids if item_id))
@@ -682,8 +687,11 @@ class CatalogService:
             params["folder"] = folder
         eagle_clause = "AND source_kind!='eagle'" if not self._eagle_allowed() else ""
         statement = text(
-            f"SELECT * FROM catalog_origins WHERE catalog_item_id IN ({placeholders}) "
-            f"{stale_clause} {eagle_clause} "
+            "SELECT catalog_origins.*, EXISTS (SELECT 1 FROM catalog_bookmark_archives ba "
+            "JOIN catalog_origins bo ON bo.catalog_item_id=ba.catalog_item_id "
+            "WHERE ba.catalog_item_id=catalog_origins.catalog_item_id AND bo.source_kind='bookmarks' AND bo.stale=0) AS bookmark_archived "
+            f"FROM catalog_origins WHERE catalog_item_id IN ({placeholders}) "
+            f"{stale_clause} {eagle_clause} AND {origin_archive_sql('catalog_origins', archive)} "
             f"ORDER BY catalog_item_id, source_kind, {folder_order}last_seen_at DESC"
         )
         with self.database.engine.connect() as conn:

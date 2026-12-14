@@ -82,7 +82,7 @@ test('normal navigation follows the selected UI while fixed A/B links and APIs s
   assert.equal(root.links[3].getAttribute('href'), 'https://example.com/');
   const dynamic = element('A', {href: '/image/a.jpg?src=internal&return_to=%2Fboth%2Fboard%2F%3Fsrc%3Dinternal'});
   root.click({target: {closest: () => dynamic}});
-  assert.equal(new URL(dynamic.getAttribute('href'), window.location.href).searchParams.get('ui'), 'curator');
+  assert.equal(new URL(dynamic.getAttribute('href'), window.location.href).searchParams.get('ui'), 'baseline');
   assert.equal(new URL(dynamic.getAttribute('href'), window.location.href).searchParams.get('src'), 'internal');
 });
 

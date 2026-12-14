@@ -1,0 +1,17 @@
+<div class="catalog-quick-bar">
+  <nav class="catalog-quick-nav" aria-label="常用瀏覽範圍">
+    <a href="{{ quick_filter_urls.all }}" {% if not query.favorite and not query.unviewed %}aria-current="true"{% endif %} title="保留目前搜尋與來源，查看全部項目">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>全部項目
+    </a>
+    <a href="{{ quick_filter_urls.toggle_favorites }}" {% if query.favorite %}aria-current="true"{% endif %} aria-label="{{ '取消只看最愛' if query.favorite else '只看我的最愛' }}" title="可與尚未瀏覽一起使用">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 3.7 12.3a5.2 5.2 0 0 1 7.4-7.4L12 6l.9-1.1a5.2 5.2 0 0 1 7.4 7.4Z"/></svg>我的最愛
+    </a>
+    <a href="{{ quick_filter_urls.toggle_unviewed }}" {% if query.unviewed %}aria-current="true"{% endif %} aria-label="{{ '取消尚未瀏覽條件' if query.unviewed else '只看尚未瀏覽' }}" title="可與我的最愛一起使用">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>尚未瀏覽
+    </a>
+  </nav>
+  <div class="catalog-quick-actions">
+    <a href="{{ random_url }}" class="catalog-explore-link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 3 5 4-5 4M3 17h3c5 0 7-10 12-10h3M16 13l5 4-5 4M3 7h3c2 0 3 1 4 3m4 4c1 2 2 3 4 3h3"/></svg>隨機探索</a>
+    <button type="button" data-save-search-open>儲存條件</button>
+  </div>
+</div>

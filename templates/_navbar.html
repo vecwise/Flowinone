@@ -7,6 +7,7 @@
     <a class="{{ 'is-active' if not managing and not testing_routes and not testing_ui else '' }}" href="{{ url_for('catalog.navigator_page', scope='all') }}" {% if not managing and not testing_routes and not testing_ui %}aria-current="page"{% endif %}>我的收藏</a>
     <a class="{{ 'is-active' if managing else '' }}" href="{{ url_for('local.content_library') }}" {% if managing %}aria-current="page"{% endif %}>管理收藏</a>
   </div>
+  {% if request.endpoint == 'catalog.navigator_page' %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
   {% if request.endpoint != 'catalog.navigator_page' %}
   <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">搜尋所選來源的收藏</label><input id="globalSearch" type="search" placeholder="搜尋所選來源" name="q"><input type="hidden" name="scope" value="all">{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
   {% endif %}

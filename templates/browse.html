@@ -4,14 +4,17 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 {% endblock %}
 {% block page_content %}
-<main id="main-content" class="container gallery-page browse-page{% if browse.kind == 'catalog' %} navigator-page{% endif %}" data-page-family="browse"
+<main id="main-content" class="container gallery-page browse-page workbench-browse{% if browse.kind == 'catalog' %} navigator-page{% endif %}" data-page-family="browse"
 {% if browse.kind == 'catalog' %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
+  {% include 'components/_workbench_sidebar.html' %}
+  {% if request.args.get('folder_reset') == '1' %}<p class="workbench-folder-reset" role="status">已取消該資料夾來源，保留其他收藏條件。</p>{% endif %}
   {% if browse.kind != 'catalog' %}{% with page_heading=browse.heading, page_description=browse.description, page_links=browse.links %}{% include 'components/_page_header.html' %}{% endwith %}{% endif %}
   <div class="browse-controls">
   {% if browse.error %}
     <section class="gallery-empty" role="alert"><h2>無法載入來源</h2><p>{{ browse.error }}</p><a class="action-button primary" href="{{ request.full_path.rstrip('?') }}">重試載入</a><a class="action-button" href="{{ url_for('local.content_library') }}">檢查來源與同步</a></section>
   {% elif browse.kind == 'catalog' %}
     {% include 'components/_catalog_filters.html' %}
+    {% include 'components/_catalog_quick_nav.html' %}
   {% else %}
     <div class="browse-toolbar">
       <div class="gallery-search-field"><label for="browse-filter">搜尋這批項目</label><input id="browse-filter" type="search" data-browse-filter placeholder="標題或說明"></div>
@@ -27,8 +30,9 @@
     <div class="gallery-results-heading">
       {% if browse.kind == 'catalog' %}<div class="catalog-result-title"><h1>{{ gallery_heading }}</h1>{% endif %}
       <h2 id="navigator-results-heading">{{ '這批 ' if browse.batch_only else '' }}{{ browse.total }} 個項目</h2>
-      {% if browse.kind == 'catalog' %}</div>{% endif %}
+      {% if browse.kind == 'catalog' %}<span class="catalog-source-summary">來源：{{ source_summary }}</span></div>{% endif %}
       <div class="browse-display-controls">
+      {% include 'components/_gallery_columns.html' %}
       {% if browse.kind == 'catalog' %}{% include 'components/_catalog_sort.html' %}{% endif %}
       {% if browse.kind != 'catalog' %}
       <span class="browse-media-hint" data-gallery-shape-hint role="status"></span>
@@ -56,13 +60,13 @@
       {% for item in browse['items'] %}{% include 'components/_item_card.html' %}{% endfor %}
     </div>
     {% if not browse['items'] %}<section class="gallery-empty"><h3>目前沒有符合的項目</h3>
-      {% if browse.kind == 'catalog' and query.folder and 'bookmarks' not in query.sources %}
-      <p>目前來源未包含書籤，無法瀏覽此書籤資料夾。可加入書籤來源，或清除資料夾條件。</p>
+      {% if browse.kind == 'catalog' and (query.folder or query.archive == 'archived') and 'bookmarks' not in query.sources %}
+      <p>目前來源未包含書籤，請加入書籤來源以瀏覽{% if query.archive == 'archived' %}已封存書籤{% else %}此資料夾{% endif %}。</p>
       <button class="action-button primary" type="submit" form="global-source-form" name="source_action" value="add_bookmarks">加入書籤來源</button>
-      <a class="action-button" href="{{ folder_clear_url }}">清除資料夾條件</a>
-      {% elif browse.kind == 'catalog' and browse_target and browse_target.kind == 'eagle_folder' and 'eagle' not in query.sources %}
+      {% if query.folder %}<a class="action-button" href="{{ folder_clear_url }}">清除資料夾條件</a>{% endif %}
+      {% elif browse.kind == 'catalog' and browse_target and browse_target.kind in ['eagle_folder','eagle_tree'] and 'eagle' not in query.sources %}
       <p>目前來源未包含 EAGLE，請在篩選面板加入 EAGLE 來源，或清除資料夾條件。</p>
-      {% elif browse.kind == 'catalog' and browse_target and browse_target.kind == 'eagle_folder' and not eagle_available %}
+      {% elif browse.kind == 'catalog' and browse_target and browse_target.kind in ['eagle_folder','eagle_tree'] and not eagle_available %}
       <p>EAGLE 來源目前無法使用，請開啟對應的資源庫並檢查來源與同步。</p>
       {% else %}<p>可調整篩選，或在篩選面板變更來源。</p>{% endif %}
       {% if reset_url %}<a class="action-button" href="{{ reset_url }}">清除頁內篩選</a>{% endif %}
@@ -93,6 +97,9 @@
 {% endif %}
 </main>
 {% if browse.kind == 'catalog' %}{% include 'components/_catalog_extras.html' %}{% endif %}
+<script src="{{ url_for('static', filename='js/workbench_sidebar.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gallery_columns.js') }}"></script>
+{% if browse.kind == 'catalog' %}<script src="{{ url_for('static', filename='js/workbench.js') }}"></script>{% endif %}
 {% if browse.kind != 'catalog' %}<script src="{{ url_for('static', filename='js/navigator_view.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/browse_controls.js') }}"></script>
 <script src="{{ url_for('static', filename='js/browse_presentation.js') }}"></script>

@@ -155,7 +155,7 @@ def test_api_saved_conditions_and_preview_recommendations_keep_media(media_app):
     assert all(item['id'] in expected for item in related.get_json()['items'])
 
 
-@pytest.mark.parametrize('ui', ['baseline', 'curator', 'workbench'])
+@pytest.mark.parametrize('ui', ['baseline', 'workbench'])
 def test_shared_browse_ui_keeps_filters_paging_and_shape_without_filtering_data(media_app, ui):
     app, _ = media_app
     client = app.test_client()

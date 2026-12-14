@@ -1,0 +1,35 @@
+{% macro folder_nodes(nodes) %}
+{% for node in nodes %}
+<div class="workbench-folder-node" data-folder-node data-folder-key="{{ node.key }}" data-folder-search="{{ node.search }}">
+  {% if node.children or node.load_url %}<details data-folder-branch {% if node.load_url %}data-folder-load="{{ node.load_url }}"{% endif %} {% if node.expanded %}open{% endif %}>
+    <summary><a class="workbench-folder-link" href="{{ node.url }}" title="{{ node.search }}" {% if node.active %}aria-current="page"{% endif %}><span>{{ node.name }}</span><small>{{ node.count }}</small></a></summary>
+    <div class="workbench-folder-children">{{ folder_nodes(node.children) }}</div>
+  </details>
+  {% else %}<a class="workbench-folder-link" href="{{ node.url }}" title="{{ node.search }}" {% if node.active %}aria-current="page"{% endif %}><span>{{ node.name }}</span><small>{{ node.count }}</small></a>{% endif %}
+  {% if node.available is defined and not node.available %}<small class="workbench-sidebar-note">素材路徑目前無法使用</small>{% endif %}
+</div>
+{% endfor %}
+{% endmacro %}
+<aside class="workbench-sidebar" aria-label="素材工作台導覽">
+  <div class="workbench-sidebar-intro"><span>素材工作台</span><small>收藏、整理，接著探索</small></div>
+  <nav class="workbench-library-nav" aria-label="收藏範圍">
+    {% for entry in workbench_nav %}
+    <a href="{{ entry.url }}" data-workbench-range="{{ entry.key }}" {% if entry.active %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">{% if entry.key == 'all' %}<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>{% elif entry.key == 'favorites' %}<path d="M12 20 4 12a5 5 0 0 1 8-6 5 5 0 0 1 8 6Z"/>{% elif entry.key == 'unviewed' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>{% else %}<path d="M3 3h18v5H3Zm2 5v13h14V8m-10 5h6"/>{% endif %}</svg>
+      <span>{{ entry.label }}</span><small>{{ entry.count }}</small>
+    </a>
+    {% endfor %}
+  </nav>
+  {% if workbench_sections %}<label class="sr-only" for="workbench-folder-search">尋找資料夾</label><input id="workbench-folder-search" type="search" placeholder="尋找資料夾…" data-workbench-folder-search>{% endif %}
+  {% for section in workbench_sections %}
+  <section class="workbench-folders" data-folder-section="{{ section.key }}" aria-labelledby="workbench-{{ section.key }}-title">
+    <div class="workbench-folders-heading"><h2 id="workbench-{{ section.key }}-title">{{ section.label }}</h2><span>含子資料夾</span></div>
+    {% if section.note %}<p class="workbench-sidebar-note">{{ section.note }}</p>{% endif %}
+    <div class="workbench-folder-tree">{{ folder_nodes(section.nodes) }}</div>
+    {% if not section.nodes and not section.note %}<p class="workbench-sidebar-note">尚無資料夾，請檢查來源與同步。</p>{% endif %}
+  </section>
+  {% endfor %}
+  <p class="workbench-sidebar-note" data-workbench-folder-empty hidden>找不到符合的已載入資料夾。</p>
+  <small class="workbench-sidebar-note">數字為此範圍已索引的項目；本機未索引資料夾仍可展開。</small>
+</aside>
+<div class="bookmark-archive-feedback" data-bookmark-archive-feedback hidden role="status"><span data-bookmark-archive-message></span><button type="button" data-bookmark-archive-undo>復原</button><button type="button" data-bookmark-archive-dismiss aria-label="關閉封存提示">×</button></div>

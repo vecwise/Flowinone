@@ -25,8 +25,6 @@ from .ui import render_media_detail, render_source_browse, render_source_error
 from .common import (
     build_detail_actions,
     catalog_related_for_origin,
-    decorate_related_items,
-    merge_related,
     normalize_current_url,
     require_feature,
     serialize_detail,
@@ -267,10 +265,7 @@ def _render_eagle_detail(item_id: str, media_kind: str):
         catalog_origin=("eagle", item_id),
         media=detail_dict,
         metadata=metadata_dict,
-        related_items=merge_related(
-            decorate_related_items(metadata_dict.get("similar"), metadata_dict),
-            catalog_related_for_origin("eagle", item_id),
-        ),
+        related_items=catalog_related_for_origin("eagle", item_id),
         recommended_actions=build_detail_actions(media_kind, metadata_dict),
     )
 

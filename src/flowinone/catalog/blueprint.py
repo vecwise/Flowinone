@@ -26,6 +26,7 @@ from .similarity import CatalogSimilarityService
 from .sync import CatalogSyncService
 from .eagle_library import EagleLibraryService
 from .targets import BrowseTargetService
+from .workbench import sidebar_context
 
 NAVIGATOR_SCOPE_SOURCES = {
     "gallery": tuple(source for source in CATALOG_SOURCES if source != "resources"),
@@ -71,6 +72,7 @@ def _navigator_query() -> CatalogQuery:
         tags=request.args.getlist("tags") or request.args.get("tags"),
         tag_mode=request.args.get("tag_mode"), favorite=request.args.get("favorite"),
         unviewed=request.args.get("unviewed"),
+        archive=request.args.get("archive"),
         duration_min=request.args.get("duration_min"), duration_max=request.args.get("duration_max"),
         added_from=request.args.get("added_from"), added_to=request.args.get("added_to"),
         sort=request.args.get("sort"), seed=request.args.get("seed"),
@@ -100,6 +102,8 @@ def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) ->
         pairs.append(("favorite", "1"))
     if query.unviewed:
         pairs.append(("unviewed", "1"))
+    if query.archive == "archived":
+        pairs.append(("archive", "archived"))
     if query.duration_min is not None:
         pairs.append(("duration_min", str(query.duration_min)))
     if query.duration_max is not None:
@@ -157,7 +161,7 @@ def _gallery_home(query: CatalogQuery) -> bool:
     return not any((query.q, query.item_type, query.media, query.folder, query.target, query.tags,
                     query.favorite, query.unviewed, query.duration_min is not None,
                     query.duration_max is not None, query.added_from, query.added_to,
-                    query.cursor, query.sort != "recently_added"))
+                    query.cursor, query.sort != "recently_added", query.archive == "archived"))
 
 
 def _gallery_filter_chips(query: CatalogQuery) -> list[dict]:
@@ -183,6 +187,8 @@ def _gallery_filter_chips(query: CatalogQuery) -> list[dict]:
         add("只看最愛", favorite=False)
     if query.unviewed:
         add("尚未瀏覽", unviewed=False)
+    if query.archive == "archived":
+        add("已封存的 Chrome 書籤", archive="active")
     if query.duration_min is not None or query.duration_max is not None:
         minimum = query.duration_min if query.duration_min is not None else 0
         maximum = query.duration_max if query.duration_max is not None else "不限"
@@ -255,6 +261,7 @@ def _navigator_recent_sessions(service: CatalogService) -> list[dict]:
             or session_query.target
             or session_query.favorite
             or session_query.unviewed
+            or session_query.archive == "archived"
             or session_query.duration_min is not None
             or session_query.duration_max is not None
             or session_query.sources != NAVIGATOR_SCOPE_SOURCES[scope]
@@ -304,6 +311,8 @@ def _saved_search_summary(query: CatalogQuery) -> str:
         details.append("我的最愛")
     if query.unviewed:
         details.append("尚未瀏覽")
+    if query.archive == "archived":
+        details.append("已封存書籤")
     if query.item_type:
         details.append(ITEM_TYPE_LABELS.get(query.item_type, query.item_type))
     if query.media:
@@ -418,7 +427,7 @@ def navigator_page():
     next_url = None
     if payload["next_cursor"]:
         next_url = _navigator_url(query, cursor=payload["next_cursor"])
-    folder_children = service.folder_children(query.folder)
+    folder_children = service.folder_children(query.folder, archive=query.archive)
     folder_crumbs = []
     folder_parts = query.folder.split(" / ") if query.folder else []
     for depth in range(1, len(folder_parts) + 1):
@@ -427,7 +436,7 @@ def navigator_page():
     topics = _navigator_topics(
         service, query, payload["facets"], active_sources=active_sources,
     ) if active_sources else []
-    reset_query = CatalogQuery.create(scope=query.scope, sources=query.sources)
+    reset_query = CatalogQuery.create(scope=query.scope, sources=query.sources, archive=query.archive)
     random_values = query.public_dict()
     random_values.update({"sort": "random", "seed": 0, "cursor": ""})
     active_context = getattr(g, "navigator_context", None)
@@ -443,10 +452,14 @@ def navigator_page():
     filter_chips = _gallery_filter_chips(query)
     gallery_heading = (
         active_context["label"] if active_context else
+        "已封存的 Chrome 書籤" if query.archive == "archived" else
         g.navigator_target["label"] if query.target else
         "、".join(query.tags) if query.tags else
         f"「{query.q}」的搜尋結果" if query.q else
         query.folder.rsplit(" / ", 1)[-1] if query.folder else
+        "尚未瀏覽的最愛" if query.favorite and query.unviewed else
+        "我的最愛" if query.favorite else
+        "尚未瀏覽" if query.unviewed else
         f"{MEDIA_LABELS[query.media]}收藏" if query.media else "全部收藏"
     )
     source_summary = "全部來源" if set(query.sources) == set(CATALOG_SOURCES) else "＋".join(
@@ -455,9 +468,10 @@ def navigator_page():
     show_context = bool(
         active_context or query.q or query.item_type or query.media or query.folder or query.target or query.tags
         or query.favorite or query.unviewed or query.duration_min is not None
-        or query.duration_max is not None or query.added_from or query.added_to
+        or query.duration_max is not None or query.added_from or query.added_to or query.archive == "archived"
     )
     return render_catalog_browse(
+        **sidebar_context(_database(), query, eagle_allowed=eagle_available),
         title=f"{gallery_heading} · Flowinone",
         gallery_heading=gallery_heading,
         gallery_home=_gallery_home(query),
@@ -493,20 +507,11 @@ def navigator_page():
         recent_sessions=_navigator_recent_sessions(service),
         saved_searches=_navigator_saved_searches(service),
         quick_filter_urls={
-            "favorites": _navigator_url(
-                CatalogQuery.create(
-                    scope=query.scope,
-                    sources=query.sources,
-                    favorite=True,
-                )
-            ),
-            "unviewed": _navigator_url(
-                CatalogQuery.create(
-                    scope=query.scope,
-                    sources=query.sources,
-                    unviewed=True,
-                )
-            ),
+            "all": _quick_filter_url(query, favorite=False, unviewed=False),
+            "favorites": _quick_filter_url(query, favorite=True),
+            "unviewed": _quick_filter_url(query, unviewed=True),
+            "toggle_favorites": _quick_filter_url(query, favorite=not query.favorite),
+            "toggle_unviewed": _quick_filter_url(query, unviewed=not query.unviewed),
         },
         folder_children=[
             {**folder, "url": _quick_filter_url(query, folder=folder["path"], cursor="")}

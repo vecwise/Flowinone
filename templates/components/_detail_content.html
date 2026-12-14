@@ -58,9 +58,10 @@
   </section>
   <aside id="related" class="side-rail ui-detail-related" aria-labelledby="{{ 'navigator-detail-related-title' if preview else 'detail-related-title' }}">
     <h2 id="{{ 'navigator-detail-related-title' if preview else 'detail-related-title' }}">接著看</h2>
+    {% if preview %}<p class="navigator-related-hint">從目前來源與篩選中，找相近的收藏。</p>{% endif %}
     <div class="rail-list" {% if preview %}data-gallery-detail-related{% endif %}>
       {% if not preview %}{% for item in related_items %}
-      <a class="rail-card" href="{{ item.url }}"><img src="{{ item.thumbnail_route or url_for('static', filename='default_thumbnail.svg') }}" alt="" loading="lazy"><span><strong>{{ item.title }}</strong><span>{{ item.why }}</span></span></a>
+      <a class="rail-card" href="{{ item.url }}" data-related-item="{{ item.id }}"{% if item.target_blank %} target="_blank" rel="noopener noreferrer"{% endif %}><img src="{{ item.thumbnail_route or url_for('static', filename='default_thumbnail.svg') }}" alt="" loading="lazy"><span><strong>{{ item.title }}</strong><span data-recommendation-reason>{{ item.why }}</span></span></a>
       {% else %}<p class="small-note">目前沒有相關項目。</p>{% endfor %}{% endif %}
     </div>
     {% if not preview and recommended_actions %}

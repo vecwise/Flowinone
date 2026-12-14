@@ -35,7 +35,7 @@ def test_every_variant_renders_all_three_families_and_version_comparison(ui_app,
         assert page.html["data-ui"] == variant
         assert page.select_one(f'main[data-page-family="{family}"]')
         assert page.select_one(f'[data-ui-select] option[value="{variant}"][selected]')
-        assert all(len(select.select('option')) == 3 for select in page.select('[data-ui-select]'))
+        assert all(len(select.select('option')) == len(UI_KEYS) for select in page.select('[data-ui-select]'))
         assert f"ui={variant}" in page.select_one('.nav-links a')["href"]
         assert page.select_one('script[src="/static/js/ui_switcher.js"]')
         if family == "browse":
@@ -43,7 +43,7 @@ def test_every_variant_renders_all_three_families_and_version_comparison(ui_app,
             assert page.select_one('.app-settings [data-ui-select]')
 
 
-def test_lab_has_nine_fair_comparison_links_and_preserves_original_page(ui_app):
+def test_lab_has_fair_comparison_links_and_preserves_original_page(ui_app):
     client = ui_app.test_client()
     resource = client.post("/api/resources", json={
         "url": "https://example.com/lab", "title": "Lab sample", "enqueue": False,
@@ -51,8 +51,8 @@ def test_lab_has_nine_fair_comparison_links_and_preserves_original_page(ui_app):
     original = "/navigator/?source=local&source=bookmarks&tags=設計&tags=UX&seed=123#item-one"
     page = BeautifulSoup(client.get("/ui-lab/", query_string={"return_to": original}).data, "html.parser")
     assert page.select_one('main[data-page-family="manage"]')
-    assert len(page.select('[data-ui-candidate]')) == 3
-    assert len(page.select('[data-ui-scenario]')) == 9
+    assert len(page.select('[data-ui-candidate]')) == len(UI_KEYS)
+    assert len(page.select('[data-ui-scenario]')) == len(UI_KEYS) * 3
     for family in ("browse", "detail", "manage"):
         targets = [urlsplit(link["href"]) for link in page.select(f'[data-ui-scenario="{family}"]')]
         assert len({target.path for target in targets}) == 1
@@ -79,7 +79,7 @@ def test_lab_empty_data_reports_missing_detail_and_invalid_variant_uses_baseline
     page = BeautifulSoup(client.get("/ui-lab/?ui=unknown").data, "html.parser")
     assert page.html["data-ui"] == "baseline"
     assert "目前沒有可用詳情樣本" in page.get_text()
-    assert len(page.select('a[data-ui-scenario="detail"]')) == 3
+    assert len(page.select('a[data-ui-scenario="detail"]')) == len(UI_KEYS)
     assert "準備詳情樣本" in page.select_one('a[data-ui-scenario="detail"]').get_text()
 
 
@@ -93,7 +93,7 @@ def test_ui_does_not_change_catalog_query_or_api_and_survives_redirects(ui_app):
     assert parse_qs(urlsplit(response.location).query) == {"scope": ["all"], "ui": ["workbench"]}
     legacy = client.get("/slide/nested/folder/?src=internal&tag=A&tag=B&ui=curator")
     assert parse_qs(urlsplit(legacy.location).query) == {
-        "src": ["internal"], "tag": ["A", "B"], "view": ["reader"], "ui": ["curator"],
+        "src": ["internal"], "tag": ["A", "B"], "view": ["reader"], "ui": ["baseline"],
     }
     page = BeautifulSoup(client.get("/resources/?ui=workbench").data, "html.parser")
     token = page.select_one('input[name="csrf_token"]')["value"]

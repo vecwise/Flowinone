@@ -28,11 +28,15 @@ class BrowseTarget:
     @classmethod
     def parse(cls, value: str) -> "BrowseTarget":
         kind, separator, reference = str(value).partition(":")
-        if not separator or kind not in {"tag", "person", "eagle_folder"} or not reference:
+        if not separator or kind not in {"tag", "person", "eagle_folder", "eagle_tree", "local_folder"} or not reference:
             raise ValueError("不支援的瀏覽入口。")
         if len(value) > 1000 or any(ord(char) < 32 for char in value):
             raise ValueError("瀏覽入口格式不正確。")
-        if kind == "eagle_folder":
+        if kind == 'local_folder':
+            from .folders import local_reference
+            root, path = local_reference(reference)
+            return cls(kind, f'{root}:{path}')
+        if kind in {"eagle_folder", "eagle_tree"}:
             library, separator, reference = reference.partition(":")
             if not separator or not reference or not re.fullmatch(r"[0-9a-f]{64}|legacy", library):
                 raise ValueError("EAGLE 資料夾入口缺少有效的資源庫識別。")
@@ -94,9 +98,22 @@ class BrowseTargetService:
 
     def describe(self, value: str) -> dict:
         target = BrowseTarget.parse(value)
-        if target.kind == "eagle_folder":
+        if target.kind == 'local_folder':
+            from .folders import local_reference, local_root
+            root, path = local_reference(target.reference)
+            base = local_root(root)
+            if base is None:
+                raise LookupError(value)
+            return {'kind': target.kind, 'target': target.key, 'label': path.rsplit('/', 1)[-1] or base.name,
+                    'prefix': '本機資料夾'}
+        if target.kind in {"eagle_folder", "eagle_tree"}:
             if target.library != self.eagle_library():
                 raise LookupError(value)
+            if target.kind == 'eagle_tree':
+                from .folders import eagle_folders
+                _, folders = eagle_folders(self.database)
+                return {'kind':target.kind,'target':target.key,'label':folders.get(target.reference, {}).get('name',target.reference),
+                        'prefix':'Eagle 資料夾（含子層）'}
             return {"kind": target.kind, "target": target.key,
                     "label": self._folder_names().get(target.reference, target.reference),
                     "prefix": "EAGLE 資料夾"}
@@ -115,6 +132,18 @@ class BrowseTargetService:
     def predicate(self, value: str, *, sources, eagle_allowed: bool) -> tuple[str, dict]:
         target = BrowseTarget.parse(value)
         params = {"target_id": target.reference}
+        if target.kind == 'local_folder':
+            from .folders import local_reference, local_root
+            root, path = local_reference(target.reference)
+            base = local_root(root)
+            if 'local' not in sources or base is None or not (base / path).resolve().is_relative_to(base):
+                return '0=1', {}
+            return ("""EXISTS (SELECT 1 FROM catalog_origins bo WHERE bo.catalog_item_id=i.id
+                AND bo.source_kind='local' AND bo.stale=0
+                AND ((:local_root='internal' AND instr(COALESCE(bo.detail_uri,''),'src=internal')>0)
+                  OR (:local_root='external' AND instr(COALESCE(bo.detail_uri,''),'src=internal')=0))
+                AND (:local_path='' OR substr(bo.source_path,1,length(:local_path)+1)=:local_path||'/'))""",
+                {'local_root': root, 'local_path': path})
         if target.kind == "tag":
             return ("EXISTS (SELECT 1 FROM catalog_item_tags bt "
                     "WHERE bt.catalog_item_id=i.id AND bt.tag_id=:target_id)", params)
@@ -123,7 +152,14 @@ class BrowseTargetService:
                     "WHERE bp.catalog_item_id=i.id AND bp.person_id=:target_id)", params)
         if not eagle_allowed or "eagle" not in sources or target.library != self.eagle_library():
             return "0=1", {}
-        return ("""
+        if target.kind == 'eagle_tree':
+            import json
+            from .folders import eagle_folders, descendants
+            _, folders = eagle_folders(self.database)
+            params['target_folders'] = json.dumps(descendants(folders, target.reference))
+        membership = ('IN (SELECT value FROM json_each(:target_folders))'
+                      if target.kind == 'eagle_tree' else '=:target_id')
+        return (f"""
             EXISTS (
                 SELECT 1 FROM catalog_origins bo,
                 json_each(CASE WHEN json_valid(bo.metadata_json)
@@ -134,7 +170,7 @@ class BrowseTargetService:
                   AND CASE WHEN bf.type='text' THEN bf.value
                            WHEN bf.type='object' THEN COALESCE(
                                json_extract(bf.value,'$.id'),json_extract(bf.value,'$.folderId'),
-                               json_extract(bf.value,'$.folder_id')) END=:target_id
+                               json_extract(bf.value,'$.folder_id')) END {membership}
             )
         """, params)
 

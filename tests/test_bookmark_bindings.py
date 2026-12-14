@@ -628,6 +628,31 @@ def test_mirror_dedup_then_url_change_preserves_surviving_row_and_user_metadata(
         assert conn.execute(text('SELECT count(*) FROM bookmark_url_history')).scalar()==1
 
 
+def test_source_archive_survives_mirror_folder_and_bound_url_changes_without_writing_chrome(seeded, monkeypatch, tmp_path):
+    from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
+    from src.flowinone.catalog.query import CatalogQuery
+    seed = seeded()
+    enable_mirror(seed, monkeypatch, tmp_path)
+    archives = BookmarkArchiveService(seed.db)
+    archives.set_archived(seed.cid, True)
+    before = seed.path.read_bytes()
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert seed.path.read_bytes() == before
+    seed.nodes[0]['url'] = 'https://example.com/new'
+    seed.payload['roots']['bookmark_bar']['children'][0]['name'] = 'Moved folder'
+    write_nodes(seed)
+    moved = seed.path.read_bytes()
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert seed.path.read_bytes() == moved
+    assert archives.archived_ids([seed.cid]) == {seed.cid}
+    assert CatalogService(seed.db).list(CatalogQuery.create(sources=['bookmarks']))['total_estimate'] == 0
+    assert CatalogService(seed.db).list(CatalogQuery.create(sources=['resources']))['total_estimate'] == 1
+    archived = CatalogService(seed.db).list(CatalogQuery.create(archive='archived', sources=['bookmarks']))
+    assert archived['items'][0]['id'] == seed.cid
+    archives.set_archived(seed.cid, False)
+    assert CatalogService(seed.db).get(seed.cid)['favorite']
+
+
 def test_mirror_manual_origin_prevents_content_and_thumbnail_deletion(seeded,monkeypatch,tmp_path):
     seed = seeded();store = enable_mirror(seed,monkeypatch,tmp_path)
     seed.service.create_url('https://example.com/old',enqueue=False)

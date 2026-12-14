@@ -202,10 +202,6 @@ def resource_detail(resource_id: str):
         resource=resource,
         content_versions=content_versions,
         jobs=service.jobs.list_for_resource(resource_id),
-        similar_resources=[
-            decorate_resource(item)
-            for item in service.repository.find_similar(resource_id, limit=6)
-        ],
         ai_available=EnrichmentService(_database()).ai.available,
         resource_type_labels=RESOURCE_TYPE_LABELS,
         notice=request.args.get("notice"),

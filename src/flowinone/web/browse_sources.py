@@ -53,6 +53,16 @@ def source_return_url(value: str, sources: tuple[str, ...]) -> str:
                  and not (key == "type" and item == "bookmark")]
         pairs.extend([("scope", "all"), *(("source", source) for source in sources)])
         target = target._replace(query=urlencode(pairs), fragment="")
+        # A folder from a deselected source cannot remain the active set.
+        values = dict(pairs)
+        folder_target = values.get('target', '')
+        removed = ((values.get('folder') and 'bookmarks' not in sources)
+                   or (folder_target.startswith(('eagle_tree:', 'eagle_folder:')) and 'eagle' not in sources)
+                   or (folder_target.startswith('local_folder:') and 'local' not in sources))
+        if removed:
+            pairs = [(key, item) for key,item in pairs if key not in {'folder','target'}]
+            pairs.append(('folder_reset','1'))
+            target = target._replace(query=urlencode(pairs))
     return urlunsplit(target._replace(scheme="", netloc=""))
 
 

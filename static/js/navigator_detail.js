@@ -1,6 +1,10 @@
 (function initializeNavigatorDetail(global) {
   'use strict';
 
+  function relatedReason(item) {
+    return item.recommendation_reason || '相關內容';
+  }
+
   function createNavigatorDetail(root = global.document) {
     const dialog = root?.querySelector('[data-gallery-detail]');
     const page = root?.querySelector('[data-navigator-query-payload]');
@@ -10,6 +14,7 @@
     const params = new URLSearchParams();
     (query.sources || []).forEach((source) => params.append('source', source));
     if (query.folder) params.set('folder', query.folder);
+    if (query.archive === 'archived') params.set('archive', 'archived');
     const itemSuffix = params.toString() ? `?${params}` : '';
     const relatedParams = new URLSearchParams(params);
     ['q', 'scope', 'type', 'media', 'target', 'tag_mode', 'duration_min', 'duration_max', 'added_from', 'added_to'].forEach((key) => {
@@ -92,7 +97,7 @@
       related.replaceChildren();
       if (!items.length) {
         const empty = root.createElement('p');
-        empty.textContent = '目前沒有相關內容。';
+        empty.textContent = '目前條件下沒有相關內容。可調整篩選，或返回收藏繼續逛。';
         related.append(empty);
         return;
       }
@@ -109,8 +114,7 @@
         const name = root.createElement('strong');
         name.textContent = item.title;
         const hint = root.createElement('small');
-        const shared = item.reason?.shared_tags || [];
-        hint.textContent = shared.length ? `共同標籤：${shared.slice(0, 2).join('、')}` : (item.launch_source_label || '相關內容');
+        hint.textContent = relatedReason(item);
         label.append(name, hint);
         button.append(thumb, label);
         if (!item.is_eagle_album) button.addEventListener('click', () => {
@@ -132,7 +136,8 @@
         video.poster = thumbnail;
         video.src = item.playback_uri;
       }
-      source.textContent = [item.launch_source_label, item.item_type].filter(Boolean).join(' · ');
+      const typeLabels = {image: '圖片', video: '影片', bookmark: '網頁', web_page: '網頁', article: '文章', pdf: 'PDF', album: '漫畫／圖集', github: 'GitHub', file: '檔案', folder: '資料夾', unknown: '其他'};
+      source.textContent = [item.launch_source_label, typeLabels[item.item_type] || '收藏', item.site_domain].filter(Boolean).join(' · ');
       folder.hidden = item.launch_source !== 'bookmarks' || !item.folder_path;
       if (!folder.hidden) {
         folder.textContent = `資料夾：${item.folder_path}`;

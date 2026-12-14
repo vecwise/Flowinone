@@ -15,6 +15,7 @@ from src.flowinone.resource_library.models import utc_now_text
 
 from .browse import CatalogService
 from .query import CatalogQuery
+from .recommendation_reasons import recommendation_reason
 
 
 def _tokens(value: str) -> set[str]:
@@ -99,6 +100,7 @@ class DiscoveryService:
         self, item_id: str, *, limit: int = 18, context: CatalogQuery | None = None
     ) -> list[dict[str, Any]]:
         limit = max(1, min(limit, 100))
+        context = context or CatalogQuery()
         source_item = self.catalog.get(item_id)
         with self.database.engine.connect() as conn:
             rows = list(
@@ -118,7 +120,9 @@ class DiscoveryService:
                 continue
             if item["hidden"]:
                 continue
-            output.append({**item, "relation_type": row["relation_type"], "score": row["score"], "reason": json.loads(row["reason_json"] or "{}")})
+            reason = json.loads(row["reason_json"] or "{}")
+            output.append({**item, "relation_type": row["relation_type"], "score": row["score"], "reason": reason,
+                           "recommendation_reason": recommendation_reason(reason)})
             if len(output) >= limit:
                 return output
 
@@ -151,7 +155,9 @@ class DiscoveryService:
             except LookupError:
                 continue
             shared_tags = sorted(source_tags.intersection(item["tags"]))
-            output.append({**item, "relation_type": "shared_tags", "score": float(candidate["shared_count"]), "reason": {"shared_tags": shared_tags}})
+            reason = {"shared_tags": shared_tags}
+            output.append({**item, "relation_type": "shared_tags", "score": float(candidate["shared_count"]), "reason": reason,
+                           "recommendation_reason": recommendation_reason(reason)})
             if len(output) >= limit:
                 break
         return output

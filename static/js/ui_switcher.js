@@ -1,6 +1,6 @@
 (function initializeUI(global) {
   'use strict';
-  const KEYS = ['baseline', 'curator', 'workbench'];
+  const KEYS = ['baseline', 'workbench'];
   const normalize = (key) => KEYS.includes(key) ? key : 'baseline';
   const isPagePath = (path) => path === '/' || path === '/search' || path === '/item_db'
     || /^\/(navigator(?:\/views\/[^/]+)?|library|route-guide|ui-lab|folders|both(?:\/.*)?|grid(?:\/.*)?|slide(?:\/.*)?|chrome(?:\/.*)?|chrome_youtube|image\/.*|video\/.*|catalog\/duplicate-review|EAGLE_(?:folders|folder\/[^/]+|tags|tag\/[^/]+|smart_folders|smart_folder\/[^/]+|stream|image\/[^/]+|video\/[^/]+))\/?$/.test(path)
@@ -70,6 +70,7 @@
       active = true;
       // The DOM stays mounted: draft text, file inputs, dialogs and media survive.
       root.documentElement.dataset.ui = selected;
+      if (global.CustomEvent) root.dispatchEvent(new global.CustomEvent('flowinone:ui-changed'));
       root.querySelectorAll('[data-ui-select]').forEach((select) => { select.value = selected; });
       root.querySelectorAll('[data-ui-current]').forEach((badge) => {
         badge.hidden = badge.dataset.uiCurrent !== selected;

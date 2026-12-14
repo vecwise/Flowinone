@@ -1,0 +1,44 @@
+<article class="media-reading-content" aria-labelledby="media-reading-title">
+  <div class="media-reading-stage" data-detail-kind="{{ detail.kind }}">
+    {% if detail.kind == 'video' %}
+    <video controls preload="metadata" playsinline{% if detail.thumbnail_url and '/static/default_' not in detail.thumbnail_url %} poster="{{ detail.thumbnail_url }}"{% endif %} aria-label="{{ detail.title }}">
+      <source src="{{ detail.source_url }}" type="{{ detail.mime_type }}">您的瀏覽器無法播放此影片。
+    </video>
+    {% else %}
+    <img src="{{ detail.source_url }}" alt="{{ detail.title }}" decoding="async">
+    {% endif %}
+  </div>
+  <section class="media-reading-info">
+    <div class="media-reading-heading">
+      <div><p class="media-reading-source">{{ detail.source_label }}</p><h1 id="media-reading-title">{{ detail.title }}</h1></div>
+      <div class="action-row media-reading-actions">
+        {% if detail.original_url %}<a class="action-button" href="{{ detail.original_url }}" target="_blank" rel="noopener noreferrer">開啟來源</a>{% endif %}
+        {% if detail.download_url %}<a class="action-button" href="{{ detail.download_url }}" download>下載{{ '影片' if detail.kind == 'video' else '圖片' }}</a>{% endif %}
+      </div>
+    </div>
+    <div class="media-reading-facts">{% for value in [metadata.ext|upper if metadata.ext else none, media.size_display, media.modified_time] %}{% if value %}<span>{{ value }}</span>{% endif %}{% endfor %}</div>
+    {% if detail.description %}<p class="media-reading-description">{{ detail.description }}</p>{% endif %}
+    {% for kind, label in [('tag', '標籤'), ('person', '人物'), ('eagle_folder', '資料夾')] %}
+    {% set entries = detail.browse_targets|selectattr('kind', 'equalto', kind)|list %}
+    {% if entries %}<div class="media-reading-group navigator-browse-group" aria-label="{{ label }}"><h2>{{ label }}</h2><div class="gallery-tags">{% for entry in entries %}<a href="{{ entry.url }}">{{ entry.label }}</a>{% endfor %}</div></div>{% endif %}
+    {% endfor %}
+    {% if not detail.browse_targets|selectattr('kind', 'equalto', 'tag')|list and detail.tags %}
+    <div class="media-reading-group"><h2>標籤</h2><div class="gallery-tags">{% for tag in detail.tags %}<a href="{{ url_for('catalog.navigator_page', tags=tag) }}">{{ tag }}</a>{% endfor %}</div></div>
+    {% endif %}
+    {% if not detail.browse_targets|selectattr('kind', 'equalto', 'eagle_folder')|list and metadata.folders %}
+    <div class="media-reading-group"><h2>資料夾</h2><div class="gallery-tags">{% for folder in metadata.folders %}<a href="{{ folder.url }}">{{ folder.name }}</a>{% endfor %}</div></div>
+    {% endif %}
+    <details class="media-reading-metadata"><summary>檔案資訊與位置</summary>{% include 'components/_metadata_panel.html' %}</details>
+  </section>
+</article>
+<section id="related" class="detail-recommendations" aria-labelledby="detail-related-title">
+  <div class="detail-recommendations-heading"><h2 id="detail-related-title">接著看</h2><p>依目前瀏覽條件，探索相關收藏</p></div>
+  <div class="detail-recommendations-grid">
+    {% for item in related_items %}
+    <a class="detail-recommendation" href="{{ item.url }}"{% if item.target_blank %} target="_blank" rel="noopener noreferrer"{% endif %} data-related-item="{{ item.id }}">
+      <div class="detail-recommendation-cover"><img src="{{ item.thumbnail_route or url_for('static', filename='default_thumbnail.svg') }}" alt="" loading="lazy" decoding="async" width="640" height="360"><span>{{ item.launch_source_label }}</span></div>
+      <h3>{{ item.title }}</h3><p data-recommendation-reason>{{ item.why }}</p>
+    </a>
+    {% else %}<p class="detail-recommendations-empty">目前條件下沒有相關內容。可以返回收藏調整篩選，再繼續探索。</p>{% endfor %}
+  </div>
+</section>

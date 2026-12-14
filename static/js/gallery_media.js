@@ -220,6 +220,7 @@
   }
   root.addEventListener('flowinone:view-changed', () => { scheduleLayout(); observeMedia(); maybeLoad(); updateShareLink(); });
   root.addEventListener('flowinone:shape-changed', () => { scheduleLayout(); updateShareLink(); });
+  root.addEventListener('flowinone:columns-changed', scheduleLayout);
   global.addEventListener('scroll', maybeLoad, {passive: true});
   global.addEventListener('pagehide', savePosition);
   root.addEventListener('click', (event) => { if (event.target.closest('.gallery-card a')) savePosition(); }, true);

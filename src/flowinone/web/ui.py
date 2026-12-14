@@ -70,7 +70,19 @@ def source_media_uri(uri, source, kind):
 
 
 def render_source_browse(*, metadata: dict, data: list[dict]):
+    from .database import request_database
+    from .browse_sources import current_sources
+    from src.flowinone.catalog.query import CatalogQuery
+    from src.flowinone.catalog.browse import CatalogService
+    from src.flowinone.catalog.workbench import sidebar_context
     source = request.blueprint or "local"
+    if source == 'chrome':
+        from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
+        from src.flowinone.resource_library.canonical import normalize_resource_url
+        archived = BookmarkArchiveService(request_database()).archived_urls()
+        if archived:
+            data = [item for item in data if item.get('media_type') != 'bookmark'
+                    or normalize_resource_url(item.get('url') or '') not in archived]
     cards = source_cards(data, source)
     preferred = source_preference()
     excluded = bool(preferred and ("bookmarks" if source == "chrome" else source) not in preferred)
@@ -93,6 +105,9 @@ def render_source_browse(*, metadata: dict, data: list[dict]):
                 "previous_url": None if excluded else pagination.get("previous_url"), "next_url": None if excluded else pagination.get("next_url"),
                 "error": metadata.get("error"), "batch_only": metadata.get("category") == "stream"},
         view=browse_view(), item_type_labels=ITEM_TYPE_LABELS, media_scope=media_scope,
+        **sidebar_context(request_database(), CatalogQuery.create(sources=current_sources(),
+            favorite=request.args.get('favorite'), unviewed=request.args.get('unviewed')),
+            eagle_allowed=bool(get_feature_flags().get('eagle')) and CatalogService(request_database())._eagle_allowed()),
     ), metadata.get("status_code", 200)
 
 
@@ -120,7 +135,7 @@ def render_media_detail(**context):
     context.setdefault("title", f"{metadata.get('name') or media.get('name') or '項目詳情'} · Flowinone")
     return render_template("detail.html", detail={
         "kind": context["media_kind"], "title": metadata.get("name") or media.get("name"),
-        "source_label": ITEM_TYPE_LABELS[context["media_kind"]],
+        "source_label": " · ".join(filter(None, (SOURCE_LABELS.get(origin[0]) if origin else None, ITEM_TYPE_LABELS[context["media_kind"]]))),
         "description": metadata.get("description"), "tags": metadata.get("tags") or [],
         "parent_url": safe_browse_return(request.args.get("return_to")) or safe_browse_return(media.get("parent_url")) or url_for("local.index"),
         "thumbnail_url": media.get("thumbnail_route"), "source_url": media.get("source_url"),
@@ -154,15 +169,9 @@ def safe_browse_return(value):
 def render_resource_detail(**context):
     resource = context["resource"]
     current_context = context.get("current_context") or {}
-    related = [
-        {"title": item["title"], "url": item["detail_url"] + (
-             "?" + urlencode({"return_to": current_context["return_url"]}) if current_context.get("return_url") else ""),
-         "thumbnail_route": item.get("thumbnail_url"), "why": item.get("domain") or item["source_type"]}
-        for item in context.get("similar_resources", [])
-    ]
-    if source_preference():
-        from .common import catalog_related_for_origin
-        related = catalog_related_for_origin("resources", resource["id"], limit=6)
+    from .common import catalog_related_for_origin
+
+    related = catalog_related_for_origin("resources", resource["id"])
     return render_template("detail.html", detail={
         "kind": "resource", "title": resource["title"],
         "source_label": f"{context['resource_type_labels'].get(resource['source_type'], resource['source_type'])} · {resource.get('domain') or '網站'}",

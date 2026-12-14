@@ -10,12 +10,9 @@ UI_VARIANTS = (
     {"key": "baseline", "label": "目前基準", "number": "00", "tagline": "熟悉的收藏入口",
      "description": "沿用熟悉的配色，以緊密縮圖、精簡標題與收合資訊快速瀏覽。",
      "layouts": ("緊密縮圖網格與精簡搜尋列", "內容與接著看雙欄", "來源卡片與維護分區")},
-    {"key": "curator", "label": "視覺策展", "number": "01", "tagline": "讓影像帶路",
-     "description": "暖白畫廊配色，縮圖優先、縮短留白，適合比較影像與尋找靈感。",
-     "layouts": ("影像優先的緊密網格", "寬幅主體、橫向接著看", "來源展卡與功能分區")},
     {"key": "workbench", "label": "素材工作台", "number": "02", "tagline": "看得多，做得快",
-     "description": "冷灰工具介面、精簡篩選與緊湊資訊，適合整理與處理收藏。",
-     "layouts": ("精簡工具列與密集網格", "主體與資訊工具並排", "側邊功能列與密集狀態列")},
+     "description": "左側收藏範圍與書籤資料夾、頂部搜尋，適合整理與探索收藏。",
+     "layouts": ("左側導覽、頂部搜尋與密集網格", "主體與資訊工具並排", "側邊功能列與密集狀態列")},
 )
 UI_KEYS = frozenset(item["key"] for item in UI_VARIANTS)
 # Only HTML pages and their legacy redirects participate. Never decorate assets or APIs.

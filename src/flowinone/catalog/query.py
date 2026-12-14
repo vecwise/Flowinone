@@ -49,6 +49,7 @@ class CatalogQuery:
     tag_mode: str = "any"
     favorite: bool = False
     unviewed: bool = False
+    archive: str = "active"
     duration_min: float | None = None
     duration_max: float | None = None
     added_from: str = ""
@@ -117,6 +118,7 @@ class CatalogQuery:
             tag_mode="all" if str(values.get("tag_mode") or "any").lower() == "all" else "any",
             favorite=bool(values.get("favorite") in (True, 1, "1", "true", "yes")),
             unviewed=bool(values.get("unviewed") in (True, 1, "1", "true", "yes")),
+            archive="archived" if values.get("archive") == "archived" else "active",
             duration_min=number("duration_min"),
             duration_max=number("duration_max"),
             added_from=str(values.get("added_from") or "")[:40],
@@ -161,6 +163,7 @@ class CatalogQuery:
             "tag_mode": self.tag_mode,
             "favorite": self.favorite,
             "unviewed": self.unviewed,
+            **({"archive": self.archive} if self.archive == "archived" else {}),
             "duration_min": self.duration_min,
             "duration_max": self.duration_max,
             "added_from": self.added_from or None,

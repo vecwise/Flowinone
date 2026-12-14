@@ -223,55 +223,9 @@ def decorate_related_items(items: list[dict] | None, metadata: dict | None = Non
 def catalog_related_for_origin(
     source_kind: str, source_key: str, limit: int = 12
 ) -> list[dict]:
-    try:
-        from sqlalchemy import text
+    from .detail_recommendations import related_for_origin
 
-        from src.flowinone.catalog.discovery import DiscoveryService
-        from src.flowinone.catalog.presentation import visible_items
-        from src.flowinone.catalog.query import CatalogQuery
-        from .browse_sources import current_sources
-        from src.flowinone.resource_library.database import get_resource_database
-
-        configured = current_app.config.get("FLOWINONE_RESOURCE_DB_PATH")
-        database = get_resource_database(
-            Path(configured) if configured else None,
-            migrate=bool(
-                current_app.config.get(
-                    "FLOWINONE_AUTO_MIGRATE", current_app.testing
-                )
-            ),
-        )
-        with database.engine.connect() as conn:
-            item_id = conn.execute(
-                text(
-                    "SELECT catalog_item_id FROM catalog_origins "
-                    "WHERE source_kind=:source "
-                    "AND (source_key=:key OR source_path=:key) AND stale=0 LIMIT 1"
-                ),
-                {"source": source_kind, "key": source_key},
-            ).scalar_one_or_none()
-        if not item_id:
-            return []
-        context = CatalogQuery.create(sources=current_sources())
-        discovery = DiscoveryService(database)
-        related = discovery.related_items(item_id, limit=limit, context=context)
-        related = visible_items(discovery.catalog, {"items": related}, context)
-        return [
-            {
-                "title": item["title"],
-                "url": item.get("launch_uri")
-                or item.get("primary_detail_uri")
-                or item.get("original_url")
-                or "#",
-                "thumbnail_route": item.get("thumbnail_ref")
-                or url_for("static", filename="default_thumbnail.svg"),
-                "why": "、".join((item.get("reason") or {}).get("shared") or [])
-                or item.get("relation_type", "相關項目"),
-            }
-            for item in related
-        ]
-    except Exception:
-        return []
+    return related_for_origin(source_kind, source_key, limit=limit)
 
 
 def merge_related(

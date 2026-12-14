@@ -33,11 +33,13 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
     """Decorate canonical rows with a source-specific, usable launch target."""
     visible_items = []
     origins_by_item = service.get_origins_for_items(
-        (item["id"] for item in payload["items"]), folder=query.folder
+        (item["id"] for item in payload["items"]), folder=query.folder, archive=query.archive
     )
     bookmark_thumbnails: list[tuple[dict, str]] = []
     for item in payload["items"]:
         available = origins_by_item.get(item["id"], {})
+        item['bookmark_archived'] = any(origin.get('bookmark_archived') for origin in available.values())
+        item['has_bookmark_origin'] = item['bookmark_archived'] or 'bookmarks' in available
         origins = []
         preferred_sources = list(query.sources)
         if (
@@ -108,14 +110,14 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["card_description"] = _card_description(item.get("description"), item["folder_path"])
         item["site_domain"] = ""
         item["site_mark"] = ""
-        if source == "bookmarks":
+        if source in {"bookmarks", "resources"}:
             try:
-                domain = (urlsplit(item["launch_uri"] or "").hostname or "").lower().removeprefix("www.")
+                domain = (urlsplit(item["original_uri"] or item["launch_uri"] or "").hostname or "").lower().removeprefix("www.")
             except ValueError:
                 domain = ""
             item["site_domain"] = domain
             item["site_mark"] = domain[:2].upper() if domain else "↗"
-            collection_path = item["folder_path"]
+            collection_path = item["folder_path"] if source == "bookmarks" else ""
         elif source == "local":
             relative = str(chosen.get("source_path") or "").replace("\\", "/")
             collection_path = relative.rpartition("/")[0]

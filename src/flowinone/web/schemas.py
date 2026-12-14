@@ -100,7 +100,12 @@ class CatalogEventRequest(ApiInput):
     metadata: dict[str, Any] | None = None
 
 
+class BookmarkArchiveRequest(ApiInput):
+    archived: StrictBool
+
+
 class CatalogQueryInput(ApiInput):
+    archive: Literal["active", "archived"] = "active"
     target: StrictStr | None = Field(default=None, max_length=1000)
     _valid_target = field_validator("target")(_validate_browse_target)
     media: Literal["", "video", "image", "album", "page"] | None = None
@@ -220,6 +225,7 @@ class SavedSearchLimitQuery(ApiQuery):
 
 
 class CatalogListQuery(ApiQuery):
+    archive: Literal["active", "archived"] = "active"
     target: str = Field(default="", max_length=1000)
     _valid_target = field_validator("target")(_validate_browse_target)
     media: Literal["", "video", "image", "album", "page"] = ""

@@ -1,6 +1,8 @@
 <div class="catalog-toolbar">
+  <div class="workbench-search-home" data-workbench-search-home></div>
   <form id="navigator-query" class="gallery-query navigator-query" method="get" role="search" aria-label="收藏搜尋與篩選">
     <input type="hidden" name="scope" value="{{ query.scope }}">
+    {% if query.archive == 'archived' %}<input type="hidden" name="archive" value="archived">{% endif %}
     {% for source in query.sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}
     <input type="hidden" name="view" value="{{ 'list' if view == 'list' else '' }}">
     <input type="hidden" name="shape" value="{{ request.args.get('shape', 'auto') }}" data-shape-input>
@@ -14,8 +16,9 @@
     <input type="hidden" name="sort" value="{{ query.sort }}">
     {% if query.seed %}<input type="hidden" name="seed" value="{{ query.seed }}">{% endif %}
     <div class="gallery-search-field">
+      <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
       <label class="sr-only" for="navigator-q">搜尋目前收藏</label>
-      <input id="navigator-q" type="search" name="q" value="{{ query.q }}" placeholder="搜尋目前收藏" autocomplete="off">
+      <input id="navigator-q" type="search" name="q" value="{{ query.q }}" placeholder="搜尋標題、標籤或收藏內容" autocomplete="off">
     </div>
     <button class="action-button primary" type="submit">搜尋</button>
     <div class="gallery-select-field catalog-media-select">
@@ -25,6 +28,7 @@
       </select>
     </div>
   </form>
+  <div class="workbench-media-slot" data-workbench-media-slot></div>
     <details class="navigator-advanced">
       <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}{% if source_summary != '全部來源' %}<small>{{ source_summary }}</small>{% endif %}</summary>
       <div class="compact-menu-panel catalog-filter-panel">

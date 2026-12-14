@@ -44,6 +44,67 @@ from .sync import CatalogSyncService
 from .watch import CatalogSourceWatcher
 from .eagle_library import EagleLibraryService, EagleLibraryError
 from .targets import BrowseTargetService
+from .bookmark_archive import BookmarkArchiveService
+from src.flowinone.web.schemas import BookmarkArchiveRequest
+
+
+@bp.get('/api/workbench/local-folders')
+def workbench_local_children():
+    from .folders import local_root, local_reference
+    from .workbench import source_folder_trees, local_load_url
+    from .blueprint import _navigator_url, _navigator_query
+    from src.flowinone.web.browse_sources import current_sources
+    sources = current_sources()
+    if 'local' not in sources:
+        return api_error('目前未選取本機來源。', 403)
+    try:
+        root, path = local_reference(f"{request.args.get('root', '')}:{request.args.get('path', '')}")
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+    base = local_root(root)
+    directory = (base / path).resolve() if base else None
+    if directory is None or not directory.is_relative_to(base) or not directory.is_dir():
+        return api_error('本機資料夾目前無法使用。', 404)
+    query = _navigator_query()
+    if query.archive == 'archived':
+        return {'nodes': []}
+    local, _, _ = source_folder_trees(_database(), query, eagle_allowed=False)
+    indexed = {}
+    def collect(nodes):
+        for node in nodes:
+            indexed[node['key']] = node
+            collect(node['children'])
+    collect(local)
+    try:
+        children = sorted((child for child in directory.iterdir() if not child.name.startswith('.')
+                           and not child.is_symlink() and child.is_dir()), key=lambda child:child.name.casefold())
+    except OSError:
+        return api_error('無法讀取本機資料夾。', 404)
+    def decorate(node):
+        values = query.public_dict()
+        values.update(target=node['key'],folder='',cursor='')
+        node.update(url=_navigator_url(CatalogQuery.create(**values)), active=query.target==node['key'], expanded=False,
+                    search=node['path'].casefold(), load_url=local_load_url(query,root,node['path']))
+        for child in node['children']:
+            decorate(child)
+        node['expanded'] = node['active'] or any(child['expanded'] for child in node['children'])
+        return node
+    nodes = []
+    for child in children:
+        relative = child.relative_to(base).as_posix()
+        key = f'local_folder:{root}:{relative}'
+        node = indexed.get(key) or {'key':key,'name':child.name,'path':relative,'root':root,'count':0,'children':[]}
+        nodes.append(decorate(node))
+    return {'nodes':nodes}
+
+
+@bp.post("/api/catalog/items/<item_id>/bookmark-archive")
+def api_bookmark_archive(item_id: str):
+    payload = parse_json(BookmarkArchiveRequest)
+    try:
+        return BookmarkArchiveService(_database()).set_archived(item_id, payload.archived)
+    except LookupError as exc:
+        return api_error(str(exc), 404)
 
 
 @bp.get("/api/catalog/eagle/library")
@@ -97,7 +158,8 @@ def api_item(item_id: str):
         service = CatalogService(_database())
         item = service.get(item_id)
         context = _preview_query()
-        if source_preference() and item_id not in service.matching_ids(context, [item_id]):
+        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive)
+        if item_id not in service.matching_ids(visibility, [item_id]):
             return api_error("Catalog item is outside selected sources", 404)
         visible = visible_items(service, {"items": [item]}, context)
         item["browse_targets"] = BrowseTargetService(_database()).for_item(
@@ -220,7 +282,7 @@ def api_related(item_id: str):
 
 def _preview_query() -> CatalogQuery:
     requested = tuple(source for source in request.args.getlist("source") if source in CATALOG_SOURCES)
-    return apply_source_preference(CatalogQuery.create(scope="all", sources=requested or CATALOG_SOURCES, folder=request.args.get("folder")))
+    return apply_source_preference(CatalogQuery.create(scope="all", sources=requested or CATALOG_SOURCES, folder=request.args.get("folder"), archive=request.args.get("archive")))
 
 
 @bp.get("/api/catalog/items/<item_id>/similar-images")
