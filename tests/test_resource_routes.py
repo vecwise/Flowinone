@@ -249,3 +249,67 @@ def test_chrome_import_respects_preview_and_content_checkbox(resource_app, check
     with database.engine.connect() as conn:
         jobs = conn.exec_driver_sql('SELECT job_type FROM processing_jobs').scalars().all()
     assert set(jobs) == ({'fetch_metadata', 'download_thumbnail', 'extract_content'} if checked else set())
+
+
+@pytest.mark.parametrize('scenario', ['same_second', 'reused_history', 'no_current_hash'])
+def test_detail_reads_current_snapshot_even_when_timestamp_order_disagrees(resource_app, tmp_path, scenario):
+    from src.flowinone.resource_library.models import Resource, ResourceContent
+
+    client = resource_app.test_client()
+    resource = client.post('/api/resources', json={
+        'url': 'https://example.com/current-snapshot', 'enqueue': False,
+    }).get_json()['resource']
+    database = get_resource_database(Path(resource_app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    old_path, new_path = tmp_path / 'old.txt', tmp_path / 'new.txt'
+    old_path.write_text('Historical snapshot text', encoding='utf-8')
+    new_path.write_text('Updated snapshot text', encoding='utf-8')
+    expected = 'Historical snapshot text' if scenario == 'reused_history' else 'Updated snapshot text'
+    with database.session(write=True) as session:
+        session.add_all([
+            ResourceContent(id='f' * 32, resource_id=resource['id'], content_type='article_text',
+                            content_path=str(old_path), content_hash='old', created_at='2026-10-23T00:00:00+00:00'),
+            ResourceContent(id='0' * 32, resource_id=resource['id'], content_type='article_text',
+                            content_path=str(new_path), content_hash='new',
+                            created_at='2026-10-23T00:00:00+00:00' if scenario == 'same_second' else '2026-10-23T00:00:01+00:00'),
+        ])
+        session.get(Resource, resource['id']).content_hash = (
+            None if scenario == 'no_current_hash' else 'old' if scenario == 'reused_history' else 'new'
+        )
+    response = client.get(resource['detail_url'])
+    assert response.status_code == 200
+    page = BeautifulSoup(response.data, 'html.parser')
+    assert page.select_one('.resource-reader').get_text() == expected
+
+
+def test_detail_file_manager_accepts_current_eagle_library_and_rejects_other_paths(resource_app, monkeypatch, tmp_path):
+    from src.file_handler import eagle_integration, ExternalServiceError
+    from src.flowinone.web import local
+
+    external, internal, eagle, outside = [tmp_path / name for name in ('external', 'internal', 'eagle.library', 'outside')]
+    for folder in (external, internal, eagle, outside):
+        folder.mkdir()
+    for folder in (external, internal, eagle, outside):
+        (folder / 'image.jpg').write_bytes(b'image')
+    monkeypatch.setattr(local, 'DB_route_external', str(external))
+    monkeypatch.setattr(local, 'DB_route_internal', str(internal))
+    monkeypatch.setattr(eagle_integration, '_get_eagle_library_path', lambda: str(eagle))
+    opened = []
+    monkeypatch.setattr(local, '_open_in_file_manager', opened.append)
+    client = resource_app.test_client()
+    with client.session_transaction() as session:
+        session['_flowinone_csrf'] = 'detail-file-manager-test'
+    for folder in (external, internal, eagle):
+        response = client.post('/open_path/?ui=workbench', data={'csrf_token': 'detail-file-manager-test', 'path': str(folder / 'image.jpg')})
+        assert response.status_code == 302
+        assert response.location.endswith('ui=workbench')
+        assert opened[-1] == str(folder)
+    (eagle / 'escape').symlink_to(outside, target_is_directory=True)
+    for path in (outside / 'image.jpg', eagle / 'escape' / 'image.jpg'):
+        assert client.post('/open_path/', data={'csrf_token': 'detail-file-manager-test', 'path': str(path)}).status_code == 403
+    assert len(opened) == 3
+
+    def unavailable():
+        raise ExternalServiceError('offline')
+    monkeypatch.setattr(eagle_integration, '_get_eagle_library_path', unavailable)
+    assert client.post('/open_path/', data={'csrf_token': 'detail-file-manager-test', 'path': str(eagle / 'image.jpg')}).status_code == 403
+    assert client.post('/open_path/', data={'csrf_token': 'detail-file-manager-test', 'path': str(external / 'image.jpg')}).status_code == 302

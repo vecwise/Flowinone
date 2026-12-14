@@ -131,7 +131,7 @@ test('retired reader UI normalizes to baseline while preserving filters and nest
 
 test('inventory pages preserve appearance while batch and API destinations stay undecorated', () => {
   const {api} = setup();
-  for (const path of ['/library/', '/library/overview/', '/library/sources/', '/library/items/one/']) {
+  for (const path of ['/library/', '/library/overview/', '/library/sources/', '/library/classification/', '/library/modes/', '/library/items/one/']) {
     const target = new URL(api.withUI(path + '?source=local&sort=title#inventory-items', 'workbench', 'http://localhost'), 'http://localhost');
     assert.equal(target.searchParams.get('ui'), 'workbench');
     assert.equal(target.searchParams.get('source'), 'local');
@@ -140,4 +140,16 @@ test('inventory pages preserve appearance while batch and API destinations stay 
   for (const path of ['/library/batch/', '/api/catalog/items/one']) {
     assert.equal(api.withUI(path, 'workbench', 'http://localhost'), path);
   }
+});
+
+test('smart collection navigation follows appearance changes without decorating delete actions', () => {
+  const {api} = setup();
+  for (const path of ['/library/collections/', '/library/collections/new/', '/library/collections/custom-one/edit/',
+    '/home/', '/home/non-h/', '/home/h/', '/home/music/', '/collections/custom-one/']) {
+    const target = new URL(api.withUI(path + '?ui=baseline#rules', 'workbench', 'http://localhost'), 'http://localhost');
+    assert.equal(target.searchParams.get('ui'), 'workbench', path);
+    assert.equal(target.hash, '#rules');
+  }
+  const action = '/library/collections/custom-one/delete/';
+  assert.equal(api.withUI(action, 'workbench', 'http://localhost'), action);
 });

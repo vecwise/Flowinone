@@ -62,6 +62,11 @@
       trigger.addEventListener('click', () => close(saveDialog));
     });
     global.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && (palette.open || saveDialog.open)) {
+        event.preventDefault();
+        close(palette.open ? palette : saveDialog);
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === 'k') {
         event.preventDefault();
         openPalette();
@@ -94,8 +99,12 @@
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || '無法儲存條件');
         status.textContent = `已儲存常用條件：${result.label}`;
-        const view = new URL(global.location.href).searchParams.get('view');
-        global.location.href = `/navigator/views/${result.id}/` + (view === 'list' ? '?view=list' : '');
+        const current = new URL(global.location.href);
+        const destination = new URL(`/navigator/views/${result.id}/`, current);
+        for (const key of ['ui', 'view', 'shape', 'names']) {
+          if (current.searchParams.has(key)) destination.searchParams.set(key, current.searchParams.get(key));
+        }
+        global.location.href = destination.pathname + destination.search;
       } catch (error) {
         feedback.textContent = error.message;
         feedback.hidden = false;

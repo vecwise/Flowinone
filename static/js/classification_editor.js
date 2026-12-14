@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  const submitting = new WeakSet();
   document.addEventListener('input', (event) => {
     const input = event.target;
     const form = input.closest('[data-classification-editor]');
@@ -8,11 +9,21 @@
     if (mode) mode.value = 'user';
   });
   document.addEventListener('submit', (event) => {
-    const form = event.target.closest('[data-classification-editor]');
-    if (!form) return;
-    const button = form.querySelector('button[type="submit"]');
-    if (button) button.disabled = true;
+    const form = event.target;
+    if (!form.matches('[data-classification-editor], .mode-rules-form') && !form.closest('.classification-settings')) return;
+    if (submitting.has(form)) { event.preventDefault(); return; }
+    submitting.add(form);
+    form.setAttribute('aria-busy', 'true');
+    for (const button of form.querySelectorAll('button[type="submit"]')) {
+      button.disabled = true;
+      if (form.closest('.classification-settings') || form.matches('.mode-rules-form')) {
+        button.textContent = form.elements.namedItem('action')?.value === 'reparse' ? '正在重新解析…' : '正在儲存…';
+      }
+    }
     const status = form.querySelector('[data-classification-save-status]');
     if (status) status.textContent = '正在儲存分類…';
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) { window.location.reload(); return; }
   });
 })();

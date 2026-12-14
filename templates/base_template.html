@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery_media.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/workbench.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/browse_modes.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/classification_filters.css') }}">
     {% block surface_style %}{% endblock %}
 
 </head>
@@ -28,6 +29,7 @@
     </header>
     {% block page_content %}{% endblock %}
     <script src="{{ url_for('static', filename='js/compact_menus.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/classification_filters.js') }}"></script>
     <script src="{{ url_for('static', filename='js/ui_switcher.js') }}"></script>
     <script src="{{ url_for('static', filename='js/browse_sources.js') }}"></script>
     <script src="{{ url_for('static', filename='js/browse_modes.js') }}"></script>

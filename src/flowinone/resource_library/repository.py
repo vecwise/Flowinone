@@ -520,13 +520,20 @@ class ResourceRepository:
         with self.database.session(write=False) as session:
             content = session.scalar(
                 select(ResourceContent)
+                .join(Resource, Resource.id == ResourceContent.resource_id)
                 .where(
                     ResourceContent.resource_id == resource_id,
                     ResourceContent.content_type.in_(
                         ("article_text", "pdf_text", "video_transcript", "social_post_text")
                     ),
                 )
-                .order_by(ResourceContent.created_at.desc())
+                # The active hash also handles same-second captures and a
+                # re-extraction that reuses an older, identical snapshot.
+                .order_by(
+                    (ResourceContent.content_hash == Resource.content_hash).desc(),
+                    ResourceContent.created_at.desc(),
+                    ResourceContent.id.desc(),
+                )
             )
             if content is None:
                 return ""

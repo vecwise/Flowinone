@@ -401,6 +401,7 @@ def get_eagle_catalog_page(offset=0, limit=1000):
                 "tags",
                 "folders",
                 "annotation",
+                "star",
                 "importedAt",
                 "modifiedAt",
                 "modificationTime",
@@ -453,6 +454,7 @@ def get_eagle_catalog_page(offset=0, limit=1000):
                 "tags": list(item.get("tags") or []),
                 "folders": list(item.get("folders") or []),
                 "description": str(item.get("annotation") or ""),
+                "star": item.get("star"),
                 "captured_at": str(item.get("importedAt") or ""),
                 "modified_at": str(
                     item.get("modifiedAt") or item.get("modificationTime") or ""

@@ -22,6 +22,7 @@ DEFAULT_JOB_PRIORITIES = {
     "generate_tags": 55,
     "generate_embedding": 80,
     "catalog_similarity": 25,
+    "catalog_web_metrics": 70,
 }
 
 
@@ -217,6 +218,18 @@ class JobQueue:
         with self.database.session(write=False) as session:
             job = session.get(ProcessingJob, job_id)
             return self.serialize(job) if job is not None else None
+
+    def list_active(self, job_type: str) -> list[dict]:
+        """Read durable work so a new page can reconnect without queueing it."""
+        with self.database.session(write=False) as session:
+            jobs = session.scalars(
+                select(ProcessingJob)
+                .where(ProcessingJob.job_type == job_type,
+                       ProcessingJob.status.in_(['pending', 'retry', 'running']))
+                .order_by(ProcessingJob.priority, ProcessingJob.created_at, ProcessingJob.id)
+                .limit(100)
+            )
+            return [self.serialize(job) for job in jobs]
 
     def counts(self) -> dict[str, int]:
         with self.database.session(write=False) as session:

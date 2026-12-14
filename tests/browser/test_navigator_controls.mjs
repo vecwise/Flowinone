@@ -9,15 +9,16 @@ const applied = {q: 'Design', sources: ['local', 'bookmarks'], tags: ['art', 'ux
 function harness({query = applied, href, storage = new Map(), blockedStorage = false} = {}) {
   const search = {value: query.q};
   const sort = bind({value: query.sort});
+  const reverse = bind({getAttribute: () => query.reverse ? 'true' : 'false'});
   const form = bind();
   const reshuffle = bind();
   const page = {dataset: {navigatorQueryPayload: JSON.stringify(query)}};
   const location = {href: href || 'http://localhost/navigator/?q=Design&source=local&source=bookmarks&tags=art&tags=ux&media=image&folder=Art&favorite=1&unviewed=1&duration_min=2&duration_max=30&added_from=2026-01-01&sort=recently_added&seed=8&cursor=old&resume_scroll=700&context=saved&limit=2&view=list&shape=square&ui=curator#item-old', assign(value) { this.destination = value; }};
-  const selectors = {'[data-catalog-sort]': sort, '#navigator-q': search, 'form.navigator-query': form, '[data-navigator-query-payload]': page, '[data-catalog-reshuffle]': reshuffle};
+  const selectors = {'[data-catalog-sort]': sort, '[data-catalog-reverse]': reverse, '#navigator-q': search, 'form.navigator-query': form, '[data-navigator-query-payload]': page, '[data-catalog-reshuffle]': reshuffle};
   const sessionStorage = {getItem(key) { if (blockedStorage) throw Error('blocked'); return storage.get(key); }, removeItem(key) { storage.delete(key); }, setItem(key, value) { if (blockedStorage) throw Error('blocked'); storage.set(key, value); }};
   const window = {document: {querySelector: (s) => selectors[s]}, location, sessionStorage};
   vm.runInNewContext(source, {window, URL});
-  return {sort, search, form, reshuffle, storage, location};
+  return {sort, reverse, search, form, reshuffle, storage, location};
 }
 
 test('sort immediately navigates the applied full query, preserving repeats and presentation, not draft text', () => {
@@ -68,4 +69,26 @@ test('drafts are discarded after unrelated filters, and storage denial never pre
   blocked.sort.value = 'title';
   blocked.sort.change();
   assert.equal(new URL(blocked.location.destination).searchParams.get('sort'), 'title');
+});
+
+test('reverse toggles both ways, preserves filters and draft, and clears stale paging', () => {
+  const state = harness();
+  state.search.value = 'Draft search';
+  state.reverse.click({preventDefault() {}});
+  const destination = new URL(state.location.destination);
+  assert.equal(destination.searchParams.get('sort'), 'recently_added');
+  assert.equal(destination.searchParams.get('reverse'), '1');
+  assert.equal(destination.searchParams.get('q'), 'Design');
+  assert.deepEqual(destination.searchParams.getAll('source'), ['local', 'bookmarks']);
+  assert.deepEqual(destination.searchParams.getAll('tags'), ['art', 'ux']);
+  assert.equal(destination.searchParams.get('resume_scroll'), '0');
+  for (const key of ['cursor', 'seed', 'context']) assert.equal(destination.searchParams.has(key), false);
+  assert.equal(destination.hash, '');
+  const next = harness({query: {...applied, reverse: true, cursor: '', seed: 0}, href: destination.href, storage: state.storage});
+  assert.equal(next.search.value, 'Draft search');
+  next.sort.value = 'title';
+  next.sort.change();
+  assert.equal(new URL(next.location.destination).searchParams.get('reverse'), '1');
+  next.reverse.click({preventDefault() {}});
+  assert.equal(new URL(next.location.destination).searchParams.has('reverse'), false);
 });

@@ -89,9 +89,10 @@ class InventoryService:
                    "type": str(values.get("type") or "")[:40],
                    "status": values.get("status") if values.get("status") in self.states else "",
                    "sort": values.get("sort") if values.get("sort") in SORTS else "updated"}
-        from .classification import parse_attributes, filter_sql, field_choices
+        from .classification import parse_attributes, filter_sql, field_choices, country_filter_mode
         filters['attribute'] = parse_attributes(values.getlist('attribute') if hasattr(values, 'getlist') else values.get('attribute'))
         filters['attribute_scope'] = 'members' if values.get('attribute_scope') == 'members' else 'effective'
+        filters['country_mode'] = country_filter_mode(values.get('country_mode'), filters['attribute'])
         try:
             page = max(1, min(int(values.get("page", 1)), 1_000_000))
         except (TypeError, ValueError):
@@ -110,7 +111,7 @@ class InventoryService:
         if filters["status"]:
             clauses.append(self.states[filters["status"]])
         if filters['attribute']:
-            clause, bindings = filter_sql(filters['attribute'], filters['attribute_scope'])
+            clause, bindings = filter_sql(filters['attribute'], filters['attribute_scope'], filters['country_mode'])
             clauses.append(clause)
             params.update(bindings)
         where = " AND ".join(clauses)

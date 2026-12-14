@@ -4,7 +4,8 @@
   if (!form) return;
   const inputs = [...form.querySelectorAll('input[name="source"]')];
   const hint = document.getElementById('global-source-hint');
-  let timer;
+  const selectAll = form.querySelector('[data-global-source-all]');
+  let lastChanged;
   let submitting = false;
   for (const input of inputs) {
     input.addEventListener('change', () => {
@@ -13,18 +14,28 @@
         hint.textContent = '至少保留一個瀏覽來源';
         return;
       }
-      hint.textContent = '正在更新瀏覽來源…';
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        try { sessionStorage.setItem('flowinone-source-focus', input.value); } catch (_) { /* Storage is optional. */ }
-        form.requestSubmit();
-      }, 180);
+      lastChanged = input.value;
+      hint.textContent = '來源尚未套用 · 請按 Apply';
+    });
+  }
+  if (selectAll) {
+    selectAll.hidden = false;
+    selectAll.addEventListener('click', () => {
+      inputs.forEach((input) => { input.checked = true; });
+      hint.textContent = '來源尚未套用 · 請按 Apply';
     });
   }
   form.addEventListener('submit', (event) => {
-    clearTimeout(timer);
     if (submitting) { event.preventDefault(); return; }
+    if (!inputs.some((input) => input.checked) && !['all', 'add_bookmarks'].includes(event.submitter?.value)) {
+      event.preventDefault();
+      hint.textContent = '至少保留一個瀏覽來源';
+      return;
+    }
     submitting = true;
+    try {
+      if (lastChanged) sessionStorage.setItem('flowinone-source-focus', lastChanged);
+    } catch (_) { /* Storage is optional. */ }
     // Presentation controls can change the URL without reloading this form.
     form.querySelector('input[name="return_to"]').value = window.location.pathname + window.location.search + window.location.hash;
     form.setAttribute('aria-busy', 'true');

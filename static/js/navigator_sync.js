@@ -74,6 +74,49 @@
       });
     };
 
+    const resumeSync = async () => {
+      if (syncRunning) return;
+      syncRunning = true;
+      updateActions();
+      let following = false;
+      try {
+        while (true) {
+          let result;
+          try {
+            const response = await request('/api/catalog/sync/status');
+            if (!response.ok) throw new Error('無法讀取同步進度');
+            result = await response.json();
+          } catch (_error) {
+            if (!following) return;
+            syncRows.forEach((row) => {
+              row.querySelector('[data-catalog-sync-detail]').textContent = '無法讀取同步進度，正在重新連線…';
+            });
+            await new Promise((resolve) => timers.setTimeout(resolve, 2000));
+            continue;
+          }
+          renderSelectedStates(result.sources, [...syncRows.keys()]);
+          const jobs = result.active_jobs || [];
+          if (!jobs.length) break;
+          following = true;
+          jobs.forEach((job) => {
+            (job.payload?.sources || []).forEach((source) => {
+              if (!syncRows.has(source)) return;
+              const state = result.sources?.[source];
+              if (job.status === 'running' && ACTIVE_STATUSES.has(state?.status)) return;
+              renderSyncState(source, {
+                status: job.status === 'pending' ? 'queued' : job.status === 'retry' ? 'retrying' : 'running',
+              });
+            });
+          });
+          await new Promise((resolve) => timers.setTimeout(resolve, 1000));
+        }
+        if (following) timers.setTimeout(() => location.reload(), 800);
+      } finally {
+        syncRunning = false;
+        updateActions();
+      }
+    };
+
     const runSync = async (sources, {
       singleSource = null,
       reloadOnSuccess = false,
@@ -185,11 +228,15 @@
     });
     updateActions();
 
-    return {renderSyncState, runSync};
+    return {renderSyncState, runSync, resumeSync};
   }
 
   global.FlowinoneCatalogSync = {createCatalogSyncController};
   if (global.document) {
     global.FlowinoneCatalogSync.controller = createCatalogSyncController();
+    global.addEventListener?.('pageshow', (event) => {
+      if (event.persisted) { global.location.reload(); return; }
+      void global.FlowinoneCatalogSync.controller.resumeSync();
+    });
   }
 }(window));

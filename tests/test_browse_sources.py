@@ -78,6 +78,8 @@ def test_source_picker_is_folded_in_filters_without_nested_or_duplicate_forms(co
     assert soup.select_one("form form") is None
     assert len(soup.select('#global-source-form')) == 1
     assert len(soup.select('.navigator-query input[type=hidden][name=source]')) == 4
+    assert soup.select_one('#global-source-form > button[type=submit]').get_text() == 'Apply／套用來源'
+    assert soup.select_one('#global-source-form [data-global-source-all]')['type'] == 'button'
 
 
 def test_selection_is_a_persistent_union_and_overrides_stale_navigation(collection):
@@ -96,10 +98,10 @@ def test_selection_is_a_persistent_union_and_overrides_stale_navigation(collecti
 def test_source_change_retains_page_filters_and_invalidates_paging(collection):
     client, _, _ = collection
     response = select(client, ["bookmarks"],
-        "/navigator/?q=Design&tags=design&sort=title&view=list&shape=square&limit=1&cursor=obsolete&resume_scroll=700&context=old#item-old")
+        "/navigator/?q=Design&tags=design&sort=title&reverse=1&view=list&shape=square&limit=1&cursor=obsolete&resume_scroll=700&context=old#item-old")
     params = parse_qs(urlsplit(response.location).query)
     assert params["source"] == ["bookmarks"]
-    for name, value in {"q": "Design", "tags": "design", "sort": "title", "view": "list", "shape": "square", "limit": "1"}.items():
+    for name, value in {"q": "Design", "tags": "design", "sort": "title", "reverse": "1", "view": "list", "shape": "square", "limit": "1"}.items():
         assert params[name] == [value]
     assert not ({"cursor", "resume_scroll", "context"} & params.keys())
     assert not urlsplit(response.location).fragment

@@ -18,7 +18,7 @@ from .eagle_library import EagleLibraryService
 from .albums import sync_albums
 
 EAGLE_SYNC_CURSOR_VERSION = 1
-EAGLE_SYNC_FINGERPRINT_VERSION = 3
+EAGLE_SYNC_FINGERPRINT_VERSION = 5
 EAGLE_SYNC_PAGE_SIZE = 500
 
 
@@ -48,6 +48,7 @@ class EagleSyncMixin:
             "media_type": str(row.get("media_type") or ""),
             "original_url": str(row.get("original_url") or ""),
             "description": str(row.get("description") or ""),
+            "star": row.get("star"),
             "captured_at": str(row.get("captured_at") or ""),
             "modified_at": str(row.get("modified_at") or ""),
             "tags": sorted(str(tag) for tag in row.get("tags") or []),
@@ -346,6 +347,7 @@ class EagleSyncMixin:
                         "source_fingerprint": fingerprint,
                         "fingerprint_version": EAGLE_SYNC_FINGERPRINT_VERSION,
                         "modified_at": row.get("modified_at") or None,
+                        "star": row.get("star"),
                     }
                     if search_index is None:
                         search_index = CatalogSearchIndex(conn)

@@ -15,7 +15,7 @@ from .collections import Collection
 from .modes import normalize_mode
 from .query import CatalogQuery, CATALOG_SOURCES, _fts_query, _normalize_tag
 
-FILTER_KEYS = {'sources', 'scope', 'media', 'type', 'attribute', 'attribute_scope', 'favorite',
+FILTER_KEYS = {'sources', 'scope', 'media', 'type', 'attribute', 'attribute_scope', 'country_mode', 'favorite',
                'unviewed', 'archive', 'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder'}
 _MEMBERSHIPS = WeakKeyDictionary()
 _MEMBERSHIP_LOCK = RLock()
@@ -66,7 +66,8 @@ class SmartCollectionService:
         if filters.get('target') and BrowseTarget.parse(filters['target']).kind == 'collection':
             raise ValueError('不支援巢狀 Collection。請從收藏搜尋設定條件。')
         for key, allowed in [('media', set(MEDIA_LABELS)), ('scope', {'', 'all', 'gallery', 'resources'}),
-                             ('archive', {'', 'active', 'archived'}), ('attribute_scope', {'', 'effective', 'members'})]:
+                             ('archive', {'', 'active', 'archived'}), ('attribute_scope', {'', 'effective', 'members'}),
+                             ('country_mode', {'', 'any', 'all'})]:
             if filters.get(key) and filters[key] not in allowed:
                 raise ValueError('搜尋篩選包含不支援的選項。')
         for key in ('duration_min', 'duration_max'):
@@ -92,7 +93,7 @@ class SmartCollectionService:
         if not (keywords or tags or folders or query.folder or query.target or query.media or query.item_type or query.attribute
                 or query.favorite or query.unviewed or query.archive == 'archived'
                 or query.duration_min is not None or query.duration_max is not None or query.added_from or query.added_to
-                or query.sources != CATALOG_SOURCES or query.scope != 'all'):
+                or set(query.sources) != set(CATALOG_SOURCES) or query.scope != 'all'):
             raise ValueError('至少填一個搜尋條件、標籤、資料夾或其他篩選。')
         return {**rules, 'keywords': keywords, 'tags': tags, 'folders': folders, 'filters': normalized}
 

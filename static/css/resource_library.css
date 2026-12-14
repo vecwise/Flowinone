@@ -492,6 +492,12 @@
     line-height: 1.7;
 }
 
+.detail-page > .ui-page-header,
+.detail-page .resource-surface {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .resource-code {
     margin-top: 12px;
     padding: 14px;

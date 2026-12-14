@@ -1,0 +1,64 @@
+{
+  "photo_key": "photo",
+  "photo_hosts": [
+    "tw.photo.test",
+    "photo.test",
+    "photo-alt.test"
+  ],
+  "image_host": "img.photo.test",
+  "comic_key": "comic",
+  "comic_host": "comic.test",
+  "comic_hosts": [
+    "comic.test"
+  ],
+  "video_paths": {
+    "members.test": "/(?:v/([0-9]+)\\.html|(?:v|videos)/([0-9]+)(?:/[^/]+)?)/?",
+    "clips.test": "/([A-Za-z0-9]+)/(?:video|embed)(?:/[^/]+)?/?",
+    "stream.test": "/videos/([0-9]+)(?:/[^/]+)?/?",
+    "films.test": "/video\\.([A-Za-z0-9]+)(?:/[^/]+)?/?"
+  },
+  "video_aliases": {
+    "fr.clips.test": "clips.test",
+    "jp.clips.test": "clips.test",
+    "ms.clips.test": "clips.test",
+    "clips-alt.test": "clips.test",
+    "stream-alt.test": "stream.test"
+  },
+  "clip_host": "clips.test",
+  "gallery_host": "gallery.test",
+  "gallery_key": "gallery",
+  "account_host": "members.test",
+  "account_key": "members",
+  "account_label": "Members",
+  "view_hosts": [
+    "watch.test",
+    "watch-alt.test",
+    "watch-other.test"
+  ],
+  "view_host": "watch.test",
+  "video_metrics": [
+    "clips.test",
+    "films.test"
+  ],
+  "organization_tags": [
+    "已整理示例"
+  ],
+  "album_site_labels": [
+    "示範論壇"
+  ],
+  "phrases": {
+    "sampleartist": "sampleartist"
+  },
+  "h_only": [
+    "sampleartist"
+  ],
+  "topics": {
+    "圖像處理": "圖像處理|图像处理"
+  },
+  "creator_names": {
+    "示例藝名": "示例藝名"
+  },
+  "named_series": {
+    "示例系列": "示例系列"
+  }
+}

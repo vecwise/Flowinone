@@ -5,9 +5,9 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import Flask, abort, current_app, g, redirect, render_template, request, url_for
+from flask import Flask, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from src.file_handler.eagle_integration import is_eagle_available
 from src.flowinone.config import CHROME_BOOKMARK_PATH
@@ -19,11 +19,13 @@ from . import api as _api  # Register JSON routes on the shared Blueprint.
 from . import classification_web as _classification_web
 from . import mode_web as _mode_web
 from . import collection_web as _collection_web
+from . import preference_web as _preference_web
 from .browse import CatalogService
 from .commands import register_catalog_commands
 from .http import bp, _database
 from .presentation import SOURCE_LABELS, bookmark_source_health as _bookmark_source_health, visible_items
 from .query import CATALOG_SOURCES, CatalogQuery
+from .preferences import PreferenceChanged
 from .media import MEDIA_LABELS
 from .similarity import CatalogSimilarityService
 from .sync import CatalogSyncService
@@ -88,12 +90,14 @@ def _navigator_query() -> CatalogQuery:
         tags=request.args.getlist("tags") or request.args.get("tags"),
         attribute=request.args.getlist('attribute'),
         attribute_scope=request.args.get('attribute_scope'),
+        country_mode=request.args.get('country_mode'),
         tag_mode=request.args.get("tag_mode"), favorite=request.args.get("favorite"),
         unviewed=request.args.get("unviewed"),
         archive=request.args.get("archive"),
         duration_min=request.args.get("duration_min"), duration_max=request.args.get("duration_max"),
         added_from=request.args.get("added_from"), added_to=request.args.get("added_to"),
         sort=request.args.get("sort"), seed=request.args.get("seed"),
+        reverse=request.args.get("reverse"),
         limit=request.args.get("limit"), cursor=request.args.get("cursor"),
     ))
 
@@ -121,6 +125,8 @@ def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) ->
     pairs.extend(('attribute', value) for value in query.attribute)
     if query.attribute:
         pairs.append(('attribute_scope', query.attribute_scope))
+    if query.country_mode != 'any' or any(v.startswith('country=') for v in query.attribute):
+        pairs.append(('country_mode', query.country_mode))
     if query.favorite:
         pairs.append(("favorite", "1"))
     if query.unviewed:
@@ -136,6 +142,8 @@ def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) ->
     if query.added_to:
         pairs.append(("added_to", query.added_to))
     pairs.extend((("sort", query.sort), ("limit", str(query.limit))))
+    if query.reverse:
+        pairs.append(("reverse", "1"))
     if query.seed:
         pairs.append(("seed", str(query.seed)))
     if cursor:
@@ -184,7 +192,7 @@ def _gallery_home(query: CatalogQuery) -> bool:
     return not any((query.q, query.item_type, query.media, query.folder, query.target, query.tags, query.attribute,
                     query.favorite, query.unviewed, query.duration_min is not None,
                     query.duration_max is not None, query.added_from, query.added_to,
-                    query.cursor, query.sort != "recently_added", query.archive == "archived"))
+                    query.cursor, query.sort != "recently_added", query.reverse, query.archive == "archived"))
 
 
 def _gallery_filter_chips(query: CatalogQuery) -> list[dict]:
@@ -309,6 +317,7 @@ def _navigator_recent_sessions(service: CatalogService) -> list[dict]:
             or session_query.duration_max is not None
             or session_query.sources != NAVIGATOR_SCOPE_SOURCES[scope]
             or session_query.sort != "recently_added"
+            or session_query.reverse
             or session.get("focused_item_id")
             or session_query.cursor
             or session.get("scroll_position")
@@ -508,6 +517,9 @@ def navigator_page():
             "items": [], "next_cursor": None, "total_estimate": 0,
             "facets": service.facets(query),
         }
+    except PreferenceChanged:
+        flash('偏好已更新，已回到第一批結果。', 'catalog')
+        return redirect(_navigator_url(query, cursor=''))
     except ValueError as exc:
         abort(400, description=str(exc))
     payload["items"] = visible_items(service, payload, effective_query)
@@ -612,9 +624,12 @@ def navigator_page():
         next_url=next_url,
         reset_url=_navigator_url(reset_query),
         random_url=_navigator_url(CatalogQuery.create(**random_values)),
+        history_url=_quick_filter_url(query, sort='recently_viewed', cursor=''),
+        personal_views_url=_quick_filter_url(query, sort='most_viewed', cursor=''),
+        metrics_refresh_url=url_for('catalog.refresh_website_metrics') + '?' + urlencode(_navigator_query_pairs(query)),
         all_sources_url=_navigator_url(_with_scope(query, "all")),
         sort_fields=[(key, value) for key, value in _navigator_query_pairs(query)
-                     if key not in {"sort", "cursor"}]
+                     if key not in {"sort", "reverse", "cursor"}]
                     + ([("view", "list")] if view == "list" else [])
                     + ([("shape", request.args["shape"])] if request.args.get("shape") else []),
         recent_sessions=_navigator_recent_sessions(service),
@@ -639,6 +654,22 @@ def navigator_page():
         item_type_labels=ITEM_TYPE_LABELS,
         media_labels=MEDIA_LABELS,
     )
+
+
+@bp.post('/navigator/metrics/refresh')
+def refresh_website_metrics():
+    from .web_metrics import WebMetricsService
+    query = _navigator_query()
+    ids = request.form.getlist('item_id')
+    if not 1 <= len(ids) <= 100 or any(len(item) != 32 for item in ids):
+        abort(400, description='請選擇這頁的收藏項目，最多 100 筆。')
+    jobs = WebMetricsService(_database()).enqueue(ids, query, force=True)
+    flash(f'已排入 {len(jobs)} 個作品的觀看次數更新。背景工作完成後請重新整理；更新失敗會保留既有數字。' if jobs
+          else '這頁沒有可更新的原始作品網址。請先同步來源，或確認收藏保留了原始作品網址。', 'catalog')
+    target = urlsplit(safe_browse_return(request.form.get('return_to')) or _navigator_url(query))
+    pairs = [(key, value) for key, value in parse_qsl(target.query)
+             if key not in {'cursor', 'context', 'resume_scroll'}]
+    return redirect(urlunsplit(target._replace(query=urlencode(pairs), fragment='')))
 
 
 @bp.get("/catalog/duplicate-review/")

@@ -1,6 +1,12 @@
 import os
+from pathlib import Path
 
 import pytest
+
+# Install synthetic routing data before test modules import catalog services.
+from src.allinone_core import providers
+
+providers.PROFILE = providers.load_profile(Path(__file__).with_name("provider_fixture.json"))
 
 
 @pytest.fixture(autouse=True)
@@ -22,3 +28,9 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "online" in item.keywords:
             item.add_marker(skip_online)
+
+
+@pytest.fixture
+def automatic_eagle(monkeypatch):
+    """Mixed libraries in these fixtures exercise the optional automatic policy."""
+    monkeypatch.setattr('src.flowinone.catalog.modes.DEFAULT_EAGLE_POLICY', 'auto')

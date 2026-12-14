@@ -80,6 +80,8 @@
 .inventory-items-table th[data-inventory-column^="field_"] { width: 150px; }
 .inventory-items-table td[data-inventory-column^="field_"] { overflow-wrap: anywhere; }
 .inventory-items-table td small { display: block; color: var(--fo-muted-text); }
+.inventory-member-classifications { min-width: 160px; max-width: 280px; white-space: normal; }
+.inventory-member-classifications span { display: inline-block; margin-inline-end: 10px; }
 .classification-form { display: grid; gap: 14px; }
 .classification-form label { display: grid; gap: 6px; font-size: 14px; }
 .classification-form input, .classification-form textarea, .classification-form select { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; border: 1px solid var(--fo-border); border-radius: 5px; background: var(--fo-surface); color: var(--fo-text); font: inherit; }

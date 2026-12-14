@@ -250,8 +250,8 @@ class CatalogService:
             raise ValueError("無效的 Catalog cursor") from exc
 
     @staticmethod
-    def _encode_cursor(query: CatalogQuery, sort_value: Any, item_id: str) -> str:
-        raw = json.dumps({"signature": query.signature(), "sort": sort_value, "id": item_id}, separators=(",", ":")).encode()
+    def _encode_cursor(query: CatalogQuery, sort_value: Any, item_id: str, **metadata) -> str:
+        raw = json.dumps({"signature": query.signature(), "sort": sort_value, "id": item_id, **metadata}, separators=(",", ":")).encode()
         return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
     @staticmethod
@@ -414,7 +414,7 @@ class CatalogService:
                 )
         if query.attribute:
             from .classification import filter_sql
-            clause, bindings = filter_sql(query.attribute, query.attribute_scope)
+            clause, bindings = filter_sql(query.attribute, query.attribute_scope, query.country_mode)
             conditions.append(clause)
             params.update(bindings)
         rank_expression = "0.0"
@@ -489,10 +489,21 @@ class CatalogService:
         include_items: bool = True,
     ) -> dict[str, Any]:
         """Read a page, or only its cached exact total for topic chips."""
+        profile = None
+        if query.sort == 'personalized':
+            from dataclasses import replace
+            from .preferences import load_profile
+            query = replace(query, mode=query.mode or 'non-h')
+            with self.database.engine.connect() as conn:
+                profile = load_profile(conn, query.mode)
         if candidate_ids is not None and not candidate_ids:
-            return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "facets": self.facets(query) if include_facets else {}}
+            return {"items": [], "next_cursor": None, "total_estimate": 0, "query": query.public_dict(), "preference_profile": profile.public() if profile else None, "facets": self.facets(query) if include_facets else {}}
         cursor = self._decode_cursor(query)
+        if profile and cursor and cursor.get('preference_revision') != profile.revision:
+            from .preferences import PreferenceChanged
+            raise PreferenceChanged('偏好已更新，請從第一批重新瀏覽。')
         joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(query, candidate_ids)
+        secondary_expression = None
 
         if query.sort == "page_order":
             sort_expression, direction = "flowinone_natural_key(i.title)", "ASC"
@@ -508,35 +519,55 @@ class CatalogService:
                 "unicode(substr(i.id,13,1))*(:seed+104729)) & 2147483647)",
                 "ASC",
             )
+        elif query.sort == 'personalized' and profile.count:
+            from .preferences import score_plan
+            sort_expression, preference_params = score_plan(profile)
+            params.update(preference_params)
+            direction = 'DESC'
+            secondary_expression = "COALESCE(i.captured_at,i.indexed_at)"
         elif query.sort == "relevance" and query.q:
             sort_expression, direction = rank_expression, "ASC"
         elif query.sort == "most_viewed":
             sort_expression, direction = "COALESCE(us.open_count,0)", "DESC"
+        elif query.sort == "website_views":
+            from .web_metrics import sort_expression as website_sort
+            sort_expression, direction = website_sort(query, eagle_allowed), "DESC"
         elif query.sort == "recently_viewed":
             sort_expression, direction = "COALESCE(us.last_viewed_at,'')", "DESC"
         elif query.sort == "favorites":
             sort_expression, direction = "COALESCE(us.favorite,0)", "DESC"
         else:
             sort_expression, direction = "COALESCE(i.captured_at,i.indexed_at)", "DESC"
+        if query.reverse:
+            direction = "DESC" if direction == "ASC" else "ASC"
+        id_direction = "DESC" if query.reverse else "ASC"
         filter_conditions = conditions
         page_conditions = conditions.copy()
         if cursor:
             params["cursor_sort"] = cursor.get("sort")
             params["cursor_id"] = cursor.get("id")
             comparator = ">" if direction == "ASC" else "<"
-            page_conditions.append(f"(({sort_expression}) {comparator} :cursor_sort OR (({sort_expression})=:cursor_sort AND i.id>:cursor_id))")
+            id_comparator = "<" if query.reverse else ">"
+            tie_condition = f'i.id{id_comparator}:cursor_id'
+            if secondary_expression:
+                params['cursor_added'] = cursor.get('preference_added')
+                tie_condition = f'(({secondary_expression}) {comparator} :cursor_added OR (({secondary_expression})=:cursor_added AND {tie_condition}))'
+            page_conditions.append(f"(({sort_expression}) {comparator} :cursor_sort OR (({sort_expression})=:cursor_sort AND {tie_condition}))")
 
         eagle_clause = "" if eagle_allowed else "AND o.source_kind!='eagle'"
+        secondary_select = f'{secondary_expression} AS preference_added,' if secondary_expression else ''
+        secondary_order = f'preference_added {direction},' if secondary_expression else ''
         sql = f"""{search_prefix}
             SELECT i.*, COALESCE(us.favorite,0) AS favorite, COALESCE(us.hidden,0) AS hidden,
                    COALESCE(us.open_count,0) AS open_count, us.last_viewed_at,
                    ({sort_expression}) AS sort_value,
+                   {secondary_select}
                    {match_select}
                    (SELECT GROUP_CONCAT(name, char(31)) FROM (SELECT DISTINCT t.name AS name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=i.id ORDER BY t.name)) AS tag_names,
                    (SELECT GROUP_CONCAT(DISTINCT source_kind) FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0 {eagle_clause} AND {origin_archive_sql('o', query.archive)}) AS source_names
             FROM catalog_items i {' '.join(joins)}
             WHERE {' AND '.join(page_conditions)}
-            ORDER BY sort_value {direction}, i.id ASC LIMIT :limit
+            ORDER BY sort_value {direction}, {secondary_order} i.id {id_direction} LIMIT :limit
         """
         cache_context = self._browse_cache_context(query) if candidate_ids is None else None
         with self.database.engine.connect() as conn:
@@ -550,11 +581,24 @@ class CatalogService:
                     self._browse_cache.store_total(*cache_context, total)
         has_more = len(rows) > query.limit
         rows = rows[: query.limit]
-        next_cursor = self._encode_cursor(query, rows[-1]["sort_value"], rows[-1]["id"]) if has_more and rows else None
+        preference_cursor = {'preference_revision': profile.revision} if profile else {}
+        if secondary_expression and rows:
+            preference_cursor['preference_added'] = rows[-1]['preference_added']
+        next_cursor = self._encode_cursor(query, rows[-1]["sort_value"], rows[-1]["id"], **preference_cursor) if has_more and rows else None
         from .classification import decorate_items
         with self.database.engine.connect() as conn:
-            items = decorate_items(conn, [self._row(row) for row in rows])
-        return {"items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(), "facets": self.facets(query, cache_context=cache_context) if include_facets else {}}
+            items = [self._row(row) for row in rows]
+            from .preferences import features, decorate_feedback
+            item_features = {item['id']: features(item['title'], item['tags']) for item in items} if profile else None
+            items = decorate_items(conn, items)
+            decorate_feedback(conn, items, query.mode, profile=profile, item_features=item_features)
+            if query.sort == 'website_views':
+                from .web_metrics import decorate_metrics
+                decorate_metrics(conn, items, query, eagle_allowed)
+                coverage = int(conn.execute(text(f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(filter_conditions)} AND ({sort_expression})>=0"), params).scalar() or 0)
+            else:
+                coverage = None
+        return {"items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(), "website_metrics_known": coverage, "preference_profile": profile.public() if profile else None, "facets": self.facets(query, cache_context=cache_context) if include_facets else {}}
 
     def matching_ids(self, query: CatalogQuery, candidate_ids: list[str]) -> set[str]:
         """Apply the same Navigator filters to a bounded related-item pool."""

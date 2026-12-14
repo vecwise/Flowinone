@@ -23,6 +23,7 @@
       <input type="hidden" name="target" value="{{ filters.get('target') or '' }}"><input type="hidden" name="folder" value="{{ filters.get('folder') or '' }}">
       {% if captured_range or filters.folder %}<p>保留從收藏搜尋帶入的範圍：{{ captured_range or '' }}{{ ' · ' if captured_range and filters.folder else '' }}{{ filters.folder or '' }}。</p><label><input type="checkbox" name="clear_captured_range" value="1">移除帶入的範圍</label>{% endif %}
       {% for value in filters.get('attribute', []) %}<input type="hidden" name="attribute" value="{{ value }}">{% endfor %}<input type="hidden" name="attribute_scope" value="{{ filters.get('attribute_scope','effective') }}">
+      <input type="hidden" name="country_mode" value="{{ filters.get('country_mode','') }}">
       {% if filters.attribute %}<p>保留從收藏搜尋帶入的分類條件：{{ filters.attribute|join('、') }}。<label><input type="checkbox" name="clear_attributes" value="1">移除這些分類條件</label></p>{% endif %}
     </details>
     <div class="smart-actions"><button class="action-button" type="submit" name="action" value="preview">預覽符合數量</button><button class="action-button primary" type="submit" name="action" value="save">儲存 Collection</button>{% if editing %}<a href="{{ url_for('catalog.collection_home', mode=editing.mode) }}">查看對應首頁</a><a href="{{ url_for('catalog.collection_entry', collection_key=editing.key) }}">瀏覽集合</a>{% endif %}</div>

@@ -369,3 +369,9 @@ def test_topic_chips_do_not_query_preview_rows(client, topic_catalog, monkeypatc
     assert _topic_links(soup)
     assert soup.select_one(".navigator-topic-recommendations") is None
     assert preview_queries and not any(preview_queries)
+
+
+def test_result_options_offer_saved_conditions_in_workbench(client):
+    response = client.get('/navigator/?ui=workbench')
+    soup = BeautifulSoup(response.data, 'html.parser')
+    assert soup.select_one('.catalog-result-options [data-save-search-open]')

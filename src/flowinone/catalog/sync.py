@@ -180,6 +180,10 @@ class CatalogSyncService(EagleSyncMixin):
                 "seen": seen_at,
             },
         )
+        from .web_metrics import bind_origin
+        origin_id = conn.execute(text('SELECT id FROM catalog_origins WHERE source_kind=:source AND source_key=:key'),
+                                 {'source': source_kind, 'key': source_key}).scalar_one()
+        bind_origin(conn, origin_id, description, original_url)
         for raw_tag, tag_source in tags:
             normalized = _normalize_tag(raw_tag)
             if not normalized:

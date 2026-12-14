@@ -9,7 +9,10 @@
       </select>
     </label>
     <span class="browse-media-hint" data-gallery-shape-hint role="status"></span>
+    <a class="action-button" href="{{ history_url }}">依最近瀏覽</a>
+    <a class="action-button" href="{{ personal_views_url }}">依我的開啟次數</a>
     <button class="action-button" type="button" data-command-palette-open>快速開啟 ⌘ K</button>
+    <button class="action-button" type="button" data-save-search-open>儲存條件</button>
     <div class="catalog-share-context">
       <div class="current-context-controls">
         <label class="current-context-share"><span class="sr-only">目前條件的連結</span><input data-context-share-url value="{{ current_context.share_url if current_context else request.url }}" readonly></label>

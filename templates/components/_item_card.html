@@ -24,6 +24,14 @@
     <div class="gallery-card-source" title="{{ item.launch_source_label }}{% if item.site_domain %} · {{ item.site_domain }}{% endif %}">{% if item.site_domain %}<span class="gallery-site-domain">{{ item.site_domain }}</span>{% endif %}<span class="gallery-card-source-label">{{ item.launch_source_label }}</span></div>
     <h3><a href="{{ item.launch_uri or '#' }}" title="{{ item.title }}" {% if item.catalog_item and not item.is_eagle_album %}data-gallery-detail-open{% endif %} {% if item.target_blank %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.title }}</a></h3>
     {% if item.is_eagle_album %}<p class="gallery-album-count">{{ item.image_count }} 張圖片</p>{% endif %}
+    {% if item.catalog_item and query and query.sort == 'website_views' %}
+    {% set metric = item.website_metrics %}
+    <p class="gallery-website-views">原站觀看：{{ '{:,}'.format(metric.view_count) if metric and metric.view_count is not none else '未知' }}</p>
+    {% endif %}
+    {% if item.catalog_item and query and query.sort == 'personalized' %}
+    <p class="preference-reason">{{ item.preference.reason if item.preference else '尚無偏好線索' }}</p>
+    {% include 'components/_preference_controls.html' %}
+    {% endif %}
     {% if item.member_tag_matches %}<p class="gallery-album-count">成員包含：{% for tag in item.member_tag_matches %}{{ tag.name }} {{ tag.count }}／{{ tag.total }}{{ '、' if not loop.last else '' }}{% endfor %}</p>{% endif %}
     {% if item.collection_label %}<p class="gallery-card-location" title="{{ item.collection_path }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3Z"/></svg><span>{{ item.collection_label }}</span></p>{% endif %}
   </div>
@@ -40,6 +48,12 @@
       <summary class="gallery-icon-button" aria-label="項目資訊與操作：{{ item.title }}" title="更多資訊與操作"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span class="sr-only">更多</span></summary>
       <div class="gallery-card-more-actions">
         <p class="gallery-item-name">{{ item.title }}</p>
+        {% if item.catalog_item and query and query.mode and query.sort != 'personalized' %}{% include 'components/_preference_controls.html' %}{% endif %}
+        {% if item.website_metrics %}{% set metric = item.website_metrics %}
+        <p class="gallery-card-description">觀看數據來源：<a href="{{ metric.source_url }}" target="_blank" rel="noopener noreferrer">{{ metric.platform }}</a><br>
+          {{ '匯入快照' if metric.provenance == 'eagle_snapshot' else '網站抓取' if metric.provenance else '尚無數據' }} · {{ metric.observed_at or '原始取得時間未知' }}
+          {% if metric.status == 'error' %}<br>更新失敗，保留既有快照。{% elif metric.status == 'unsupported' %}<br>原站未提供可讀取的觀看次數，保留既有快照。{% endif %}
+        </p>{% endif %}
         {% if item.match_reason %}<p class="navigator-match-reason"><strong>命中：{{ item.match_reason.label }}</strong><span>{{ item.match_reason.excerpt }}</span></p>{% endif %}
         {% if item.card_description %}<p class="gallery-card-description">{{ item.card_description }}</p>{% endif %}
         {% if item.content_excerpt and not (item.match_reason and item.match_reason.field == 'content') %}<p class="navigator-content-excerpt">{{ item.content_excerpt }}</p>{% endif %}

@@ -1,0 +1,70 @@
+{% set history = preference_history %}
+<section class="resource-surface preference-management" aria-labelledby="preference-history-title">
+  <nav class="preference-mode-tabs" aria-label="選擇要管理的偏好模式">
+    {% for summary in history.summaries %}
+    <a class="mode-pill{% if summary.mode == history.mode %} is-active{% endif %}" href="{{ url_for('catalog.preference_settings', profile_mode=summary.mode) }}" {% if summary.mode == history.mode %}aria-current="page"{% endif %}>{{ summary.label }} <span>{{ summary.count }} 筆</span></a>
+    {% endfor %}
+  </nav>
+  <div class="preference-history-heading">
+    <div><h2 id="preference-history-title">{{ preference_mode_label }} 的回饋</h2>
+      <p>共 {{ history.total }} 筆 · 喜歡這類 {{ history.summary.likes }} 筆 · 少看這類 {{ history.summary.dislikes }} 筆</p>
+    </div>
+    <form method="post" action="{{ url_for('browse_modes.select_mode') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="mode" value="{{ history.mode }}">
+      <input type="hidden" name="return_to" value="{{ url_for('catalog.navigator_page', sort='personalized', mode=history.mode) }}">
+      <button class="action-button" type="submit">瀏覽 {{ preference_mode_label }} 並累積回饋</button>
+    </form>
+  </div>
+  <p class="preference-management-note">這裡依回饋所屬模式管理全部來源，不受上方瀏覽模式與來源篩選影響。取消後會重新計算該模式的偏好，其他模式不受影響。</p>
+  {% for message in get_flashed_messages(category_filter=['preferences']) %}<p class="preference-management-message" role="status">{{ message }}</p>{% endfor %}
+  {% if preference_error %}<p class="preference-management-message is-error" role="alert">{{ preference_error }}</p>{% endif %}
+  {% if history['items'] %}
+  <div class="data-table-wrap"><table class="data-table preference-history-table">
+    <caption class="sr-only">{{ preference_mode_label }} 的偏好回饋，依最近回饋排列</caption>
+    <thead><tr><th scope="col">收藏／回饋時的線索</th><th scope="col">回饋</th><th scope="col">回饋時間（UTC+8）</th><th scope="col">操作</th></tr></thead>
+    <tbody>{% for item in history['items'] %}
+      <tr data-feedback-item="{{ item.catalog_item_id }}">
+        <th scope="row">
+          {% if item.is_deleted %}<span>{{ item.title }}</span><small class="preference-removed">收藏已移除，不再參與排序</small>{% else %}<a href="{{ url_for('local.inventory_detail', item_id=item.catalog_item_id) }}">{{ item.title }}</a>{% endif %}
+          <details class="preference-feature-details"><summary>回饋時的線索</summary>
+            <p>標籤：{{ item.features.tags|join('、') or '無' }}</p><p>標題線索：{{ item.features.words|join('、') or '無' }}</p>
+          </details>
+        </th>
+        <td>{{ '喜歡這類' if item.value == 'like' else '少看這類' }}</td>
+        <td><time datetime="{{ item.updated_at }}">{{ item.updated_display|replace(' UTC+8','') }}</time></td>
+        <td><form method="post" action="{{ url_for('catalog.preference_settings', profile_mode=history.mode, page=history.page) }}" data-preference-management-form>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="cancel">
+          <input type="hidden" name="profile_mode" value="{{ history.mode }}">
+          <input type="hidden" name="item_id" value="{{ item.catalog_item_id }}">
+          <input type="hidden" name="revision" value="{{ history.revision }}">
+          <button class="action-button" type="submit" aria-label="取消 {{ preference_mode_label }} 對 {{ item.title }} 的回饋">取消回饋</button>
+          <span class="preference-save-status" role="status" data-preference-save-status></span>
+        </form></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if history.pages > 1 %}<nav class="resource-pagination" aria-label="偏好回饋分頁">
+    {% if history.page > 1 %}<a class="action-button" href="{{ url_for('catalog.preference_settings', profile_mode=history.mode, page=history.page-1) }}">上一頁</a>{% endif %}
+    <span>第 {{ history.page }}／{{ history.pages }} 頁 · 每頁 50 筆</span>
+    {% if history.page < history.pages %}<a class="action-button" href="{{ url_for('catalog.preference_settings', profile_mode=history.mode, page=history.page+1) }}">下一頁</a>{% endif %}
+  </nav>{% endif %}
+  <p class="preference-management-note">已隱藏、封存或改分模式的項目仍可在這裡取消原有回饋。線索保留標記當時的內容；已移除收藏的回饋不參與排序。</p>
+  <details class="preference-reset" data-preference-reset>
+    <summary>重設 {{ preference_mode_label }} 的全部偏好</summary>
+    <p>這會清除 {{ preference_mode_label }} 的 {{ history.total }} 筆回饋，讓「符合偏好」回到最近加入排序。收藏、最愛、瀏覽紀錄與其他模式的偏好會保留；清除後需重新標記。</p>
+    <form method="post" action="{{ url_for('catalog.preference_settings', profile_mode=history.mode) }}" data-preference-management-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="reset">
+      <input type="hidden" name="profile_mode" value="{{ history.mode }}">
+      <input type="hidden" name="revision" value="{{ history.revision }}">
+      <label><input type="checkbox" name="confirm_mode" value="{{ history.mode }}" required> 我確認重設 {{ preference_mode_label }} 的 {{ history.total }} 筆回饋</label>
+      <button class="action-button" type="submit">重設 {{ preference_mode_label }} 偏好</button>
+      <span class="preference-save-status" role="status" data-preference-save-status></span>
+    </form>
+  </details>
+  {% else %}
+  <div class="preference-empty"><h3>{{ preference_mode_label }} 尚無偏好回饋</h3><p>瀏覽這個模式的收藏，按「喜歡這類／少看這類」開始累積。在有回饋之前，「符合偏好」會依最近加入排列。</p></div>
+  {% endif %}
+</section>

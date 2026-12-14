@@ -284,3 +284,30 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
     finally:
         server.shutdown()
         thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('ui,width', [('baseline',1280), ('baseline',1440), ('workbench',1280), ('workbench',1440)])
+def test_home_keeps_maximum_length_collection_text_inside_cards(career_library, ui, width):
+    from threading import Thread
+    from werkzeug.serving import make_server
+    from src.flowinone.catalog.smart_collections import SmartCollectionService, empty_rules
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, _client, db, _ids = career_library
+    entry = SmartCollectionService(db).save('L'*80, 'non-h', 'description'*36,
+                                          {**empty_rules(), 'keywords':['resume']})
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width':width,'height':900})
+            page.goto(f'http://127.0.0.1:{server.server_port}/home/non-h/?ui={ui}', wait_until='networkidle')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            card = page.locator(f'[data-collection="{entry.key}"]')
+            for selector in ['h3','p']:
+                assert card.locator(selector).evaluate('(n)=>n.scrollWidth<=n.clientWidth')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)

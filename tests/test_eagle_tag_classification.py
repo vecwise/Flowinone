@@ -18,11 +18,11 @@ from src.flowinone.resource_library.database import ResourceDatabase
     (['韓國', '無修正'], {'country': ['韓國'], 'censorship': ['無碼']}),
     (['新加坡', 'Singapore'], {'country': ['新加坡']}),
     (['澳大利亚', 'Australia'], {'country': ['澳洲']}),
-    (['台灣', 'singapore'], {'country': []}),
+    (['台灣', 'singapore'], {'country': ['台灣', '新加坡']}),
     (['Japanese', 'Asian', 'Russian', 'Korea', 'America', 'US'], {}),
     (['site:photo.test', 'photo', '日本人', 'japanese uncensored', '範例無修正動画', '無ˊ碼'], {}),
     (['Japan/Taiwan', 'not censored', 'uncensored footage', 'japanese-uncensored'], {}),
-    (['日本', '台灣', 'censored', 'uncensored'], {'country': [], 'censorship': ['未知']}),
+    (['日本', '台灣', 'censored', 'uncensored'], {'country': ['日本', '台灣'], 'censorship': ['未知']}),
     ([], {}),
 ])
 def test_exact_aliases_only(tags, expected):
@@ -116,7 +116,7 @@ def test_tag_removal_retracts_classification_and_reparse_is_repeatable(tagged):
         assert own_fields(conn, [item]) == {}
 
 
-def test_member_union_is_not_album_fact_and_conflicts_stay_unknown(tagged):
+def test_member_union_is_not_album_fact_and_censorship_conflicts_stay_unknown(tagged):
     db, service, put = tagged
     album = put('album', kind='album', description='國家：美國\n有無碼：有碼')
     first = put('first', ['日本', 'uncensored'])
@@ -133,7 +133,7 @@ def test_member_union_is_not_album_fact_and_conflicts_stay_unknown(tagged):
         assert data[album]['own']['country']['values'] == ['美國']
         assert 'country' not in data[album]['common']
         assert data[missing]['inherited']['country']['values'] == ['美國']
-        assert data[conflicting]['fields']['country']['values'] == []
+        assert data[conflicting]['fields']['country']['values'] == ['日本', '台灣']
         assert data[conflicting]['fields']['censorship']['values'] == ['未知']
         assert not data[conflicting]['inherited']
     put('album', kind='album')
@@ -144,3 +144,153 @@ def test_member_union_is_not_album_fact_and_conflicts_stay_unknown(tagged):
     assert inventory.overview({'type': 'album', 'attribute': ['country=日本']})['total'] == 0
     assert inventory.overview({'type': 'album', 'attribute': ['country=日本', 'censorship=無碼'], 'attribute_scope': 'members'})['total'] == 1
     assert inventory.overview({'attribute': ['censorship=未知']})['total'] == 1
+
+
+def test_multiple_countries_are_editable_searchable_and_common_by_intersection(tagged):
+    db, service, put = tagged
+    album = put('multi-album', kind='album')
+    first = put('multi-first', ['Japan', '日本', 'Taiwan', 'taiwan'])
+    second = put('multi-second', description=json.dumps({'tags': ['台灣', '日本', '新加坡']}))
+    with db.write_transaction() as conn:
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:a,:m)'),
+                     [{'a': album, 'm': child} for child in (first, second)])
+    service.reparse()
+    with db.engine.connect() as conn:
+        info = describe_many(conn, [album, first])[album]
+        assert info['common']['country']['values'] == ['日本', '台灣']
+        assert not info['common']['country']['conflict']
+        assert info['member_fields']['country']['counts'] == {'日本': 2, '台灣': 2, '新加坡': 1}
+    inventory = InventoryService(db)
+    assert inventory.overview({'attribute': ['country=日本']})['total'] == 3
+    assert inventory.overview({'attribute': ['country=台灣']})['total'] == 3
+    assert inventory.overview({'attribute': ['country=日本', 'country=台灣']})['total'] == 3
+    assert inventory.overview({'type': 'album', 'attribute': ['country=新加坡']})['total'] == 0
+    service.update(first, {'country': ['馬來西亞', '越南']})
+    with db.engine.connect() as conn:
+        manual = conn.execute(text("SELECT * FROM catalog_field_values WHERE source='user'")).all()
+    put('multi-first', ['日本', '台灣', '新加坡'])
+    service.reparse()
+    with db.engine.connect() as conn:
+        assert conn.execute(text("SELECT * FROM catalog_field_values WHERE source='user'")).all() == manual
+        assert own_fields(conn, [first])[first]['country']['values'] == ['馬來西亞', '越南']
+        assert 'country' not in describe_many(conn, [album])[album]['common']
+    assert inventory.overview({'attribute': ['country=馬來西亞', 'country=越南']})['total'] == 1
+
+
+def test_country_any_all_modes_share_inventory_catalog_and_query_roundtrip(tagged):
+    from src.flowinone.catalog.browse import CatalogService
+    from src.flowinone.catalog.query import CatalogQuery
+    from src.flowinone.catalog.smart_collections import SmartCollectionService
+    from src.flowinone.web.schemas import CatalogQueryInput
+    db, _, put = tagged
+    japan = put('japan', ['日本', 'censored'])
+    taiwan = put('taiwan', ['台灣', 'uncensored'])
+    both = put('both', ['日本', '台灣', 'uncensored'])
+    put('unknown')
+    attributes = ['country=日本', 'country=台灣']
+    inventory, catalog = InventoryService(db), CatalogService(db)
+    for mode, expected in [('any', {japan, taiwan, both}), ('all', {both})]:
+        values = {'attribute': attributes, 'country_mode': mode}
+        assert {item['id'] for item in inventory.overview(values)['items']} == expected
+        query = CatalogQuery.create(**values)
+        assert {item['id'] for item in catalog.list(query)['items']} == expected
+        assert CatalogQuery.create(**query.public_dict()).country_mode == mode
+        assert CatalogQuery.create(**CatalogQueryInput(**query.public_dict()).model_dump()).country_mode == mode
+        rules = SmartCollectionService(db).from_query(query)
+        assert SmartCollectionService.validate_rules(rules)['filters']['country_mode'] == mode
+    assert CatalogQuery.create().country_mode == 'any'
+    assert CatalogQuery.create(attribute=attributes).country_mode == 'all'  # Existing URLs retain AND.
+    assert inventory.overview({'attribute': attributes})['total'] == 1
+    assert inventory.overview({'attribute': [*attributes, 'censorship=無碼'], 'country_mode': 'any'})['total'] == 2
+    any_query = CatalogQuery.create(attribute=attributes, country_mode='any')
+    all_query = CatalogQuery.create(attribute=attributes, country_mode='all')
+    assert any_query.signature() != all_query.signature()
+    assert any_query.filter_signature() != all_query.filter_signature()
+
+
+def test_country_any_keeps_other_attributes_on_same_album_member(tagged):
+    db, service, put = tagged
+    album = put('scope-album', kind='album')
+    japan = put('scope-japan', ['日本', 'censored'])
+    taiwan = put('scope-taiwan', ['台灣', 'uncensored'])
+    with db.write_transaction() as conn:
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:a,:m)'),
+                     [{'a': album, 'm': child} for child in (japan, taiwan)])
+    inventory = InventoryService(db)
+    values = {'type': 'album', 'attribute': ['country=日本', 'country=台灣', 'censorship=無碼'], 'country_mode': 'any'}
+    assert inventory.overview(values)['total'] == 0  # No country common to every member.
+    assert inventory.overview({**values, 'attribute_scope': 'members'})['total'] == 1
+    assert inventory.overview({**values, 'attribute_scope': 'members', 'country_mode': 'all'})['total'] == 0
+    assert inventory.overview({'type': 'album', 'attribute': ['country=日本', 'censorship=無碼'],
+                               'country_mode': 'any', 'attribute_scope': 'members'})['total'] == 0
+    service.update(japan, {'censorship': ['無碼']})
+    assert inventory.overview({**values, 'attribute_scope': 'members', 'country_mode': 'all'})['total'] == 1
+
+
+def test_country_all_members_matches_album_union_in_inventory_and_catalog(tagged):
+    from src.flowinone.catalog.browse import CatalogService
+    from src.flowinone.catalog.query import CatalogQuery
+    from src.flowinone.catalog.smart_collections import SmartCollectionService
+    db, service, put = tagged
+    albums = {key: put(key, kind='album') for key in ('split', 'malaysia-only', 'vietnam-only', 'both', 'empty')}
+    malaysia = put('malaysia', ['馬來西亞'])
+    vietnam = put('vietnam', ['越南'])
+    both = put('both-countries', ['馬來西亞', '越南'])
+    unknown = put('unknown-country')
+    with db.write_transaction() as conn:
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:a,:m)'), [
+            {'a': albums[key], 'm': member}
+            for key, members in [('split', [malaysia, vietnam, unknown]), ('malaysia-only', [malaysia]),
+                                 ('vietnam-only', [vietnam]), ('both', [both])]
+            for member in members
+        ])
+    # An album's own values cannot stand in for a matching member.
+    service.update(albums['empty'], {'country': ['馬來西亞', '越南']})
+    inventory, catalog = InventoryService(db), CatalogService(db)
+    values = {'type': 'album', 'attribute': ['country=馬來西亞', 'country=越南'], 'attribute_scope': 'members'}
+
+    def matched(options):
+        inventory_ids = {item['id'] for item in inventory.overview(options)['items']}
+        catalog_ids = {item['id'] for item in catalog.list(CatalogQuery.create(**options))['items']}
+        assert catalog_ids == inventory_ids
+        return inventory_ids
+
+    assert matched({**values, 'country_mode': 'any'}) == {albums[key] for key in ('split', 'malaysia-only', 'vietnam-only', 'both')}
+    assert matched({**values, 'country_mode': 'all'}) == {albums['split'], albums['both']}
+    assert matched(values) == {albums['split'], albums['both']}  # Legacy URLs still require every country.
+    assert matched({**values, 'attribute_scope': 'effective', 'country_mode': 'all'}) == {albums['both'], albums['empty']}
+    smart = SmartCollectionService(db)
+    saved = smart.save('成員國家聯集', 'non-h', '',
+                       smart.from_query(CatalogQuery.create(**values, country_mode='all')))
+    assert {item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + saved.key))['items']} == {albums['split'], albums['both']}
+    with db.engine.connect() as conn:
+        assert 'country' not in describe_many(conn, [albums['split']])[albums['split']]['common']
+    # Manual clearing overrides the source country when computing the union.
+    service.update(malaysia, {'country': []})
+    assert matched({**values, 'country_mode': 'all'}) == {albums['both']}
+    assert {item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + saved.key))['items']} == {albums['both']}
+
+
+@pytest.mark.parametrize('excluded', ['deleted-member', 'stale-member', 'deleted-album', 'stale-album', 'nested'])
+def test_country_member_union_uses_only_active_direct_members(tagged, excluded):
+    db, _, put = tagged
+    album = put('union-album', kind='album')
+    malaysia = put('union-malaysia', ['馬來西亞'])
+    vietnam = put('union-vietnam', ['越南'])
+    nested = put('nested-album', kind='album')
+    with db.write_transaction() as conn:
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:a,:m)'),
+                     [{'a': album, 'm': malaysia}, {'a': album, 'm': vietnam}])
+        if excluded.startswith('deleted'):
+            conn.execute(text('UPDATE catalog_items SET is_deleted=1 WHERE id=:id'),
+                         {'id': vietnam if excluded.endswith('member') else album})
+        elif excluded.startswith('stale'):
+            conn.execute(text('UPDATE catalog_origins SET stale=1 WHERE catalog_item_id=:id'),
+                         {'id': vietnam if excluded.endswith('member') else album})
+        else:
+            conn.execute(text('DELETE FROM catalog_album_members WHERE album_id=:a AND member_id=:m'),
+                         {'a': album, 'm': vietnam})
+            conn.execute(text('INSERT INTO catalog_album_members VALUES(:a,:m)'),
+                         [{'a': album, 'm': nested}, {'a': nested, 'm': vietnam}])
+    assert InventoryService(db).overview({'type': 'album', 'attribute': ['country=馬來西亞', 'country=越南'],
+                                         'country_mode': 'all', 'attribute_scope': 'members'})['total'] == 0

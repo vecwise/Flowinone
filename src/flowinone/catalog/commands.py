@@ -16,6 +16,12 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-metrics-import')
+    def catalog_metrics_import():
+        """Import website counts from saved annotations, without network requests."""
+        from .web_metrics import WebMetricsService
+        click.echo(WebMetricsService(_database()).import_saved())
+
     @app.cli.command('catalog-classification-reparse')
     def catalog_classification_reparse():
         """Reparse saved Eagle descriptions and tags, preserving user overrides."""

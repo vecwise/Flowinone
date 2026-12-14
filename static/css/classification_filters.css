@@ -1,0 +1,39 @@
+/* Shared country selection in inventory and Navigator; uses existing surfaces. */
+.country-filter { display: grid; gap: 5px; min-width: 160px; font-size: 13px; }
+.country-filter > span { font-weight: 600; }
+.country-filter-picker { position: relative; min-width: 0; }
+.country-filter-picker > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 36px; padding: 5px 9px; box-sizing: border-box; cursor: pointer;
+  border: 1px solid var(--fo-border); border-radius: 5px;
+  background: var(--fo-surface); color: var(--fo-text); list-style: none;
+}
+.country-filter-picker > summary::-webkit-details-marker { display: none; }
+.country-filter-picker > summary [data-country-selected] { flex: 1; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.country-filter-picker > summary:hover { background: var(--fo-bg); }
+.country-filter-caret { color: var(--fo-muted-text); font-size: 11px; }
+.country-filter-picker > summary small { color: var(--fo-muted-text); font-weight: 400; font-variant-numeric: tabular-nums; }
+.country-filter-picker[open] > summary { border-color: var(--fo-primary); }
+.country-filter :is(summary, button, select, label):focus-visible,
+.country-filter-options label:focus-within { outline: 2px solid var(--fo-primary); outline-offset: 2px; }
+.country-filter-panel {
+  position: absolute; z-index: 55; top: calc(100% + 8px); left: 0;
+  width: 300px; max-height: 400px; overflow: auto; box-sizing: border-box;
+  padding: 12px; border: 1px solid var(--fo-border); border-radius: 8px;
+  background: var(--fo-surface); color: var(--fo-text); box-shadow: var(--fo-shadow-md);
+}
+.country-filter-picker:not([open]) > .country-filter-panel { display: none; }
+.country-filter-picker.is-above > .country-filter-panel { top: auto; bottom: calc(100% + 8px); }
+.country-filter-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.country-filter-heading button { border: 0; background: transparent; color: var(--fo-primary); cursor: pointer; font: inherit; min-height: 36px; padding: 4px; }
+.country-filter .country-filter-rule { display: grid; gap: 4px; margin-bottom: 8px; font-weight: 400; min-width: 0; }
+.country-filter .country-filter-rule select { width: 100%; height: 36px; padding: 4px 8px; border: 1px solid var(--fo-border); border-radius: 5px; color: var(--fo-text); background: var(--fo-bg); font: inherit; }
+.country-filter .country-filter-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; border: 0; padding: 0; margin: 0; }
+.country-filter .country-filter-options label { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 4px; border-radius: 4px; cursor: pointer; font-size: 13px; font-weight: 400; }
+.country-filter .country-filter-options label:hover { background: var(--fo-surface-2); }
+.country-filter .country-filter-options label:has(:checked) { background: var(--fo-primary-soft); }
+.country-filter .country-filter-options input[type="checkbox"] { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; flex: 0 0 auto; accent-color: var(--fo-primary); }
+.country-filter-panel p { margin: 8px 0 0; font-size: 12px; color: var(--fo-muted-text); }
+/* Country sits in the middle column; its overlay fits inside the outer panel. */
+.catalog-filter-panel .country-filter-panel { width: 280px; max-height: 320px; }
+.catalog-filter-panel .country-filter { align-self: start; }

@@ -38,6 +38,8 @@ from .browse import CatalogService
 from .discovery import DiscoveryService
 from .http import bp, _database
 from .query import CATALOG_SOURCES, CatalogQuery
+from .preferences import PreferenceService, PreferenceChanged
+from src.flowinone.web.schemas import PreferenceFeedbackRequest, PreferenceFeedbackOutput
 from .presentation import visible_items
 from .similarity import CatalogSimilarityService
 from .sync import CatalogSyncService
@@ -148,6 +150,8 @@ def api_items():
             CatalogService(_database()).list(_validated_api_query()),
             CatalogListOutput,
         )
+    except PreferenceChanged as exc:
+        return api_error(str(exc), 409)
     except ValueError as exc:
         return api_error(str(exc), 400)
 
@@ -243,6 +247,19 @@ def _catalog_query_from_params(query: CatalogListQuery) -> CatalogQuery:
     values["sources"] = values.pop("source")
     values["item_type"] = values.pop("type")
     return apply_source_preference(CatalogQuery.create(**values))
+
+
+@bp.post('/api/catalog/items/<item_id>/preference')
+def api_preference(item_id):
+    payload = parse_json(PreferenceFeedbackRequest)
+    context = _preview_query()
+    if context.mode != payload.mode:
+        return api_error('模式已切換，請重新整理後再標記偏好。', 409)
+    try:
+        return validated_json(PreferenceService(_database()).set_feedback(
+            item_id, payload.mode, payload.value, context=context), PreferenceFeedbackOutput)
+    except LookupError as exc:
+        return api_error(str(exc), 404)
 
 
 @bp.post("/api/catalog/items/<item_id>/events")
@@ -534,7 +551,8 @@ def api_sync_job(job_id: str):
 def api_sync_status():
     """Expose per-source live retry progress to Navigator polling."""
     return validated_json(
-        {"sources": CatalogService(_database()).sync_status()},
+        {"sources": CatalogService(_database()).sync_status(),
+         "active_jobs": JobQueue(_database()).list_active("catalog_sync")},
         CatalogSyncStatusOutput,
     )
 

@@ -1,0 +1,28 @@
+{% set selected_countries = namespace(values=[]) %}
+{% for attribute in selected_attributes %}{% if attribute.startswith('country=') %}{% set selected_countries.values = selected_countries.values + [attribute[8:]] %}{% endif %}{% endfor %}
+<div class="country-filter gallery-select-field" data-country-filter>
+  <span id="{{ country_prefix }}-label">{{ field.label }}</span>
+  <details class="country-filter-picker">
+    <summary aria-labelledby="{{ country_prefix }}-label {{ country_prefix }}-selected">
+      <span id="{{ country_prefix }}-selected" data-country-selected title="{{ selected_countries.values|join('、') }}">{{ selected_countries.values|join('、') or '不限' }}</span>
+      <small data-country-count>{{ selected_countries.values|length if selected_countries.values else '多選' }}</small>
+      <span class="country-filter-caret" aria-hidden="true">▾</span>
+    </summary>
+    <div class="country-filter-panel">
+      <div class="country-filter-heading"><strong>選擇國家／地區</strong><button type="button" data-country-clear>清空選擇</button></div>
+      <label class="country-filter-rule" for="{{ country_prefix }}-mode">國家篩選規則
+        <select id="{{ country_prefix }}-mode" name="country_mode" form="{{ country_form }}">
+          <option value="any" {% if country_mode == 'any' %}selected{% endif %}>符合任一</option>
+          <option value="all" {% if country_mode == 'all' %}selected{% endif %}>符合全部</option>
+        </select>
+      </label>
+      <fieldset class="country-filter-options"><legend class="sr-only">選擇國家／地區（可多選）</legend>
+        {% for value in (field.choices + selected_countries.values)|unique|list %}
+        <label><input type="checkbox" name="attribute" value="country={{ value }}" form="{{ country_form }}" {% if value in selected_countries.values %}checked{% endif %}><span>{{ value }}</span></label>
+        {% else %}<p>尚無可選的國家分類。</p>
+        {% endfor %}
+      </fieldset>
+      <p>可多選，選好後按「套用」。</p>
+    </div>
+  </details>
+</div>

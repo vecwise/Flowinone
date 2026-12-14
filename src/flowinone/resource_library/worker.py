@@ -81,6 +81,9 @@ class ResourceWorker:
                 ]
                 if failures:
                     raise RuntimeError("; ".join(failures))
+            elif job.get("job_type") == "catalog_web_metrics":
+                from src.flowinone.catalog.web_metrics import WebMetricsService
+                WebMetricsService(self.database).refresh(job['payload']['metric_key'])
             elif job.get("job_type") == "catalog_similarity":
                 from src.flowinone.catalog.similarity import CatalogSimilarityService
 

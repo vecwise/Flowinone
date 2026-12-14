@@ -309,3 +309,101 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
     finally:
         server.shutdown()
         thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('ui,width', [('baseline',1280), ('baseline',1440), ('workbench',1280), ('workbench',1440)])
+@pytest.mark.parametrize('action', ['preview','save','delete'])
+def test_slow_smart_collection_form_submits_once_and_preserves_action(library, ui, width, action):
+    from threading import Thread
+    from werkzeug.serving import make_server
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, _client, db, _ids = library
+    smart = SmartCollectionService(db)
+    entry = smart.save('慢回應驗收', 'non-h', '', {**empty_rules(), 'keywords':['Practice']}) if action == 'delete' else None
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width':width, 'height':900})
+            path = f'/library/collections/{entry.key}/edit/' if entry else '/library/collections/new/'
+            page.goto(f'http://127.0.0.1:{server.server_port}{path}?ui={ui}', wait_until='networkidle')
+            if action == 'delete':
+                page.get_by_text('移除這個 Collection', exact=True).click()
+                button = page.get_by_role('button', name='確認移除 慢回應驗收', exact=True)
+            else:
+                page.locator('#collection-label').fill('慢回應驗收')
+                page.locator('#collection-keywords').fill('Practice')
+                button = page.get_by_role('button', name='預覽符合數量' if action == 'preview' else '儲存 Collection', exact=True)
+            pending = []
+
+            def hold(route):
+                if route.request.method == 'POST':
+                    record = [route, None]
+                    pending.append(record)
+                    record[1] = route.fetch(max_redirects=0)
+                else:
+                    route.continue_()
+
+            page.route('**/library/collections/**', hold)
+            button.evaluate('(n)=>n.scrollIntoView({block:"center",behavior:"instant"})')
+            box = button.bounding_box()
+            x, y = box['x'] + box['width']/2, box['y'] + box['height']/2
+            page.mouse.click(x,y)
+            page.wait_for_timeout(200)
+            page.mouse.click(x,y)
+            page.wait_for_timeout(200)
+            assert len(pending) == 1
+            payload = parse_qs(pending[0][0].request.post_data)
+            if action != 'delete':
+                assert payload['action'] == [action]
+            with page.expect_navigation(wait_until='networkidle'):
+                pending[0][0].fulfill(response=pending[0][1])
+            assert page.locator('html').get_attribute('data-ui') == ui
+            assert len(smart.list()) == (1 if action == 'save' else 0)
+            assert page.locator('[data-collection-preview]' if action == 'preview' else '.resource-alert.is-success').is_visible()
+            page.go_back(wait_until='networkidle')
+            assert page.locator('button[type=submit]:disabled').count() == 0
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('field,value,clear', [('target','not-a-target','clear_captured_range'),
+                                             ('attribute','not-an-attribute','clear_attributes')])
+@pytest.mark.parametrize('action', ['preview','save'])
+def test_invalid_captured_filter_can_be_removed_without_losing_form(library, field, value, clear, action):
+    _app, client, db, _ids = library
+    data = form_payload(page(client, '/library/collections/new/'))
+    data.update(label='修正帶入條件', keywords='Practice', action=action)
+    data[field] = value
+    response = client.post('/library/collections/new/?ui=workbench', data=data)
+    assert response.status_code == 400
+    error = BeautifulSoup(response.data, 'html.parser')
+    assert error.select_one('[role=alert]')
+    assert error.select_one('#collection-label')['value'] == '修正帶入條件'
+    assert error.select_one(f'input[name="{field}"]')['value'] == value
+    assert error.select_one('.smart-extra-filters[open]')
+    assert SmartCollectionService(db).list() == []
+    retry = form_payload(error)
+    retry.update(action='preview', **{clear:'1'})
+    result = client.post('/library/collections/new/?ui=workbench', data=retry)
+    assert result.status_code == 200
+    assert BeautifulSoup(result.data, 'html.parser').select_one('[data-collection-preview]')
+
+
+@pytest.mark.parametrize('action', ['preview','save'])
+def test_native_form_with_all_sources_still_requires_a_real_condition(library, action):
+    _app, client, db, _ids = library
+    data = form_payload(page(client, '/library/collections/new/'))
+    data.update(label='沒有條件', action=action)
+    # The rendered source checkboxes have a different order from CATALOG_SOURCES.
+    response = client.post('/library/collections/new/', data=data)
+    assert response.status_code == 400
+    assert '至少填一個搜尋條件' in response.get_data(as_text=True)
+    assert SmartCollectionService(db).list() == []
+    data['sources'] = ['local']
+    preview = client.post('/library/collections/new/', data={**data, 'action':'preview'})
+    assert preview.status_code == 200

@@ -220,7 +220,14 @@ def open_filesystem_path():
     if not os.path.exists(decoded_path):
         abort(404)
     if not path_is_within_roots(decoded_path, [DB_route_external, DB_route_internal]):
-        abort(403)
+        from src.file_handler.eagle_integration import _get_eagle_library_path
+        try:
+            eagle_root = Path(_get_eagle_library_path()).expanduser().resolve()
+            in_eagle = Path(decoded_path).resolve().is_relative_to(eagle_root)
+        except (ExternalServiceError, OSError, RuntimeError, ValueError):
+            in_eagle = False
+        if not in_eagle:
+            abort(403)
     target_directory = decoded_path if os.path.isdir(decoded_path) else os.path.dirname(decoded_path)
     if not target_directory:
         abort(404)

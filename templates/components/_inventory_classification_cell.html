@@ -1,0 +1,19 @@
+{% set value = item.classification.fields.get(field.key) %}
+{% set distribution = none %}
+{% if field.key in ['country', 'people', 'censorship'] and item.item_type == 'album' and inventory.filters.attribute_scope == 'members' and item.classification.member_count %}
+  {% set distribution = item.classification.member_fields.get(field.key, {'counts': {}, 'total': item.classification.member_count, 'missing': item.classification.member_count}) %}
+{% endif %}
+{% if value %}
+  {{ '混合：' if value.conflict else '' }}{{ value['values']|join('、') or '未設定' }}
+  {% if field.key in item.classification.inherited %}<small>繼承自 album</small>{% elif field.key in item.classification.common and field.key not in item.classification.own %}<small>全體共同</small>{% endif %}
+{% elif not distribution %}
+  {{ '混合' if field.key in item.classification.member_fields and item.classification.member_fields[field.key].mixed else '未知' }}
+{% endif %}
+{% if distribution %}
+  {% set unknown = distribution.missing + (distribution.counts.get('未知', 0) if field.key == 'censorship' else 0) %}
+  <div class="inventory-member-classifications" data-member-classifications="{{ field.key }}" {% if field.key == 'country' %}data-member-countries{% endif %}>
+    <small>成員包含 · {{ distribution.total }} 個直接成員</small>
+    {% for name, count in distribution.counts|dictsort if field.key != 'censorship' or name != '未知' %}<span>{{ name }} {{ count }}／{{ distribution.total }}</span> {% endfor %}
+    {% if unknown %}<small>{{ '國家' if field.key == 'country' else field.label }}未知 {{ unknown }}／{{ distribution.total }}</small>{% endif %}
+  </div>
+{% endif %}

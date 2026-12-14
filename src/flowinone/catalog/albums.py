@@ -69,7 +69,7 @@ def sync_albums(sync, conn, *, folders, library, scan_id, full_rescan=False):
             "source_object": "folder", "library_signature": library, "folder_id": folder_id,
             "parent_id": folder.get("parent_id"), "image_count": group["count"],
             "cover_item_id": cover["id"], "thumbnail_ref": thumbnail,
-            "classification_version": 2,
+            "classification_version": 3,
         }
         fingerprint = hashlib.sha256(json.dumps(
             [title, description, metadata, sorted(group["tags"])], ensure_ascii=False, sort_keys=True,
@@ -107,3 +107,5 @@ def _members(conn, album_id, members):
     if members:
         conn.execute(text('INSERT INTO catalog_album_members VALUES(:album,:member)'),
                      [{'album': album_id, 'member': item_id} for item_id in members])
+    from .web_metrics import bind_album
+    bind_album(conn, album_id)

@@ -17,6 +17,8 @@
 .collection-cover img { display: block; width: 100%; height: auto; aspect-ratio: 5 / 3; object-fit: cover; }
 .collection-card-copy { padding-top: 16px; }
 .collection-card-copy > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.collection-card h3, .collection-card p { min-width: 0; overflow-wrap: anywhere; }
+.collection-card-copy > div > svg { flex-shrink: 0; }
 .collection-card h3 { margin: 0; font-size: 1.2rem; }
 .collection-card p { margin: 8px 0 10px; color: var(--fo-muted-text); line-height: 1.7; }
 .collection-card small { color: var(--fo-muted-text); font-size: .78rem; }

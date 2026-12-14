@@ -1,0 +1,6 @@
+{% set preference_value = item.preference.value if item.preference else 'none' %}
+<div class="preference-feedback" data-preference-controls data-preference-mode="{{ query.mode }}" data-preference-current="{{ preference_value }}" role="group" aria-label="偏好回饋：{{ item.title }}">
+  <button class="action-button" type="button" data-preference-value="like" aria-pressed="{{ 'true' if preference_value == 'like' else 'false' }}" aria-label="喜歡這類：{{ item.title }}" title="只影響 {{ browse_mode_label }} 偏好；再按一次取消">喜歡這類</button>
+  <button class="action-button" type="button" data-preference-value="dislike" aria-pressed="{{ 'true' if preference_value == 'dislike' else 'false' }}" aria-label="少看這類：{{ item.title }}" title="降低這類內容在 {{ browse_mode_label }} 的排序；再按一次取消">少看這類</button>
+  <span class="preference-feedback-status" data-preference-status role="status"></span>
+</div>

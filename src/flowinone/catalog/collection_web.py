@@ -94,12 +94,16 @@ def collection_editor(key=None):
         except (LookupError, ValueError):
             captured_range = '原範圍目前無法使用（保留原參照）'
     filters = values['rules']['filters']
-    extra_query = CatalogQuery.create(**filters)
-    extra_active = bool(extra_query.media or extra_query.item_type or extra_query.folder or extra_query.target
-                        or extra_query.attribute or extra_query.favorite or extra_query.unviewed
-                        or extra_query.archive == 'archived' or extra_query.duration_min is not None
-                        or extra_query.duration_max is not None or extra_query.added_from or extra_query.added_to
-                        or set(extra_query.sources) != set(CATALOG_SOURCES) or extra_query.scope != 'all')
+    try:
+        extra_query = CatalogQuery.create(**filters)
+        extra_active = bool(extra_query.media or extra_query.item_type or extra_query.folder or extra_query.target
+                            or extra_query.attribute or extra_query.favorite or extra_query.unviewed
+                            or extra_query.archive == 'archived' or extra_query.duration_min is not None
+                            or extra_query.duration_max is not None or extra_query.added_from or extra_query.added_to
+                            or set(extra_query.sources) != set(CATALOG_SOURCES) or extra_query.scope != 'all')
+    except ValueError as exc:
+        # Rendering a rejected captured filter must keep its correction controls usable.
+        error, extra_active = error or str(exc), True
     return render_template('manage.html', management='collection-editor', title='智慧 Collection · Flowinone',
                            collection_form=values, editing=entry, collection_error=error, collection_preview=count,
                            folder_options=list(options.items()), mode_labels=MODE_LABELS, source_options=SOURCE_OPTIONS,

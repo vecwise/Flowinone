@@ -15,7 +15,8 @@
     <input type="hidden" name="limit" value="{{ query.limit }}">
     {% if query.added_from %}<input type="hidden" name="added_from" value="{{ query.added_from }}">{% endif %}
     {% if query.added_to %}<input type="hidden" name="added_to" value="{{ query.added_to }}">{% endif %}
-    <input type="hidden" name="sort" value="{{ query.sort }}">
+    {% if query.q or query.sort != 'recently_added' %}<input type="hidden" name="sort" value="{{ query.sort }}">{% endif %}
+    {% if query.reverse %}<input type="hidden" name="reverse" value="1">{% endif %}
     {% if query.seed %}<input type="hidden" name="seed" value="{{ query.seed }}">{% endif %}
     <div class="gallery-search-field">
       <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
@@ -40,7 +41,9 @@
         {% include 'components/_browse_sources.html' %}
       </details>
       <div class="navigator-advanced-grid">
-        {% for field in classification_fields %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="navigator-query" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endfor %}
+        {% for field in classification_fields %}{% if field.key == 'country' %}
+          {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form='navigator-query' %}{% include 'components/_country_filter.html' %}{% endwith %}
+        {% else %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="navigator-query" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endif %}{% endfor %}
         <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="navigator-query" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
         <div class="gallery-select-field">
           <label for="navigator-type">精確類型</label>

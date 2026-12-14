@@ -29,6 +29,18 @@ class EmptyRequest(ApiInput):
     pass
 
 
+class PreferenceFeedbackRequest(ApiInput):
+    mode: Literal['music', 'h', 'non-h']
+    value: Literal['like', 'dislike', 'none']
+
+
+class PreferenceFeedbackOutput(ApiOutput):
+    item_id: str
+    mode: Literal['music', 'h', 'non-h']
+    value: Literal['like', 'dislike', 'none']
+    profile: dict[str, Any]
+
+
 class EaglePrimaryRequest(ApiInput):
     identity: StrictStr = Field(min_length=1, max_length=4096)
 
@@ -123,8 +135,9 @@ class CatalogQueryInput(ApiInput):
     item_type: StrictStr | None = Field(default=None, max_length=40)
     folder: StrictStr | None = Field(default=None, max_length=500)
     tags: list[StrictStr] = []
-    attribute: list[StrictStr] = Field(default=[], max_length=20)
+    attribute: list[StrictStr] = Field(default=[], max_length=40)
     attribute_scope: Literal['effective', 'members'] = 'effective'
+    country_mode: Literal['any', 'all'] | None = None
     _valid_attributes = field_validator('attribute')(_validate_attributes)
     tag_mode: Literal["any", "all"] = "any"
     favorite: StrictBool = False
@@ -134,6 +147,7 @@ class CatalogQueryInput(ApiInput):
     added_from: StrictStr | None = Field(default=None, max_length=40)
     added_to: StrictStr | None = Field(default=None, max_length=40)
     sort: StrictStr = Field(default="recently_added", max_length=40)
+    reverse: StrictBool = False
     seed: StrictInt | None = Field(default=None, ge=0)
     view: StrictStr | None = Field(default=None, max_length=20)
     limit: StrictInt = Field(default=48, ge=1, le=100)
@@ -246,8 +260,9 @@ class CatalogListQuery(ApiQuery):
     type: str = Field(default="", max_length=40)
     folder: str = Field(default="", max_length=500)
     tags: list[str] = []
-    attribute: list[str] = Field(default=[], max_length=20)
+    attribute: list[str] = Field(default=[], max_length=40)
     attribute_scope: Literal['effective', 'members'] = 'effective'
+    country_mode: Literal['any', 'all'] | None = None
     _valid_attributes = field_validator('attribute')(_validate_attributes)
     tag_mode: Literal["any", "all"] = "any"
     favorite: bool = False
@@ -266,7 +281,10 @@ class CatalogListQuery(ApiQuery):
         "recently_viewed",
         "favorites",
         "page_order",
-    ] = "recently_added"
+        "website_views",
+        "personalized",
+    ] | None = None
+    reverse: bool = False
     seed: int = Field(default=0, ge=0)
     limit: int = Field(default=48, ge=1, le=100)
     cursor: str = Field(default="", max_length=500)
@@ -395,6 +413,8 @@ class CatalogItemOutput(ApiOutput):
     match_reason: dict[str, str] | None = None
     playback_uri: str | None = None
     browse_targets: list[CatalogBrowseTargetOutput] = []
+    website_metrics: dict[str, Any] | None = None
+    preference: dict[str, Any] | None = None
 
 
 class CatalogFacetsOutput(ApiOutput):
@@ -410,6 +430,8 @@ class CatalogListOutput(ApiOutput):
     total_estimate: int
     query: dict[str, Any]
     facets: CatalogFacetsOutput
+    website_metrics_known: int | None = None
+    preference_profile: dict[str, Any] | None = None
 
 
 class CatalogItemsOutput(ApiOutput):
@@ -467,15 +489,16 @@ class CatalogSyncOutput(RootModel[dict[str, SyncStateOutput]]):
     pass
 
 
-class CatalogSyncStatusOutput(ApiOutput):
-    sources: dict[str, SyncStateOutput]
-
-
 class CatalogSyncJobOutput(ApiOutput):
     id: str
     job_type: Literal["catalog_sync"]
     status: str
     error_message: str | None = None
+
+
+class CatalogSyncStatusOutput(ApiOutput):
+    sources: dict[str, SyncStateOutput]
+    active_jobs: list[CatalogSyncJobOutput] = Field(default_factory=list)
 
 
 class CatalogSyncJobEnvelope(ApiOutput):

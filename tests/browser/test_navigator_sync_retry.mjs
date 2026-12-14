@@ -264,3 +264,49 @@ test('queued sync follows its durable job and renders the final source state', a
   assert.equal(row.dataset.status, 'complete');
   assert.equal(row.querySelector('[data-catalog-sync-detail]').textContent, '9 筆');
 });
+
+test('returning to management follows an existing job without posting another sync', async () => {
+  const row = makeRow('bookmarks', 'complete', '7 筆');
+  const reindex = new FakeElement();
+  const incremental = new FakeElement();
+  const requests = [];
+  const active = {id: 'existing', status: 'running', payload: {sources: ['bookmarks']}};
+  const responses = [
+    {sources: {bookmarks: {status: 'syncing', processed: 3, total: 9}}, active_jobs: [active]},
+    {sources: {bookmarks: {status: 'complete', item_count: 9}}, active_jobs: []},
+  ];
+  const root = {
+    getElementById: (id) => ({'catalog-reindex': reindex, 'catalog-incremental-sync': incremental})[id],
+    querySelectorAll: () => [row],
+  };
+  let reloads = 0;
+  let waits = 0;
+  const timers = {
+    setTimeout(callback, delay) {
+      if (delay === 1000) {
+        assert.equal(reindex.disabled, true);
+        assert.equal(incremental.disabled, true);
+        assert.match(row.querySelector('[data-catalog-sync-detail]').textContent, /3\/9/);
+        waits += 1;
+      }
+      callback();
+    },
+  };
+  const context = {window: {document: null}};
+  vm.runInNewContext(controllerSource, context);
+  const controller = context.window.FlowinoneCatalogSync.createCatalogSyncController({
+    root, timers, location: {reload() { reloads += 1; }},
+    request: async (url, options) => {
+      requests.push([url, options?.method || 'GET']);
+      return {ok: true, json: async () => responses.shift()};
+    },
+  });
+  await controller.resumeSync();
+  assert.deepEqual(requests, [['/api/catalog/sync/status', 'GET'], ['/api/catalog/sync/status', 'GET']]);
+  assert.equal(waits, 1);
+  assert.equal(reloads, 1);
+  assert.equal(reindex.disabled, false);
+  assert.equal(incremental.disabled, false);
+  assert.equal(row.dataset.status, 'complete');
+  assert.equal(row.querySelector('[data-catalog-sync-detail]').textContent, '9 筆');
+});

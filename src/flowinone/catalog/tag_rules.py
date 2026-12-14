@@ -37,19 +37,18 @@ CENSORSHIP_ALIASES = {
 
 
 def classify_tags(tags):
-    """Return only unambiguous aliases; contradictory aliases stay unknown.
+    """Keep every recognized country; conflicting scalar censorship stays unknown.
 
-    An empty country list blocks album inheritance when known tags contradict
-    each other. With no recognized tag we omit the field, allowing inheritance.
+    With no recognized tag we omit the field, allowing album inheritance.
     """
     tokens = {' '.join(tag.strip().casefold().split()) for tag in tags if isinstance(tag, str)}
     result = {}
     for key, aliases in [('country', COUNTRY_ALIASES), ('censorship', CENSORSHIP_ALIASES)]:
         matches = [value for value, names in aliases.items() if tokens.intersection(names)]
-        if len(matches) == 1:
+        if matches and (key == 'country' or len(matches) == 1):
             result[key] = matches
         elif len(matches) > 1:
-            result[key] = ['未知'] if key == 'censorship' else []
+            result[key] = ['未知']
     return result
 
 

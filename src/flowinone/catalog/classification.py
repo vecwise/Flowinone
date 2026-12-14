@@ -17,7 +17,7 @@ from src.flowinone.resource_library.models import utc_now_text
 
 from .tag_rules import classify_tags, description_tags
 
-PARSER_VERSION = "3"
+PARSER_VERSION = "4"
 
 
 def dumps(value):
@@ -310,9 +310,9 @@ def decorate_items(conn, items):
 def parse_attributes(raw):
     if isinstance(raw, str):
         raw = [raw]
-    raw = list(raw or ())
-    if len(raw) > 20:
-        raise ValueError('最多套用 20 個分類條件。')
+    raw = [value for value in (raw or ()) if value]
+    if len(raw) > 40:
+        raise ValueError('最多套用 40 個分類條件。')
     result = []
     for value in raw:
         if not value:
@@ -323,10 +323,20 @@ def parse_attributes(raw):
     return tuple(dict.fromkeys(result))
 
 
-def filter_sql(attributes, scope='effective'):
+def country_filter_mode(value, attributes=()):
+    # Old multi-country URLs meant AND. New controls always submit an explicit
+    # mode, defaulting to ANY when the user first selects countries.
+    if not value:
+        return 'all' if sum(v.startswith('country=') for v in attributes) > 1 else 'any'
+    return 'all' if value == 'all' else 'any'
+
+
+def filter_sql(attributes, scope='effective', country_mode=None):
     """Bound predicates match the same precedence used by describe_many."""
-    clauses, params = [], {}
-    for number, attribute in enumerate(parse_attributes(attributes)):
+    clauses, countries, params = [], [], {}
+    attributes = parse_attributes(attributes)
+    country_mode = country_filter_mode(country_mode, attributes)
+    for number, attribute in enumerate(attributes):
         key, value = attribute.split('=', 1)
         prefix = f'classification_{number}'
         params[prefix + '_key'], params[prefix + '_value'] = key, value
@@ -363,7 +373,16 @@ def filter_sql(attributes, scope='effective'):
                 {active} AND m.member_id=i.id AND v.field_key={fk}
                 AND (v.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values u WHERE u.catalog_item_id=a.id AND u.field_key={fk} AND u.source='user')))<=1))'''
             clause = f'({direct("i.id")} OR (NOT {own_exists} AND ({common} OR {inherited})))'
-        clauses.append(clause)
+        (countries if key == 'country' else clauses).append(clause)
+    if countries and scope == 'members' and country_mode == 'all':
+        # Each country may belong to a different direct member of this album.
+        # Keep other field predicates together on each qualifying member.
+        return ' AND '.join(
+            f"EXISTS(SELECT 1 {children} AND {' AND '.join([*clauses, country])})"
+            for country in countries
+        ), params
+    if countries:
+        clauses.append('(' + (' OR ' if country_mode == 'any' else ' AND ').join(countries) + ')')
     if clauses and scope == 'members':
         return f"EXISTS(SELECT 1 {children} AND {' AND '.join(clauses)})", params
     return ' AND '.join(clauses) or '1=1', params

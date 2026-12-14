@@ -209,7 +209,7 @@ def test_sort_form_uses_applied_filters_and_sorts_across_batches(media_app):
     for pair in [('q', 'Reference'), ('source', 'local'), ('tags', 'design'), ('media', 'video'), ('view', 'list'), ('shape', 'square')]:
         assert pair in fields
     assert page.select_one('form.navigator-query #navigator-sort') is None
-    assert page.select_one('[data-catalog-sort] option[selected]')['value'] == 'recently_added'
+    assert page.select_one('[data-catalog-sort] option[selected]')['value'] == 'relevance'
     from werkzeug.datastructures import MultiDict
     target = client.get('/navigator/', query_string=MultiDict([*fields, ('sort', 'title')]))
     titles = []

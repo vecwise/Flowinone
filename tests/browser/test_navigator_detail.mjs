@@ -34,7 +34,7 @@ function harness(firstItem = {}, secondItem = {}) {
   dialog.close = () => { dialog.open = false; dialog.listeners.close?.(); };
   const link = new Element();
   link.closest = () => ({dataset: {navigatorItem: 'first'}});
-  const page = new Element({navigatorQueryPayload: JSON.stringify({scope: 'gallery', sources: ['bookmarks'], q: 'old', media: 'video', tags: ['design'], tag_mode: 'all', favorite: true})});
+  const page = new Element({navigatorQueryPayload: JSON.stringify({scope: 'gallery', sources: ['bookmarks'], q: 'old', media: 'video', tags: ['design'], tag_mode: 'all', attribute: ['country=日本', 'country=台灣'], country_mode: 'any', favorite: true})});
   const document = {
     querySelector: (selector) => selector === '[data-gallery-detail]' ? dialog : page,
     querySelectorAll: () => [link],
@@ -96,6 +96,8 @@ test('gallery detail stays in place, follows related items, and returns focus', 
   assert.equal(relatedUrl.searchParams.get('media'), 'video');
   assert.equal(relatedUrl.searchParams.get('tags'), 'design');
   assert.equal(relatedUrl.searchParams.get('tag_mode'), 'all');
+  assert.deepEqual(relatedUrl.searchParams.getAll('attribute'), ['country=日本', 'country=台灣']);
+  assert.equal(relatedUrl.searchParams.get('country_mode'), 'any');
   assert.equal(relatedUrl.searchParams.get('favorite'), '1');
 
   parts.related.children[0].click();

@@ -879,3 +879,17 @@
 .eagle-library-path {
   overflow-wrap: anywhere;
 }
+.catalog-metrics-note { margin-block: 12px 20px; color: var(--fo-muted-text); font-size: .875rem; }
+.catalog-metrics-note p { margin-block: 0 8px; }
+.catalog-metrics-note form { display: flex; align-items: center; gap: 12px; }
+.gallery-website-views { margin-block: 6px 0; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.preference-summary { margin-block: 12px 20px; color: var(--fo-muted-text); font-size: .875rem; }
+.preference-summary p { margin-block: 0 8px; }
+.preference-summary strong { color: var(--fo-text); }
+.preference-summary [hidden] { display: none; }
+.preference-reason { margin-block: 8px; color: var(--fo-muted-text); font-size: .8125rem; line-height: 1.5; }
+.preference-feedback { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; }
+.preference-feedback .action-button { min-height: 32px; padding: 6px 8px; font-size: .8125rem; }
+.preference-feedback [aria-pressed="true"] { background: var(--fo-primary-soft); border-color: var(--fo-primary); color: var(--fo-primary); }
+.preference-feedback-status { flex-basis: 100%; color: var(--fo-muted-text); font-size: .8125rem; line-height: 1.5; }
+.preference-feedback-status:empty { display: none; }
