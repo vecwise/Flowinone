@@ -1,0 +1,39 @@
+.album-credit-heading { margin-block: 16px 10px; gap: 16px; }
+.album-credit-heading p { margin: 0; }
+.album-credit-table { width: 100%; min-width: 0; table-layout: fixed; }
+.album-credit-table :is(th, td) { padding: 12px; vertical-align: top; overflow-wrap: anywhere; }
+.album-credit-table th:nth-child(1) { width: 31%; }
+.album-credit-table th:nth-child(2) { width: 17%; }
+.album-credit-table th:nth-child(3) { width: 28%; }
+.album-credit-table th:nth-child(4) { width: 24%; }
+.album-credit-table tbody th { text-align: left; text-transform: none; font-size: inherit; }
+.album-credit-table small { color: var(--fo-muted-text); }
+.album-credit-evidence + .album-credit-evidence { margin-top: 8px; }
+.album-credit-evidence div { white-space: pre-wrap; }
+.album-credit-inputs { display: grid; gap: 6px; }
+.album-credit-inputs :is(input, select),
+.album-credit-rule-form :is(input, select, textarea) {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid var(--fo-border);
+  border-radius: 5px;
+  background: var(--fo-surface);
+  color: var(--fo-text);
+  font: inherit;
+}
+.album-credit-review :focus-visible { outline: 3px solid var(--fo-ring); outline-offset: 2px; }
+.album-credit-pagination { align-items: center; }
+.album-credit-rules { margin-block: 12px 18px; }
+.album-credit-rules > summary { cursor: pointer; width: fit-content; font-weight: 650; }
+.album-credit-rules[open] { padding-bottom: 12px; border-bottom: 1px solid var(--fo-border); }
+.album-credit-rule-form {
+  display: grid;
+  grid-template-columns: minmax(7rem, .65fr) minmax(10rem, 1fr) minmax(13rem, 1.4fr) 14rem;
+  gap: 12px;
+  align-items: end;
+  margin-block: 12px;
+}
+.album-credit-rule-form label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
+.album-credit-rule-form textarea { resize: vertical; }
+.album-credit-rule-actions { margin: 0; }

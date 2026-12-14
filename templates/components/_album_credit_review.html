@@ -1,0 +1,91 @@
+<section class="resource-surface album-credit-review" aria-label="圖集署名清單">
+  {% if review.stats %}
+  <p class="inventory-detail-note">已讀取 {{ review.stats.notes }} 個 Eagle 圖集備註。共 {{ review.stats.model }} 筆模特、{{ review.stats.author }} 筆漫畫作者候選{% if review.stats.filename_hits %}，其中 {{ review.stats.filename_hits }} 筆命中檔名規則{% endif %}。</p>
+  {% endif %}
+  {% for message in get_flashed_messages(category_filter=['album-credit-review']) %}
+  <p class="resource-alert is-success" role="status">{{ message }}</p>
+  {% endfor %}
+  {% if review_error %}<p class="resource-alert is-error" role="alert">{{ review_error }}</p>{% endif %}
+  {% include 'components/_album_credit_filename_rules.html' %}
+  <form class="inventory-filters" method="get" role="search" aria-label="篩選圖集署名">
+    <label for="credit-query">作品、署名或命中字串
+      <input id="credit-query" type="search" name="q" maxlength="200" value="{{ review_filters.q }}">
+    </label>
+    <label for="credit-role">角色
+      <select id="credit-role" name="role">
+        <option value="">全部角色</option>
+        {% for key, label in review_roles.items() %}<option value="{{ key }}" {% if key == review_filters.role %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label for="credit-decision">核對狀態
+      <select id="credit-decision" name="decision">
+        <option value="">全部狀態</option>
+        {% for key, label in review_states.items() %}<option value="{{ key }}" {% if key == review_filters.decision %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="action-button">套用篩選</button>
+  </form>
+  {% if review.rows %}
+  <form method="post" aria-label="儲存署名核對決定" action="{{ url_for('catalog.album_credit_review', role=review_filters.role, decision=review_filters.decision, q=review_filters.q, page=review.page) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="inventory-heading album-credit-heading">
+      <p class="inventory-detail-note">{{ review.count }} 筆符合條件。先儲存確認，再寫入人物。填既有人物 ID 可沿用人物，留空則以署名建立人物。</p>
+      {% if review.rows | rejectattr('published_person_id') | list %}
+      <button type="submit" class="action-button primary">儲存本頁決定</button>
+      {% endif %}
+    </div>
+    <div class="data-table-wrap">
+      <table class="data-table album-credit-table" aria-label="署名候選">
+        <thead><tr><th scope="col">作品</th><th scope="col">角色與署名</th><th scope="col">署名依據</th><th scope="col">核對決定</th></tr></thead>
+        <tbody>
+        {% for row in review.rows %}
+          <tr>
+            <th scope="row"><a href="{{ url_for('catalog.album_page', item_id=row.album_id, mode=row.browse_mode, source='eagle') }}" target="_blank" rel="noopener">{{ row.title }}</a></th>
+            <td><small>{{ review_roles[row.role] }}</small><br><strong>{{ row.credited_name }}</strong></td>
+            <td>
+              {% for evidence in row.evidence %}
+              <div class="album-credit-evidence">
+                <small>{% if evidence.keyword %}{{ evidence.field }}包含「{{ evidence.keyword }}」{% if evidence.matches > 1 %}（{{ evidence.matches }} 個成員命中）{% endif %}{% else %}Eagle 備註 · {{ evidence.field }}{% endif %}</small>
+                <div>{{ evidence.value }}</div>
+              </div>
+              {% endfor %}
+            </td>
+            <td>
+              {% if row.published_person_id %}
+              <small>已寫入</small><br><strong>{{ row.published_name }}</strong>
+              <div><code>{{ row.published_person_id }}</code></div>
+              {% else %}
+              <input type="hidden" name="record_id" value="{{ row.id }}">
+              <input type="hidden" name="revision_{{ row.id }}" value="{{ row.revision }}">
+              <div class="album-credit-inputs">
+                <select name="decision_{{ row.id }}" aria-label="{{ row.credited_name }}的核對決定">
+                  {% for key, label in review_decisions.items() %}<option value="{{ key }}" {% if key == row.decision %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+                <input name="person_{{ row.id }}" maxlength="80" value="{{ row.person_choice }}" aria-label="{{ row.credited_name }}的同人代號或人物 ID" placeholder="同人代號／人物 ID">
+                {% if row.decision == 'approved' %}
+                <button type="submit" class="action-button" name="publish" value="{{ row.id }}">寫入人物關聯</button>
+                {% endif %}
+              </div>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+  {% if review.pages > 1 %}
+  <nav class="action-row album-credit-pagination" aria-label="署名清單分頁">
+    {% if review.page > 1 %}<a class="action-button" href="{{ url_for('catalog.album_credit_review', role=review_filters.role, decision=review_filters.decision, q=review_filters.q, page=review.page-1) }}">上一頁</a>{% endif %}
+    <span>第 {{ review.page }}／{{ review.pages }} 頁</span>
+    {% if review.page < review.pages %}<a class="action-button" href="{{ url_for('catalog.album_credit_review', role=review_filters.role, decision=review_filters.decision, q=review_filters.q, page=review.page+1) }}">下一頁</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif not review.stats %}
+  <p>還沒有 Eagle 圖集備註的掃描結果。</p>
+  {% elif review_filters.role == 'author' and not review.stats.author %}
+  <p>目前沒有漫畫作者候選。你可以新增漫畫作者的檔名比對規則。</p>
+  {% else %}
+  <p>沒有符合篩選條件的署名。</p>
+  {% endif %}
+</section>

@@ -59,7 +59,7 @@ def test_all_galleries_share_ordered_selected_source_blocks_and_folder_range_lin
         assert response.status_code==200
         page=BeautifulSoup(response.data,'html.parser')
         assert [node['data-folder-section'] for node in page.select('[data-folder-section]')]==['bookmarks','eagle','local']
-        assert [b['data-gallery-columns-option'] for b in page.select('[data-gallery-columns-option]')]==['4','5','7']
+        assert [b['data-gallery-columns-option'] for b in page.select('[data-gallery-columns-option]')]==['2','4','5','7']
         parent=page.select_one(f'[data-folder-key="eagle_tree:{library}:parent"]')
         assert parent.select_one('small').text=='1'  # Duplicate parent/child membership counts once.
         values=parse_qs(urlsplit(parent.select_one('a')['href']).query)
@@ -68,6 +68,32 @@ def test_all_galleries_share_ordered_selected_source_blocks_and_folder_range_lin
     client.set_cookie('flowinone_browse_sources','bookmarks,local')
     page=BeautifulSoup(client.get('/EAGLE_folders/?ui=workbench').data,'html.parser')
     assert [n['data-folder-section'] for n in page.select('[data-folder-section]')]==['bookmarks','local']
+
+
+def test_large_gallery_loads_folders_and_statistics_separately(navigation, monkeypatch):
+    app, _, _, library, _ = navigation
+    monkeypatch.setattr(CatalogService, 'has_large_inventory', lambda self: True)
+    client = app.test_client()
+    path = '/navigator/?favorite=1&ui=workbench'
+    with monkeypatch.context() as patch:
+        def unexpected(*args, **kwargs):
+            pytest.fail('The first page should defer the full folder tree and facets')
+        patch.setattr('src.flowinone.catalog.workbench.source_folder_trees', unexpected)
+        patch.setattr(CatalogService, 'facets', unexpected)
+        page = BeautifulSoup(client.get(path).data, 'html.parser')
+    assert page.select_one('[data-load-fragment="navigator-stats"]')
+    assert len(page.select('.gallery-card')) == 3
+    assert not page.select('[data-folder-key]')
+    stats = client.get(path, headers={'X-Flowinone-Fragment': 'navigator-stats'})
+    assert '3 個項目' in stats.get_data(as_text=True)
+    folder = client.get(path, headers={'X-Flowinone-Fragment': 'sidebar-eagle'})
+    tree = BeautifulSoup(folder.data, 'html.parser')
+    assert [section['data-folder-section'] for section in tree.select('[data-folder-section]')] == ['eagle']
+    assert tree.select_one(f'[data-folder-key="eagle_tree:{library}:parent"] small').text == '1'
+    counts = client.get(path, headers={'X-Flowinone-Fragment': 'sidebar-counts'})
+    assert counts.json['favorites'] == 3
+    client.set_cookie('flowinone_browse_sources', 'local')
+    assert client.get('/navigator/?source=local', headers={'X-Flowinone-Fragment': 'sidebar-eagle'}).status_code == 404
 
 
 def test_subtree_queries_preserve_favorites_and_disambiguate_local_roots(navigation, monkeypatch):

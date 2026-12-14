@@ -1,0 +1,46 @@
+    {% macro cards(items, grouped=false) %}
+    <ul class="album-related-grid">
+      {% for book in items %}
+      <li><a href="{{ book.album_detail_uri|ui_href }}" class="album-recommendation" data-related-album="{{ book.id }}">
+        <span class="album-recommendation-cover">
+          {% if book.thumbnail_ref and not book.thumbnail_is_fallback %}
+          <img src="{{ book.thumbnail_ref }}" alt="" width="300" height="400" loading="lazy" decoding="async">
+          {% else %}
+          <img src="{{ url_for('static', filename='default_thumbnail.svg') }}" alt="" width="300" height="400" loading="lazy" decoding="async">
+          {% endif %}
+        </span>
+        <strong>{{ book.title }}</strong>
+        <small{% if grouped %} class="sr-only"{% endif %}>{{ book.recommendation_reason }}</small>
+      </a></li>
+      {% endfor %}
+    </ul>
+    {% endmacro %}
+    {% if album_detail.next_card %}
+      <p class="album-next-book"><a class="action-button primary" href="{{ album_detail.next_card.album_detail_uri|ui_href }}" data-reading-next>{{ album_detail.next_card.recommendation_reason }} · {{ album_detail.next_card.title }}</a></p>
+    {% endif %}
+    {% for section in album_detail.related_sections %}
+    <section class="album-related-section" data-related-section="{{ section.key }}" aria-labelledby="album-related-{{ section.key }}">
+      <h3 id="album-related-{{ section.key }}">{{ section.label }}</h3>
+      {% for group in section.groups %}
+      <div class="album-related-group">
+        <div class="album-related-group-heading">
+          <h4>{{ group.name }}</h4>
+          <a href="{{ group.url|ui_href }}" data-ui-fixed aria-label="查看全部 · {{ group.name }}">查看全部</a>
+        </div>
+        {{ cards(group.cards, true) }}
+      </div>
+      {% endfor %}
+    </section>
+    {% endfor %}
+    {% if album_detail.related %}
+      {% set leading = 5 %}
+      {{ cards(album_detail.related[:leading]) }}
+      {% if album_detail.related|length > leading %}
+      <details class="album-more-related">
+        <summary>更多推薦</summary>
+        {{ cards(album_detail.related[leading:]) }}
+      </details>
+      {% endif %}
+    {% elif not album_detail.related_sections and not album_detail.next_card %}
+      <p>目前範圍內沒有相似圖集。</p>
+    {% endif %}

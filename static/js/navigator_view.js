@@ -13,17 +13,8 @@
     const current = new URL(global.location.href);
     const albumReader = current.pathname.startsWith('/albums/') || current.searchParams.has('album_reading');
 
-    const setView = (view) => {
-      const normalized = normalizeView(view);
-      gallery.dataset.galleryView = normalized;
-      buttons.forEach((button) => {
-        button.setAttribute('aria-pressed', String(button.dataset.galleryViewOption === normalized));
-      });
-      const url = new URL(global.location.href);
-      if (normalized === 'list') url.searchParams.set('view', 'list');
-      else url.searchParams.delete('view');
-      global.history.replaceState(global.history.state, '', url);
-      root.querySelectorAll('a[href]').forEach((link) => {
+    function updateLinks(links, url, normalized) {
+      links.forEach((link) => {
         if (link.hasAttribute?.('data-ui-fixed') || link.hasAttribute?.('data-album-return') || link.hasAttribute?.('data-album-resume')) return;
         const destination = new URL(link.href, global.location.href);
         if (destination.origin !== global.location.origin) return;
@@ -43,6 +34,19 @@
         else destination.searchParams.delete('view');
         link.href = destination.pathname + destination.search + destination.hash;
       });
+    }
+
+    const setView = (view) => {
+      const normalized = normalizeView(view);
+      gallery.dataset.galleryView = normalized;
+      buttons.forEach((button) => {
+        button.setAttribute('aria-pressed', String(button.dataset.galleryViewOption === normalized));
+      });
+      const url = new URL(global.location.href);
+      if (normalized === 'list') url.searchParams.set('view', 'list');
+      else url.searchParams.delete('view');
+      global.history.replaceState(global.history.state, '', url);
+      updateLinks(root.querySelectorAll('a[href]'), url, normalized);
       if (global.CustomEvent) root.dispatchEvent(new global.CustomEvent('flowinone:view-changed'));
     };
 
@@ -50,7 +54,10 @@
     buttons.forEach((button) => {
       button.addEventListener('click', () => setView(button.dataset.galleryViewOption));
     });
-    root.addEventListener?.('flowinone:items-added', () => setView(gallery.dataset.galleryView));
+    root.addEventListener?.('flowinone:items-added', ({detail}) => {
+      const links = [detail.next, ...detail.cards.flatMap(card => [...card.querySelectorAll('a[href*="return_to="], a[data-browse-link]')])];
+      updateLinks(links, new URL(global.location.href), gallery.dataset.galleryView);
+    });
     return {setView};
   }
 

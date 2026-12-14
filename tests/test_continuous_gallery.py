@@ -72,7 +72,7 @@ def test_direct_folder_mixes_full_images_and_video_and_rejects_path_escape(conti
     assert client.get('/browse-media/resources/image/01.png').status_code == 404
 
 
-def test_next_batch_preserves_presentation_and_media_order(continuous_client):
+def test_next_batch_preserves_presentation_and_media_order(continuous_client, monkeypatch):
     client, _ = continuous_client
     soup = BeautifulSoup(client.get('/navigator/?source=local&view=list&names=hide&sort=page_order&limit=1').data, 'html.parser')
     next_url = soup.select_one('[data-browse-next]')['href']
@@ -81,3 +81,17 @@ def test_next_batch_preserves_presentation_and_media_order(continuous_client):
     next_page = BeautifulSoup(client.get(next_url).data, 'html.parser')
     assert next_page.select_one('[data-continuous-media] video')
     assert next_page.select_one('[data-browse-next]') is None
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('A Gallery batch should only read and render its cards')
+
+    monkeypatch.setattr('src.flowinone.catalog.blueprint.sidebar_context', unexpected)
+    monkeypatch.setattr('src.flowinone.catalog.browse.CatalogService.facets', unexpected)
+    response = client.get(next_url, headers={'X-Flowinone-Fragment': 'gallery'})
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store'
+    batch = BeautifulSoup(response.data, 'html.parser')
+    assert batch.select_one('[data-navigator-query]')['data-navigator-query'] == (
+        soup.select_one('[data-navigator-query]')['data-navigator-query'])
+    assert batch.select_one('.gallery-card') == next_page.select_one('.gallery-card')
+    assert batch.select_one('main, [data-browse-next]') is None

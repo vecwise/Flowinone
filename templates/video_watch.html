@@ -10,37 +10,10 @@
   <div class="video-watch-layout">
     <article class="media-reading-content" aria-labelledby="media-reading-title">
       {% if option.source or option.embed or option.original or item.thumbnail_ref %}
-      <div class="media-reading-stage video-watch-stage"{% if media_reader %} data-video-reader='{{ media_reader|tojson }}'{% endif %}>
+      <div class="media-reading-stage video-watch-stage{% if option.source %} video-player-stage{% endif %}"{% if media_reader %} data-video-reader='{{ media_reader|tojson }}'{% endif %}>
         {% if option.source %}
         <video src="{{ option.source }}" controls preload="metadata" playsinline aria-label="{{ item.title }}"{% if item.thumbnail_ref %} poster="{{ item.thumbnail_ref }}"{% endif %}></video>
-        <div class="video-seek-feedback" data-video-seek-feedback role="status"></div>
-        <div class="video-player-controls" data-video-controls hidden>
-          <div class="video-timeline" data-video-timeline>
-            <input type="range" min="0" max="0" step="any" value="0" aria-label="預覽時間軸" disabled>
-            <div class="video-timeline-tooltip" data-timeline-tooltip hidden aria-hidden="true">
-              <canvas width="168" height="94" hidden></canvas><time></time>
-            </div>
-          </div>
-          <div class="video-player-buttons">
-            <button type="button" data-video-play-toggle aria-label="播放" aria-keyshortcuts="K Space" title="播放 (K／空白鍵)">
-              <svg data-play-icon aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l12-7z"/></svg>
-              <svg data-pause-icon aria-hidden="true" viewBox="0 0 24 24" hidden><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
-            </button>
-            <button type="button" data-video-mute-toggle aria-label="靜音" title="靜音">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 9h4l5-4v14l-5-4H3z"/>
-                <path data-sound-icon d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
-                <path data-muted-icon d="m16 9 5 6m0-6-5 6" hidden/>
-              </svg>
-            </button>
-            <input class="video-player-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量" aria-keyshortcuts="ArrowUp ArrowDown">
-            <span class="video-player-time" data-video-time>0:00 / –:––</span>
-            <button class="video-player-fullscreen" type="button" data-video-fullscreen-toggle aria-label="全螢幕" aria-keyshortcuts="F" title="全螢幕 (F)" hidden>
-              <svg data-expand-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
-              <svg data-collapse-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" hidden><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg>
-            </button>
-          </div>
-        </div>
+        {% include 'components/_video_player_controls.html' %}
         {% else %}
         {% if item.thumbnail_ref %}<img src="{{ item.thumbnail_ref }}" alt="" decoding="async">{% endif %}
         {% if option.embed %}<button type="button" class="action-button primary video-watch-play" data-video-embed="{{ option.embed }}" data-title="{{ item.title }}" disabled>播放 YouTube 影片</button>
@@ -65,20 +38,30 @@
             {% if item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">收藏詳情</a>{% endif %}
           </div>
         </div>
-        {% include 'components/_eagle_folder_paths.html' %}
-        {% include 'components/_series_navigation.html' %}
-        {% if item.card_description %}<p class="media-reading-description">{{ item.card_description }}</p>{% endif %}
-        {% include 'components/_video_metadata.html' %}
+        {% with series_next_in_rail=true %}{% include 'components/_series_navigation.html' %}{% endwith %}
+        <details class="media-reading-metadata video-metadata"{% if video_metadata.cast_editing %} open{% endif %}>
+          <summary>影片資訊</summary>
+          {% include 'components/_eagle_folder_paths.html' %}
+          {% include 'components/_video_metadata.html' %}
+          {% if item.card_description %}<p class="media-reading-description">{{ item.card_description }}</p>{% endif %}
+        </details>
       </section>
     </article>
     <aside class="video-watch-related" aria-labelledby="video-related-heading">
       <h2 id="video-related-heading">接著看</h2>
+      {% if series and series.next %}
+      <a class="video-watch-next" href="{{ series.next.url|ui_href }}" data-series-step="next">
+        <span>下一集 · {{ series.next.episode }}</span>
+        <strong>{{ series.next.title }}</strong>
+      </a>
+      {% endif %}
+      {% if related and series and series.next %}<h3>相關影片</h3>{% endif %}
       {% for card in related %}
       <a class="video-watch-related-card" href="{{ card.watch_uri }}" data-related-item="{{ card.id }}">
         <span class="video-watch-related-cover"><img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="160" height="90" loading="lazy">{% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}</span>
         <span><strong>{{ card.title }}</strong><small>{{ card.recommendation_reason }}</small></span>
       </a>
-      {% else %}<p>目前瀏覽範圍內沒有相關影片。</p>{% endfor %}
+      {% else %}{% if not (series and series.next) %}<p>目前瀏覽範圍內沒有相關影片。</p>{% endif %}{% endfor %}
     </aside>
   </div>
 </main>

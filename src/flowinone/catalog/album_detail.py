@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import replace
+import json
 from urllib.parse import urlencode
 
 from flask import request, url_for
@@ -24,7 +25,8 @@ RELATED_ROW_SIZE = 5
 
 def search_scope(query):
     """Start a new album search in the current mode and sources."""
-    return CatalogQuery.create(channel='album', mode=query.mode, sources=query.sources)
+    return CatalogQuery.create(channel='music' if query.mode == 'music' else 'album',
+                               media='album', mode=query.mode, sources=query.sources)
 
 
 def _browse_url(query):
@@ -71,17 +73,19 @@ def _metadata(item, scope, domain):
     return rows
 
 
-def _recommendations(service, item, scope, back, domain):
+def _recommendations(service, item, scope, back, domain, excluded):
     limit = RECOMMENDATION_LIMIT
     matches = defaultdict(set)
+    excluded_json = json.dumps(sorted(excluded))
     # Reuse Catalog's exact facet predicates, including effective fields and aliases.
     with service.database.engine.connect() as conn:
         def collect(query, field):
             sql, params = service.membership_query(query)
             candidates = conn.execute(text(f'''SELECT i.id FROM ({sql}) eligible
-                JOIN catalog_items i ON i.id=eligible.id WHERE i.id<>:current_album
+                JOIN catalog_items i ON i.id=eligible.id
+                WHERE i.id NOT IN (SELECT value FROM json_each(:excluded_albums))
                 ORDER BY i.captured_at DESC,i.id LIMIT :candidate_limit'''),
-                {**params, 'current_album': item['id'], 'candidate_limit': limit}).scalars()
+                {**params, 'excluded_albums': excluded_json, 'candidate_limit': limit}).scalars()
             for item_id in candidates:
                 matches[item_id].add(field)
 
@@ -107,16 +111,18 @@ def _recommendations(service, item, scope, back, domain):
             if item_id in by_id:
                 reason = next(reasons[key] for key in keys if key in matches[item_id])
                 related.append({**by_id[item_id], 'recommendation_reason': reason})
+    seen = excluded | {book['id'] for book in related}
     if len(related) < limit:
-        seen = {item['id'], *(book['id'] for book in related)}
-        candidates = DiscoveryService(service.database).related_items(item['id'], limit=limit, context=scope)
+        candidates = DiscoveryService(service.database).related_items(item['id'], limit=limit + len(excluded), context=scope)
         for book in candidates:
             if book['id'] not in seen:
                 related.append(book)
                 seen.add(book['id'])
+                if len(related) == limit:
+                    break
     if domain and len(related) < limit:
-        seen = {item['id'], *(book['id'] for book in related)}
-        same_site = service.list(replace(scope, site_domain=domain, limit=limit + 1), include_facets=False)['items']
+        same_site = service.list(replace(scope, site_domain=domain, limit=limit + len(excluded)),
+                                 include_facets=False)['items']
         related.extend({**book, 'recommendation_reason': '同原始網站'} for book in same_site if book['id'] not in seen)
     cards = visible_items(service, {'items': related[:limit]}, scope)
     for card in cards:
@@ -124,12 +130,12 @@ def _recommendations(service, item, scope, back, domain):
     return cards
 
 
-def _related_sections(service, item, scope, back):
+def _related_sections(service, item, scope, back, excluded):
     groups = []
     for value in _fields(item, 'people'):
         query = replace(scope, attribute=(f'people={value}',))
-        batch = service.list(replace(query, limit=RELATED_ROW_SIZE + 1), include_facets=False)
-        candidates = [book for book in batch['items'] if book['id'] != item['id']]
+        batch = service.list(replace(query, limit=RELATED_ROW_SIZE + len(excluded)), include_facets=False)
+        candidates = [book for book in batch['items'] if book['id'] not in excluded]
         cards = visible_items(service, {'items': candidates[:RELATED_ROW_SIZE]}, query)
         for card in cards:
             card['album_detail_uri'] = album_detail_link(card, scope, return_to=back)
@@ -139,30 +145,55 @@ def _related_sections(service, item, scope, back):
     return [{'key': 'people', 'label': '同人物', 'groups': groups}] if groups else []
 
 
-def detail_context(service, item, query, back, *, external=False, next_book=None):
-    search = search_scope(query)
-    scope = replace(search, archive=query.archive)
-    back = back or _browse_url(scope)
+def _site_domain(service, item, scope):
     domain = site_domain_from_url(item.get('original_url'))
     if not domain and item['item_type'] == 'album':
         domain = service.eagle_album_site_domains(
             scope, eagle_allowed=service._eagle_allowed()).get(item['id'], '')
-    sections = _related_sections(service, item, scope, back)
-    section_ids = {card['id'] for section in sections for group in section['groups'] for card in group['cards']}
-    related = [card for card in _recommendations(service, item, scope, back, domain) if card['id'] not in section_ids]
-    next_card = None
+    return domain
+
+
+def _next_card(next_book, series):
     if next_book:
-        next_card = {**next_book, 'album_detail_uri': next_book['launch_uri'],
-                     'recommendation_reason': '同主題下一本', 'continue_collection': True}
-        related = [card for card in related if card['id'] != next_book['id']]
+        return {**next_book, 'album_detail_uri': next_book['launch_uri'],
+                'recommendation_reason': '同主題下一本'}
+    if series and series['next']:
+        entry = series['next']
+        return {**entry, 'album_detail_uri': entry['url'], 'recommendation_reason': '同系列下一本'}
+    return None
+
+
+def _related(service, item, scope, back, domain, next_book, series):
+    next_card = _next_card(next_book, series)
+    excluded = {item['id']}
+    if next_card:
+        excluded.add(next_card['id'])
+    sections = _related_sections(service, item, scope, back, excluded)
+    excluded.update(card['id'] for section in sections for group in section['groups'] for card in group['cards'])
+    related = _recommendations(service, item, scope, back, domain, excluded)
+    return {'related': related, 'related_sections': sections, 'next_card': next_card}
+
+
+def related_context(service, item, query, back, next_book):
+    scope = replace(search_scope(query), archive=query.archive)
+    series = series_navigation(service, item['id'], scope) if not next_book else None
+    return _related(service, item, scope, back or _browse_url(scope), _site_domain(service, item, scope), next_book, series)
+
+
+def detail_context(service, item, query, back, *, external=False, next_book=None, defer_related=False):
+    search = search_scope(query)
+    scope = replace(search, archive=query.archive)
+    back = back or _browse_url(scope)
+    domain = _site_domain(service, item, scope)
     eagle_paths = []
     if item.get('is_eagle_album'):
         folder = BrowseTarget.parse(query.target)
         eagle_paths = eagle_folder_paths(service, [folder.reference], scope)
+    series = series_navigation(service, item['id'], scope)
     return {'item': item, 'metadata': _metadata(item, search, domain), 'search_url': _browse_url(search),
             'back': back, 'external': external, 'eagle_paths': eagle_paths,
-            'series': series_navigation(service, item['id'], scope),
-            'related': related, 'related_sections': sections, 'next_card': next_card}
+            'series': series,
+            **({} if defer_related else _related(service, item, scope, back, domain, next_book, series))}
 
 
 def editor_context(fields, action, error=None):

@@ -19,7 +19,11 @@ def person_sql(expression):
 
 
 def tag_display_sql(expression):
-    return f'''COALESCE((SELECT ca.canonical_label FROM catalog_aliases ca WHERE ca.kind='tag'
+    return alias_display_sql('tag', expression)
+
+
+def alias_display_sql(kind, expression):
+    return f'''COALESCE((SELECT ca.canonical_label FROM catalog_aliases ca WHERE ca.kind='{kind}'
         AND (ca.alias_normalized=flowinone_label({expression}) OR ca.canonical_normalized=flowinone_label({expression}))
         LIMIT 1),{expression})'''
 

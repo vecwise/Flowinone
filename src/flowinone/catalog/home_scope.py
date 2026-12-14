@@ -12,10 +12,29 @@ _SCOPES=WeakKeyDictionary()
 _LOCK=RLock()
 
 
-def browse_scope(database,mode,sources=CATALOG_SOURCES,archive='active'):
+def _project_items(conn, sql, params):
+    rows = conn.execute(text(f'''WITH members AS MATERIALIZED ({sql})
+        SELECT i.id,i.item_type,({media_category_sql(reviewed=True)}) category,i.thumbnail_ref,
+            COALESCE(i.captured_at,i.indexed_at) added_at
+        FROM members m CROSS JOIN catalog_items i ON i.id=m.id'''), params).mappings()
+    return {row['id']: dict(row) for row in rows}
+
+
+def browse_scope(database, mode, sources=CATALOG_SOURCES, archive='active', *, candidate_ids=None):
     catalog=CatalogService(database)
     query=CatalogQuery.create(mode=mode,sources=sources,archive=archive)
-    key=catalog._browse_cache_context(query)
+    if candidate_ids is not None:
+        if not candidate_ids:
+            return {}, ()
+        sql, params = catalog.membership_query(query, candidate_ids=candidate_ids)
+        with database.engine.connect() as conn:
+            scope = _project_items(conn, sql, params)
+            edges = tuple(conn.execute(text('''
+                SELECT album_id,member_id FROM json_each(:membership_candidates) candidate
+                CROSS JOIN catalog_album_members a ON a.album_id=candidate.value
+            '''), params))
+        return scope, edges
+    key=catalog._navigator_cache_context(query)
     with _LOCK:
         cache=_SCOPES.setdefault(database,OrderedDict())
         if key in cache:
@@ -31,12 +50,7 @@ def browse_scope(database,mode,sources=CATALOG_SOURCES,archive='active'):
             scope={item:all_rows[item] for item in ids if item in all_rows}
     else:
         with database.engine.connect() as conn:
-            rows=conn.execute(text(f'''WITH members AS MATERIALIZED ({sql})
-                SELECT i.id,i.item_type,({media_category_sql(reviewed=True)}) category,i.thumbnail_ref,
-                    COALESCE(i.captured_at,i.indexed_at) added_at,COALESCE(us.open_count,0) open_count,
-                    us.last_viewed_at FROM members m JOIN catalog_items i ON i.id=m.id
-                    LEFT JOIN item_user_state us ON us.catalog_item_id=i.id'''),params).mappings()
-            scope={row['id']:dict(row) for row in rows}
+            scope = _project_items(conn, sql, params)
             edges=tuple(conn.execute(text('SELECT album_id,member_id FROM catalog_album_members')))
     with _LOCK:
         cache[key]=(scope,edges)

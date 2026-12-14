@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from src.flowinone.resource_library.models import new_id, utc_now_text
 from .collections import Collection
 from .modes import normalize_mode
-from .query import CatalogQuery, CATALOG_SOURCES, CATALOG_FILTER_KEYS, _fts_query, _normalize_tag
+from .query import CatalogQuery, CATALOG_SOURCES, CATALOG_FILTER_KEYS, _normalize_tag
+from .search import search_terms
 
 SEARCH_KEYS = {'q', 'tags', 'tag_mode'}
 FILTER_KEYS = CATALOG_FILTER_KEYS - SEARCH_KEYS
@@ -44,8 +45,8 @@ class SmartCollectionService:
         if 'relative_days' in rules and (type(rules['relative_days']) is not int or not 1 <= rules['relative_days'] <= 36500):
             raise ValueError('相對日期需為 1 至 36500 天。')
         keywords = _strings(rules['keywords'], 12, 300)
-        if any(not _fts_query(value) for value in keywords):
-            raise ValueError('搜尋條件需要文字，不能只有符號。')
+        if any(not search_terms(value) for value in keywords):
+            raise ValueError('請輸入可搜尋的文字，並填完整欄位條件。')
         tags = list(dict.fromkeys(_normalize_tag(value) for value in _strings(rules['tags'], 40, 160)))
         folders = _strings(rules['folders'], 30, 1000)
         for value in folders:
@@ -131,28 +132,28 @@ class SmartCollectionService:
                 _MEMBERSHIPS[self.database] = cached
             entries = cached[1]
             if key not in entries:
-                sql, params = self._rules_predicate(collection, sources=sources, eagle_allowed=eagle_allowed, archive=archive)
+                sql, params = self._membership_query(collection, sources=sources, eagle_allowed=eagle_allowed, archive=archive)
                 with self.database.engine.connect() as conn:
-                    ids = list(conn.execute(text(f'SELECT i.id FROM catalog_items i WHERE {sql}'), params).scalars())
+                    ids = list(conn.execute(text(sql), params).scalars())
                 entries[key] = json.dumps(ids)
                 while len(entries) > 1 and (len(entries) > 128 or sum(map(len, entries.values())) > 16 * 1024 * 1024):
                     entries.popitem(last=False)
             entries.move_to_end(key)
             return 'i.id IN (SELECT value FROM json_each(:smart_collection_ids))', {'smart_collection_ids': entries[key]}
 
-    def _rules_predicate(self, collection, *, sources, eagle_allowed, archive):
+    def _membership_query(self, collection, *, sources, eagle_allowed, archive):
         from .browse import CatalogService
         from .targets import BrowseTargetService
-        from .modes import ModeService
         rules = collection.rules
         filters = {**rules['filters']}
-        if rules.get('relative_days'):
-            since = (datetime.now(timezone.utc).date() - timedelta(days=rules['relative_days'])).isoformat()
+        relative_days = rules.get('relative_days')
+        if relative_days:
+            since = (datetime.now(timezone.utc).date() - timedelta(days=relative_days)).isoformat()
             filters['added_from'] = max(filters.get('added_from') or '', since)
         active = [source for source in sources if source in filters.get('sources', CATALOG_SOURCES)
                   and (source != 'eagle' or eagle_allowed)]
         if not active:
-            return '0=1', {}
+            return 'SELECT id FROM catalog_items WHERE 0', {}
         filters['sources'] = active
         service = CatalogService(self.database)
         if not rules['keywords'] and not rules['folders']:
@@ -160,8 +161,11 @@ class SmartCollectionService:
             # for the common tag / classification / date-only case.
             query = CatalogQuery.create(**{**filters,'mode':collection.mode,
                 'tags':rules['tags'],'tag_mode':rules['tag_mode']})
-            sql, params = service.membership_query(query)
-            return 'i.id IN (' + sql + ')', params
+            # For short rolling ranges, start from dates before looking up
+            # visibility and origins through the larger mode index.
+            return service.membership_query(
+                query, prefer_capture_index=bool(relative_days and relative_days <= 30),
+            )
         bindings, clauses = {}, []
 
         def scoped(sql, params):
@@ -171,13 +175,19 @@ class SmartCollectionService:
             return re.sub(r':([a-zA-Z_]\w*)', lambda match: ':' + prefix + match[1], sql)
 
         def query_clause(query):
-            sql, params = service.membership_query(query, topic_search=True)
+            sql, params = service.membership_query(query)
             return 'i.id IN (' + scoped(sql, params) + ')'
 
-        base = query_clause(CatalogQuery.create(**filters))
+        # Keep the mode, source and rule filters in one item scan. The tag,
+        # keyword and folder groups still use their own source-specific sets.
+        base, base_params = service.membership_query(
+            CatalogQuery.create(**{**filters, 'mode': collection.mode}),
+        )
         groups = []
         if rules['keywords']:
-            sql, params = service.keyword_membership_query(rules['keywords'])
+            sql, params = service.keyword_membership_query(
+                rules['keywords'], attribute_scope=filters.get('attribute_scope', 'effective'),
+            )
             groups.append('i.id IN (' + scoped(sql, params) + ')')
         if rules['tags']:
             groups.append(query_clause(CatalogQuery.create(tags=rules['tags'], tag_mode=rules['tag_mode'], sources=active, archive=archive)))
@@ -191,10 +201,8 @@ class SmartCollectionService:
                     clause = scoped(sql, params)
                 folder_clauses.append('(' + clause + ')')
             groups.append('(' + ' OR '.join(folder_clauses) + ')')
-        mode_sql, mode_params = ModeService(self.database).predicate(collection.mode)
-        required_mode = scoped(mode_sql, mode_params)
         group_sql = (' AND ' if rules['match'] == 'all' else ' OR ').join(groups) or '1=1'
-        return f'({base} AND {required_mode} AND ({group_sql}))', bindings
+        return f'{base} AND ({group_sql})', {**base_params, **bindings}
 
     def member_ids(self, collection, *, sources, eagle_allowed, archive='active'):
         """The same revision-bound membership used by Catalog SQL, for aggregations."""

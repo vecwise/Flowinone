@@ -246,6 +246,10 @@ class LimitQuery(ApiQuery):
 class SimilarImageQuery(ApiQuery):
     limit: int = Field(default=12, ge=1, le=40)
     max_distance: int = Field(default=8, ge=0, le=32)
+    channel: BrowseChannel = ''
+    mode: Literal['', 'music', 'h', 'non-h'] = ''
+    source: list[CatalogSource] = []
+    return_to: str = Field(default='', max_length=4000)
 
 
 class SessionLimitQuery(ApiQuery):
@@ -305,6 +309,15 @@ class CatalogListQuery(ApiQuery):
 
 class RelatedLimitQuery(CatalogListQuery):
     limit: int = Field(default=18, ge=1, le=100)
+
+
+class CatalogSearchSuggestionsQuery(CatalogListQuery):
+    field: Literal['tag', 'country', 'person']
+    prefix: str = Field(default='', max_length=300)
+
+
+class CatalogSearchSuggestionsOutput(ApiOutput):
+    suggestions: list[str]
 
 
 class ResourceOutput(ApiOutput):

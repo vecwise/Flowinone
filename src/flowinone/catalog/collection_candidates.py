@@ -56,6 +56,10 @@ class CollectionCandidateService:
         self.catalog = CatalogService(database)
 
     def context(self, mode):
+        key, revision = self.catalog._navigator_cache_context(CatalogQuery.create(mode=mode))
+        return (key, revision, BrowseTargetService(self.database).eagle_library())
+
+    def legacy_context(self, mode):
         key, revision = self.catalog._browse_cache_context(CatalogQuery.create(mode=mode))
         return (key, revision, BrowseTargetService(self.database).eagle_library())
 
@@ -69,12 +73,15 @@ class CollectionCandidateService:
             cached = _CACHE.setdefault(self.database, {})
             if context not in cached:
                 saved = load(self.database, 'candidates', context)
+                needs_publish = saved is None
+                if needs_publish:
+                    saved = load(self.database, 'candidates', self.legacy_context(mode))
                 values = (tuple(Candidate(Collection(**{**row['collection'],'terms':tuple(row['collection']['terms'])}),
                     row['kind'],row['reason'],frozenset(row['seed_ids'])) for row in saved)
                     if saved is not None else self._build(mode))
                 if len(cached) >= 6:
                     cached.clear()
-                cached[context] = values, saved is None
+                cached[context] = values, needs_publish
             values, needs_publish = cached[context]
             if needs_publish and is_publishing():
                 store(self.database,'candidates',context,[{'collection':asdict(c.collection),'kind':c.kind,
@@ -105,15 +112,19 @@ class CollectionCandidateService:
             media_ids = defaultdict(set)
             for item_id in work_ids:
                 media_ids[scope[item_id]['item_type']].add(item_id)
+            ordered_ids = sorted(work_ids)
+            work = {'work_ids': json.dumps(ordered_ids)}
             # Read source and user tags; album member unions are not new facts.
-            for row in conn.execute(text('''SELECT it.catalog_item_id,t.normalized_name FROM catalog_item_tags it
-                JOIN catalog_tags t ON t.id=it.tag_id WHERE it.source!='eagle_folder_member' ''')):
-                if row[0] in work_ids and meaningful(row[1]):
+            for row in conn.execute(text('''SELECT it.catalog_item_id,t.normalized_name
+                FROM json_each(:work_ids) work
+                CROSS JOIN catalog_item_tags it ON it.catalog_item_id=work.value
+                JOIN catalog_tags t ON t.id=it.tag_id WHERE it.source!='eagle_folder_member' '''), work):
+                if meaningful(row[1]):
                     groups[('tag', aliases.canonical('tag',row[1]))].add(row[0])
-            fields = own_fields(conn, sorted(work_ids))
+            fields = own_fields(conn, ordered_ids)
             # Unfolded members can inherit confirmed metadata from a parent
             # outside this browse scope. Reuse the existing resolver, in batches.
-            inherited_ids = sorted({row[0] for row in conn.execute(text('SELECT member_id FROM catalog_album_members'))} & work_ids)
+            inherited_ids = sorted(work_ids.intersection(member for _, member in edges))
             for start in range(0,len(inherited_ids),400):
                 resolved = describe_many(conn,inherited_ids[start:start+400])
                 fields.update({item:info['fields'] for item,info in resolved.items()})
@@ -128,9 +139,10 @@ class CollectionCandidateService:
             snapshot = _json(raw, {})
             library = BrowseTargetService(self.database).eagle_library()
             folders = snapshot.get('folders', {}) if snapshot.get('library') == library else {}
-            for row in conn.execute(text("SELECT catalog_item_id,metadata_json FROM catalog_origins WHERE source_kind='eagle' AND stale=0")):
-                if row[0] not in work_ids:
-                    continue
+            for row in conn.execute(text('''SELECT o.catalog_item_id,o.metadata_json
+                FROM json_each(:work_ids) work
+                CROSS JOIN catalog_origins o ON o.catalog_item_id=work.value
+                WHERE o.source_kind='eagle' AND o.stale=0'''), work):
                 meta = _json(row[1], {})
                 ids = [meta['folder_id']] if meta.get('source_object') == 'folder' and meta.get('library_signature') == library else meta.get('folders', [])
                 for value in ids:

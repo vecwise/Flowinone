@@ -261,7 +261,7 @@
     }
 
     const boundLinks = new WeakSet();
-    const bindLinks = () => root.querySelectorAll('[data-gallery-detail-open]').forEach((link) => {
+    const bindLinks = (scope) => scope.querySelectorAll('[data-gallery-detail-open]').forEach((link) => {
       if (boundLinks.has(link)) return;
       boundLinks.add(link);
       link.addEventListener('click', (event) => {
@@ -280,8 +280,8 @@
         void load(item.dataset.navigatorItem);
       });
     });
-    bindLinks();
-    root.addEventListener?.('flowinone:items-added', bindLinks);
+    bindLinks(root);
+    root.addEventListener?.('flowinone:items-added', ({detail}) => detail.cards.forEach(bindLinks));
     back.addEventListener('click', () => {
       const previous = trail.pop();
       if (previous) void load(previous);

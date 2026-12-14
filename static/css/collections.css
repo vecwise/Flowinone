@@ -37,7 +37,6 @@ html[data-ui="workbench"] .collection-browse > .browse-controls,
 html[data-ui="workbench"] .collection-browse > .browse-content { grid-column: 1; }
 html[data-ui="workbench"] .collection-browse > .browse-controls { display: block; }
 html[data-ui="workbench"] .collection-browse .catalog-toolbar { padding: 0; border: 0; }
-html[data-ui="workbench"] .collection-browse .catalog-quick-bar { display: flex; }
 .collection-browse .catalog-quick-bar { padding: 8px 0; }
 .collection-search-label { margin-inline-end: 4px; font-size: .9rem; font-weight: 650; white-space: nowrap; }
 html[data-ui] .collection-browse .gallery-results-heading { align-items: center; flex-wrap: wrap; padding-top: 0; }
@@ -52,9 +51,6 @@ html[data-ui] .collection-browse .catalog-media-select select {
 .collection-browse .navigator-advanced > summary { min-height: 36px; }
 .collection-browse .navigator-advanced > .catalog-filter-panel { max-height: min(440px, calc(100vh - 480px)); }
 .collection-sort-label { margin-inline-start: 6px; color: var(--fo-muted-text); font-size: .85rem; white-space: nowrap; }
-html[data-ui] .collection-browse .catalog-sort .action-button { min-height: 36px; padding: 6px 10px; font-size: .85rem; }
-.collection-browse .catalog-result-options > summary { font-size: .85rem; }
-.collection-browse .catalog-result-options .gallery-columns-control { justify-self: start; }
 html[data-ui] .collection-browse .catalog-context { gap: 6px 8px; min-height: 32px; margin-bottom: 12px; }
 .collection-applied-label { font-size: .85rem; }
 .collection-source-summary { margin-inline-end: 4px; color: var(--fo-muted-text); font-size: .85rem; }

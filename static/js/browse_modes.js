@@ -2,6 +2,14 @@
   'use strict';
   const root = global.document;
   const select = root.querySelector('[data-mode-select]');
+  select?.addEventListener('change', () => select.form.requestSubmit());
+  if (root.body.hasAttribute('data-scoped-browse-mode')) {
+    const form = root.getElementById('browse-mode-form');
+    form?.addEventListener('submit', () => {
+      form.elements.return_to.value = global.location.pathname + global.location.search;
+    });
+    return;
+  }
   const active = root.body.dataset.browseMode;
   // The mode path represents an explicit selection. History and later tab
   // refreshes use the neutral homepage, so they cannot reselect an old mode.
@@ -11,7 +19,6 @@
     neutral.pathname = homeModePath[2] ? '/home/collections/' : '/home/';
     global.history.replaceState(global.history.state, '', neutral.href);
   }
-  select?.addEventListener('change', () => select.form.requestSubmit());
   const key = 'flowinone-browse-mode';
   try { global.localStorage.setItem(key, active); } catch (_) { /* Cookie preference remains available. */ }
   let checking = false;

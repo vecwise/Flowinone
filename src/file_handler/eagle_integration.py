@@ -628,7 +628,7 @@ def _get_eagle_media_details(item_id, kind):
         thumbnail_route = _find_eagle_video_thumbnail(item_dir, media_path)
         default_mime_type = "video/mp4"
     else:
-        source_url = thumbnail_route = f"/serve_image/{absolute_path}"
+        source_url = thumbnail_route = _build_file_route(media_path, "external")
         default_mime_type = f"image/{ext}"
 
     tags = _normalize_item_tags(item.get("tags"))
@@ -743,7 +743,7 @@ def _format_eagle_items(image_items, *, sort_by="name", reverse=False, library_p
             id=image_id,
             name=image_name,
             url=_build_file_route(media_path, "external"),
-            thumbnail_route=_build_thumbnail_route(media_path),
+            thumbnail_route=_build_thumbnail_route(media_path, fallback_to_original=False),
             item_path=os.path.abspath(media_path),
             media_type="video" if is_video else "image",
             ext=normalized_ext or None

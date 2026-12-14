@@ -167,11 +167,11 @@
       root.addEventListener('visibilitychange', () => { if (root.hidden) flush(); });
       if (provided) select(provided);
   }
-  function bindVideos() {
-    root.querySelectorAll('[data-video-reader] video, [data-navigator-item] video').forEach(video => bindVideo(video));
-  }
   addEventListener('flowinone:video-reader', event => bindVideo(event.detail.video, event.detail.config));
-  bindVideos();
-  const gallery = root.querySelector('[data-gallery-view]');
-  if (gallery) new MutationObserver(bindVideos).observe(gallery, {childList: true, subtree: true});
+  root.querySelectorAll('[data-video-reader] video, [data-navigator-item] video').forEach(video => bindVideo(video));
+  root.addEventListener('flowinone:items-added', ({detail}) => {
+    detail.cards.forEach(card => {
+      if (card.hasAttribute('data-navigator-item')) card.querySelectorAll('video').forEach(video => bindVideo(video));
+    });
+  });
 })();

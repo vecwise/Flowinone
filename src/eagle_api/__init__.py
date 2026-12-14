@@ -130,6 +130,9 @@ def EAGLE_get_current_library_path() -> str:
 def EAGLE_update_item_tags(itemId: str, tags: Sequence[str]) -> dict[str, Any]:
     return default_client.update_item(itemId, tags=list(tags))
 
+def EAGLE_update_item_annotation(item_id: str, annotation: str) -> dict[str, Any]:
+    return default_client.update_item(item_id, annotation=annotation)
+
 
 def EAGLE_list_items(
     limit: int = 200,

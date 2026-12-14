@@ -54,6 +54,7 @@ class CatalogSyncService(EagleSyncMixin):
         self.lock_retry_base_delay = max(0.0, float(lock_retry_base_delay))
         self._sleep = sleep or time.sleep
         self.thumbnail_store = thumbnail_store
+        self._bookmark_cache_delta = None
 
     @staticmethod
     def _url_identity(url: str) -> tuple[str, str]:
@@ -194,13 +195,16 @@ class CatalogSyncService(EagleSyncMixin):
         from .web_metrics import bind_origin
         origin_id = conn.execute(text('SELECT id FROM catalog_origins WHERE source_kind=:source AND source_key=:key'),
                                  {'source': source_kind, 'key': source_key}).scalar_one()
-        if eagle_refresh is None:
+        source_video = (eagle_refresh is not None and eagle_refresh.get("mediaType") == "video"
+                        and eagle_refresh.get("sourceStatus") != "http_404")
+        if eagle_refresh is None or source_video:
             bind_origin(conn, origin_id, description, original_url)
-        else:
+        if eagle_refresh is not None:
             from .classification import EAGLE_REFRESH_PREFIX, import_eagle_refresh
             import_eagle_refresh(conn, item_id, source=EAGLE_REFRESH_PREFIX + source_key,
                                  description=description, url=original_url, data=eagle_refresh, refresh_index=False)
-            tags = ()
+            if item is not None or not source_video:
+                tags = ()
         for raw_tag, tag_source in tags:
             normalized = _normalize_tag(raw_tag)
             if not normalized:
@@ -305,18 +309,29 @@ class CatalogSyncService(EagleSyncMixin):
         return count
 
     def _sync_bookmarks(self, conn) -> int:
-        records = list(iter_chrome_bookmark_records())
-        source_path = next((str(r.get("source_path")) for r in records if r.get("source_path")), "")
-        if not source_path:
-            from src.file_handler.chrome_bookmarks import CHROME_BOOKMARK_PATH
-            source_path = CHROME_BOOKMARK_PATH
-        reconciled = reconcile_bound_bookmarks(conn, records, source_path)
+        from src.file_handler.chrome_bookmarks import CHROME_BOOKMARK_PATH
+        from src.flowinone.bookmarks.mirror import mirror_source, reconcile_mirror
+
+        source = mirror_source(conn, CHROME_BOOKMARK_PATH)
+        if source is not None:
+            records = ()
+            reconciled = reconcile_mirror(conn, None, source)
+        else:
+            records = list(iter_chrome_bookmark_records())
+            source_path = next((str(r["source_path"]) for r in records if r.get("source_path")),
+                               CHROME_BOOKMARK_PATH)
+            conn.exec_driver_sql("UPDATE catalog_origins SET stale=1 WHERE source_kind='bookmarks'")
+            reconciled = reconcile_bound_bookmarks(conn, records, source_path)
         self._bookmark_identity_counts = {
             "identity_matched": reconciled["matched"],
             "identity_conflicts": reconciled["conflicts"],
             "identity_excluded": len(reconciled["handled"]) - reconciled["matched"] - reconciled["conflicts"],
-            **{key:reconciled[key] for key in ('nodes','new_bindings','deleted_bindings','deleted_catalog','deleted_resources') if key in reconciled},
+            **{key: reconciled[key] for key in (
+                'nodes', 'new_bindings', 'deleted_bindings', 'deleted_catalog',
+                'deleted_resources', 'data_changed', 'snapshot_reused', 'snapshot_mtime',
+            ) if key in reconciled},
         }
+        self._bookmark_cache_delta = reconciled.get('_cache_delta')
         count = reconciled["matched"] + reconciled["conflicts"]
         for index, record in enumerate(records):
             if index in reconciled["handled"]:
@@ -490,16 +505,9 @@ class CatalogSyncService(EagleSyncMixin):
             for attempt in range(1, max_attempts + 1):
                 try:
                     with self.database.engine.connect() as conn:
-                        previous_count = int(
-                            conn.execute(
-                                text(
-                                    "SELECT item_count FROM catalog_sync_state "
-                                    "WHERE source_kind=:source"
-                                ),
-                                {"source": source},
-                            ).scalar()
-                            or 0
-                        )
+                        previous_count = int(conn.execute(text("""
+                            SELECT item_count FROM catalog_sync_state WHERE source_kind=:source
+                        """), {"source": source}).scalar_one_or_none() or 0)
                     eagle_details: dict[str, Any] = {}
                     projection_details = {}
                     if source == "eagle":
@@ -533,14 +541,36 @@ class CatalogSyncService(EagleSyncMixin):
                                       AND source_key NOT IN (SELECT value FROM json_each(:seen))
                                 """), {"source": source, "seen": json.dumps(sorted(seen))})
                             else:
-                                conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind=:source"), {"source": source})
-                                count = loaders[source](conn)
+                                self._bookmark_identity_counts = {}
+                                self._bookmark_cache_delta = None
+                                conn.info["force_chrome_mirror"] = full_rescan
+                                try:
+                                    count = loaders[source](conn)
+                                finally:
+                                    conn.info.pop("force_chrome_mirror", None)
+                                if self._bookmark_identity_counts.get("data_changed"):
+                                    # Publish the mirror and its revision in one transaction.
+                                    CatalogService.mark_browse_data_changed(self.database, connection=conn)
                             if source in {"local", "resources"}:
                                 projection_details["data_changed"] = native.total_changes != before
-                            conn.execute(
-                                text("INSERT INTO catalog_sync_state(source_kind,status,item_count,synced_at) VALUES(:source,'complete',:count,:now) ON CONFLICT(source_kind) DO UPDATE SET status='complete',item_count=:count,error_message=NULL,synced_at=:now"),
-                                {"source": source, "count": count, "now": now},
-                            )
+                            reused = source == "bookmarks" and self._bookmark_identity_counts.get("snapshot_reused", False)
+                            mtime = self._bookmark_identity_counts.pop("snapshot_mtime", None) if reused else None
+                            # A timestamp-only file change can refresh source health without invalidating the index.
+                            status_at = conn.execute(text("""
+                                INSERT INTO catalog_sync_state(source_kind,status,item_count,synced_at)
+                                VALUES(:source,'complete',:count,:now)
+                                ON CONFLICT(source_kind) DO UPDATE SET
+                                    status='complete',item_count=:count,error_message=NULL,synced_at=:now
+                                WHERE NOT :reused OR status!='complete' OR item_count IS NOT :count
+                                  OR unixepoch(synced_at) + 1 < :mtime
+                                RETURNING synced_at
+                            """), {"source": source, "count": count, "now": now,
+                                   "reused": reused, "mtime": mtime}).scalar_one_or_none()
+                            if status_at is None:
+                                status_at = conn.execute(text("""
+                                    SELECT synced_at FROM catalog_sync_state WHERE source_kind=:source
+                                """), {"source": source}).scalar_one()
+                            now = status_at
                     completed = {
                         "status": "complete",
                         "count": count,
@@ -686,7 +716,9 @@ class CatalogSyncService(EagleSyncMixin):
             if result.get('bookmarks',{}).get('status') == 'complete':
                 from src.flowinone.bookmarks.mirror import maintain_mirror_cache
                 cleanup = maintain_mirror_cache(self.database,store=self.thumbnail_store,
-                    deleted_content=bool(result['bookmarks'].get('deleted_catalog') or result['bookmarks'].get('deleted_resources')))
+                    deleted_content=bool(result['bookmarks'].get('deleted_catalog') or result['bookmarks'].get('deleted_resources')),
+                    reuse_snapshot=result['bookmarks'].get('data_changed') is False,
+                    delta=self._bookmark_cache_delta)
                 if cleanup:
                     result['bookmarks']['cache_cleanup'] = cleanup
         if self._browse_data_may_have_changed(result):
@@ -718,6 +750,6 @@ class CatalogSyncService(EagleSyncMixin):
         return any(
             state.get("data_changed", True) and (
                 state.get("status") == "complete" or not state.get("locked", False)
-            )
-            for state in result.values()
+            ) and not (source == "bookmarks" and "data_changed" in state)
+            for source, state in result.items()
         )

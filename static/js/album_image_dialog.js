@@ -9,6 +9,10 @@
   const position = dialog.querySelector('[data-album-image-position]');
   const status = dialog.querySelector('[data-album-image-status]');
   const close = dialog.querySelector('[data-album-image-close]');
+  const nextBook = dialog.querySelector('[data-album-image-next-book]');
+  const seeRelated = dialog.querySelector('[data-album-image-related]');
+  const relatedHeading = document.getElementById('album-related-heading');
+  const related = relatedHeading.closest('.album-related');
   const steps = [...dialog.querySelectorAll('[data-album-image-step]')];
   const start = reader?.querySelector('[data-album-start]');
   const resume = reader?.querySelector('[data-album-resume]');
@@ -54,6 +58,23 @@
       const target = index + Number(button.dataset.albumImageStep);
       button.setAttribute('aria-disabled', String(index < 0 || target < 0 || target >= sequence.length));
     }
+    updateContinuation();
+  }
+
+  function updateContinuation() {
+    const atEnd = displayedId && displayedId === currentId &&
+      displayedId === sequence?.at(-1) && displayedId === config?.pages.at(-1);
+    const link = atEnd && related.querySelector('[data-reading-next]');
+    if (link) {
+      nextBook.href = link.href;
+      nextBook.firstElementChild.textContent = link.textContent.trim();
+    }
+    const focused = document.activeElement;
+    nextBook.hidden = !link;
+    seeRelated.hidden = !atEnd || !related.querySelector('[data-related-album], [aria-busy="true"]');
+    if ((focused === nextBook && nextBook.hidden) || (focused === seeRelated && seeRelated.hidden)) {
+      close.focus({preventScroll: true});
+    }
   }
 
   function loadImage(id) {
@@ -85,6 +106,9 @@
     const request = ++requestId;
     currentId = id;
     updateControls();
+    if (id === config?.pages.at(-2) || id === config?.pages.at(-1)) {
+      related.dispatchEvent(new Event('flowinone:load-fragment'));
+    }
     message('正在載入圖片…');
     const {picture, ready} = loadImage(id);
     preloadNeighbors();
@@ -137,6 +161,7 @@
   async function open(button, id, fallback) {
     if (dialog.open) return;
     opener = button;
+    dialog.returnValue = '';
     dialog.showModal();
     const order = loadSequence();
     if (id && !fallback) {
@@ -180,6 +205,10 @@
   });
 
   close.addEventListener('click', () => dialog.close());
+  seeRelated.addEventListener('click', () => dialog.close('related'));
+  document.addEventListener('flowinone:fragment-loaded', event => {
+    if (event.detail === related) updateContinuation();
+  });
   dialog.addEventListener('close', () => {
     const lastId = displayedId;
     requestId++;
@@ -187,6 +216,11 @@
     displayedImage = displayedId = currentId = null;
     images.clear();
     message('');
+    if (dialog.returnValue === 'related') {
+      relatedHeading.scrollIntoView({block: 'start'});
+      relatedHeading.focus({preventScroll: true});
+      return;
+    }
     const button = lastId && imageButton(lastId);
     if (button) {
       focusImageButton(button);

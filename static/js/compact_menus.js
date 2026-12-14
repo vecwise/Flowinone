@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const menus = [...document.querySelectorAll('details.compact-menu, .catalog-toolbar > details.navigator-advanced')];
+  const menus = [...document.querySelectorAll('details.compact-menu')];
   const fitPanels = () => menus.filter((menu) => menu.open).forEach((menu) => {
     const panel = menu.querySelector(':scope > .catalog-filter-panel, :scope > .compact-menu-panel');
     if (!panel) return;
@@ -23,6 +23,14 @@
   window.addEventListener('resize', fitPanels);
   window.addEventListener('scroll', fitPanels, { passive: true });
   document.addEventListener('click', (event) => {
+    const example = event.target.closest?.('[data-search-example]');
+    const search = example?.form?.querySelector('input[type="search"][name="q"]');
+    if (search) {
+      search.value = example.dataset.searchExample;
+      example.closest('details').open = false;
+      search.focus();
+      search.setSelectionRange(search.value.length, search.value.length);
+    }
     menus.forEach((menu) => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
   });
   document.addEventListener('keydown', (event) => {

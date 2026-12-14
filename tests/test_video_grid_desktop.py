@@ -118,3 +118,84 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
     finally:
         server.shutdown()
         thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_manual_grid_prefetch_stays_in_one_scope(channel_library, width):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, database, *_ = channel_library
+    sync = CatalogSyncService(database)
+    with database.write_transaction() as conn:
+        for index in range(54):
+            key = f'prefetch-{index:02d}'
+            sync._upsert(
+                conn, identity_key=key, source_kind='local', source_key=key,
+                item_type='image', title=f'Prefetch fixture {index:02d}',
+                source_path=f'{key}.jpg', detail_uri=f'/image/{key}.jpg',
+                thumbnail_ref='/static/collection_non_h.svg',
+                metadata={'width': 320, 'height': 380},
+            )
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            pending = []
+            page.route(
+                lambda url: 'cursor=' in url and url.startswith(base + '/navigator/'),
+                lambda route: pending.append(route),
+            )
+            page.goto(base + '/navigator/?source=local&q=Prefetch+fixture&sort=title&limit=24', wait_until='domcontentloaded')
+            cards = page.locator('.gallery-grid > .gallery-card')
+            next_link = page.get_by_role('link', name='載入下一批')
+            status = page.locator('[data-browse-load-status]')
+            expect = playwright.expect
+            expect(cards).to_have_count(24)
+            assert not pending
+
+            def approach_footer():
+                page.evaluate("""() => {
+                    const link = document.querySelector('[data-browse-next]');
+                    scrollTo(0, scrollY + link.getBoundingClientRect().top - innerHeight - 250);
+                }""")
+                page.mouse.wheel(0, 50)
+
+            with page.expect_request(lambda request: 'cursor=' in request.url) as first:
+                approach_footer()
+            expect(cards).to_have_count(24)
+            expect(status).to_have_text('')
+            assert first.value.headers['x-flowinone-fragment'] == 'gallery'
+            first_url = first.value.url
+            if width == 1440:
+                pending[0].fulfill(status=503, body='Try again')
+                with page.expect_request(lambda request: request.url == first_url):
+                    next_link.press('Enter')
+            else:
+                next_link.press('Enter')
+            expected_requests = 2 if width == 1440 else 1
+            expect(status).to_have_text('載入中…')
+            page.wait_for_function('document.querySelector(".gallery-grid").getAttribute("aria-busy") === "true"')
+            assert len(pending) == expected_requests
+            with page.expect_request(lambda request: 'cursor=' in request.url and request.url != first_url) as second:
+                pending[-1].continue_()
+                expect(cards).to_have_count(48)
+                approach_footer()
+            assert sum(route.request.url == first_url for route in pending) == expected_requests
+            assert cards.nth(24).get_attribute('data-name') == 'prefetch fixture 24'
+
+            expect(cards).to_have_count(48)
+            with page.expect_event('requestfailed', predicate=lambda request: request.url == second.value.url):
+                page.locator('#navigator-q').fill('Prefetch fixture 00')
+                page.locator('#navigator-q').press('Enter')
+            expect(cards).to_have_count(1)
+            expect(next_link).to_have_count(0)
+            page.unroute_all(behavior='ignoreErrors')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)

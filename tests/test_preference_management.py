@@ -293,7 +293,7 @@ def test_desktop_management_cancel_and_reset_each_mode(feedback_library, tmp_pat
             with page.expect_navigation(wait_until='networkidle'):
                 page.get_by_role('button', name='瀏覽 non-H 並累積回饋', exact=True).click()
             assert '/navigator/' in page.url and 'sort=personalized' in page.url
-            playwright.expect(page.locator('#browse-mode')).to_have_value('non-h')
+            playwright.expect(page.locator('body')).to_have_attribute('data-browse-mode', 'non-h')
             assert errors == []
             browser.close()
     finally:

@@ -6,11 +6,11 @@ from pydantic import Field, StrictBool, StrictStr
 from werkzeug.datastructures import MultiDict
 from sqlalchemy import text
 from .http import bp, _database
-from .reading import ReadingService, ordered_rows
+from .reading import ReadingService
 from .query import CatalogQuery
 from .query_params import query_from_params, query_pairs
 from src.flowinone.web.api import ApiInput, api_error, parse_json
-from src.flowinone.web.browse_modes import current_mode
+from src.flowinone.web.browse_modes import apply_mode_preference, current_mode
 from src.flowinone.web.browse_sources import current_sources
 
 
@@ -25,8 +25,8 @@ class ProgressInput(ApiInput):
 
 
 def scope(query=None,*,keep_cursor=False):
-    query=query or CatalogQuery.create()
-    return replace(query,mode=current_mode(),sources=current_sources(),cursor=query.cursor if keep_cursor else '')
+    query = apply_mode_preference(query) if query else CatalogQuery.create(mode=current_mode())
+    return replace(query,sources=current_sources(),cursor=query.cursor if keep_cursor else '')
 
 
 def return_context():
@@ -87,7 +87,7 @@ def reading_resume(item_id):
         if target.path != '/navigator/' or dict(parse_qsl(target.query)).get('album_reading'):
             back = '/navigator/?' + urlencode(query_pairs(context, cursor=context.cursor))
         focus_thumbnail = request.args.get('focus_thumbnail') or None
-        destination=service.resume_url(item_id,scope(),return_to=back,member_id=focus_thumbnail)
+        destination=service.resume_url(item_id,replace(scope(),mode=context.mode),return_to=back,member_id=focus_thumbnail)
         if not destination:
             abort(404,description='上次的頁面已不在目前範圍，請從圖集重新選擇。')
         if context.channel == 'video' and destination.startswith(('/video/', '/EAGLE_video/')):
@@ -104,17 +104,17 @@ def reading_resume(item_id):
         abort(404,description=str(exc))
 
 
-def album_reader(query, context, *, return_to=None):
+def album_reader(query, context, *, return_to=None, include_next=True):
     service=ReadingService(_database());album=service.album_id(query)
     if not album:
         return None
     try:
-        pages=ordered_rows(service.catalog,service.album_query(album,query))
+        pages=service.album_pages(service.album_query(album,query))
     except (ValueError,LookupError):
         return None
     return {'item_id':album,'query':query.public_dict(),'context':context.public_dict() if context else None,
             'pages':[p['id'] for p in pages],'progress':service.get(album),
-            'next':service.next_album(album,context,return_to=return_to) if context else None,
+            'next':service.next_album(album,context,return_to=return_to) if context and include_next else None,
             'resume_page':request.args.get('resume_page','')}
 
 
@@ -125,7 +125,7 @@ def media_reader(origin):
         return None
     query=detail_query()
     try:
-        item=service.require(item_id,scope())
+        item=service.require(item_id,replace(scope(),mode=query.mode))
     except LookupError:
         return None
     if item['item_type']=='image':

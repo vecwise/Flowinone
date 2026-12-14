@@ -1,0 +1,7 @@
+    <div class="navigator-theme-row navigator-topic-list" aria-label="可探索主題">
+      <h2 id="navigator-theme-heading">今天想看什麼</h2>
+      {% if query.tags %}<span class="navigator-theme-current">目前：{{ query.tags|join('、') }}</span>{% endif %}
+      {% for topic in topics %}<a class="navigator-chip {% if topic.selected %}is-active{% endif %}" href="{{ topic.url }}" {% if topic.selected %}aria-current="true"{% endif %}>{{ topic.name }} <small>{{ topic.count }}</small></a>{% endfor %}
+      {% if query.tags %}<a class="navigator-theme-clear" href="{{ topic_clear_url }}">清除主題</a>{% endif %}
+      {% if defer_stats %}<span role="status">正在準備主題…</span>{% elif not topics %}<span class="navigator-explore-empty">目前條件下沒有可探索的標籤主題；可調整篩選或同步來源。</span>{% endif %}
+    </div>

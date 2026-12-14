@@ -135,7 +135,9 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
             with page.expect_navigation(wait_until='networkidle'):
                 sources.get_by_role('button', name='Apply／套用來源').click()
             assert len(source_posts) == 2 and item_ids() == initial_ids
-            reverse = page.get_by_role('button', name='反向排序', exact=True)
+            more = page.locator('.catalog-result-options > summary')
+            reverse = page.locator('[data-catalog-reverse]')
+            more.click()
             with page.expect_navigation(wait_until='networkidle'):
                 reverse.click()
             assert item_ids() == list(reversed(initial_ids))
@@ -146,6 +148,7 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
                 page.locator('#navigator-q').press('Enter')
             assert item_ids() == list(reversed(initial_ids))
             assert parse_qs(urlsplit(page.url).query)['reverse'] == ['1']
+            more.press('Enter')
             reverse.focus()
             with page.expect_navigation(wait_until='networkidle'):
                 page.keyboard.press('Enter')
@@ -170,10 +173,13 @@ def test_reverse_button_and_apply_work_without_javascript(sort_library):
             browser = p.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(java_script_enabled=False, viewport={'width': 1280, 'height': 900})
             page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?q=Reference&sort=title')
-            reverse = page.get_by_role('button', name='反向排序', exact=True)
+            more = page.locator('.catalog-result-options > summary')
+            reverse = page.locator('[data-catalog-reverse]')
+            more.click()
             with page.expect_navigation(wait_until='networkidle'):
                 reverse.click()
             assert reverse.get_attribute('aria-pressed') == 'true'
+            more.click()
             with page.expect_navigation(wait_until='networkidle'):
                 reverse.click()
             assert reverse.get_attribute('aria-pressed') == 'false'

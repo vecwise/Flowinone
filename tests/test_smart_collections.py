@@ -183,7 +183,7 @@ def test_combined_keyword_query_matches_individual_collection_searches(library, 
     expected = set()
     with db.engine.connect() as conn:
         for keyword in keywords:
-            sql, params = catalog.membership_query(CatalogQuery.create(q=keyword), topic_search=True)
+            sql, params = catalog.membership_query(CatalogQuery.create(q=keyword))
             expected.update(conn.execute(text(sql), params).scalars())
         sql, params = catalog.keyword_membership_query(keywords)
         assert set(conn.execute(text(sql), params).scalars()) == expected

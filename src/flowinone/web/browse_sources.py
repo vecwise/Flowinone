@@ -102,11 +102,11 @@ def register_browse_sources(app):
     @app.context_processor
     def browse_source_context():
         from .browse_channels import current_channel
-        from src.flowinone.catalog.channels import CHANNEL_LABELS
+        from src.flowinone.catalog.channels import CHANNEL_LABELS, MEDIA_CHANNELS
         channel, sources = current_channel(), current_sources()
         if channel and request.endpoint != 'catalog.navigator_page':
             from .detail_recommendations import detail_query
             sources = detail_query().sources
         return {"browse_source_options": SOURCE_OPTIONS, "browse_selected_sources": sources,
                 "browse_channel": channel, "browse_channel_label": CHANNEL_LABELS.get(channel, ''),
-                "browse_channels": CHANNEL_LABELS}
+                "browse_channels": CHANNEL_LABELS, "browse_media_channels": MEDIA_CHANNELS}

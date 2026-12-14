@@ -13,7 +13,7 @@
       if (shape === 'auto') url.searchParams.delete('shape');
       else url.searchParams.set('shape', shape);
     };
-    const setShape = (value) => {
+    const setShape = (value, batch) => {
       const shape = shapes.includes(value) ? value : 'auto';
       grid.dataset.galleryShape = shape;
       select.value = shape;
@@ -31,7 +31,9 @@
               : '圖片原比例 · 影片 16:9 · 圖集 3:4'
           : '不影響篩選';
       }
-      root.querySelectorAll('a[href]').forEach((link) => {
+      const links = batch ? [batch.next, ...batch.cards.flatMap(card => [...card.querySelectorAll('a[href]')])]
+        : root.querySelectorAll('a[href]');
+      links.forEach((link) => {
         if (link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;
         const target = new URL(link.href, global.location.href);
         if (target.origin !== url.origin) return;
@@ -48,11 +50,11 @@
         } else if (!target.searchParams.has('return_to')) return;
         link.href = target.pathname + target.search + target.hash;
       });
-      if (global.CustomEvent) root.dispatchEvent(new global.CustomEvent('flowinone:shape-changed'));
+      if (global.CustomEvent) root.dispatchEvent(new global.CustomEvent('flowinone:shape-changed', {detail: batch}));
     };
     setShape(new URL(global.location.href).searchParams.get('shape') || 'auto');
     select.addEventListener('change', () => setShape(select.value));
-    root.addEventListener?.('flowinone:items-added', () => setShape(select.value));
+    root.addEventListener?.('flowinone:items-added', event => setShape(select.value, event.detail));
     root.querySelectorAll('[data-media-filter]').forEach((radio) => {
       radio.addEventListener('change', () => {
         const type = root.querySelector('#navigator-type');

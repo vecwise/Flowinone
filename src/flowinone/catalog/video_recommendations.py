@@ -46,20 +46,22 @@ def _work_keys(item, origins):
     return keys
 
 
-def related_videos(service, item, query, limit=8):
+def related_videos(service, item, query, limit=4, *, series_ids=()):
     scope = replace(query, sort='recently_added', reverse=False, cursor='')
     scope_sql, bindings = service.membership_query(scope)
     fields = item['classification']['fields']
     matches = defaultdict(dict)
     pool_size = min(100, max(24, limit * 6))
-    eligible = f'WITH eligible AS MATERIALIZED ({scope_sql})'
+    reserved_ids = tuple(dict.fromkeys((item['id'], *series_ids)))
+    bindings.update(related_pool=pool_size, reserved_ids=json.dumps(reserved_ids))
+    eligible = f'''WITH eligible AS MATERIALIZED (
+        SELECT id FROM ({scope_sql}) WHERE id NOT IN (SELECT value FROM json_each(:reserved_ids))
+    )'''
     from_scope = ' FROM eligible e JOIN catalog_items i ON i.id=e.id'
     ordered = " ORDER BY i.captured_at DESC, i.id LIMIT :related_pool"
-    bindings.update(current_video=item['id'], related_pool=pool_size)
-    condition = ' WHERE i.id<>:current_video AND '
 
     def collect(conn, key, label, predicate, params):
-        for candidate in conn.execute(text(eligible + ' SELECT i.id' + from_scope + condition + predicate + ordered), {**bindings, **params}).scalars():
+        for candidate in conn.execute(text(eligible + ' SELECT i.id' + from_scope + ' WHERE ' + predicate + ordered), {**bindings, **params}).scalars():
             matches[candidate].setdefault(key, label)
 
     with service.database.engine.connect() as conn:
@@ -74,7 +76,7 @@ def related_videos(service, item, query, limit=8):
 
         series = _title_series(item['title'])
         if series:
-            series_sql = (eligible + ' SELECT i.id, i.title' + from_scope + condition
+            series_sql = (eligible + ' SELECT i.id, i.title' + from_scope + ' WHERE '
                           + "instr(ltrim(flowinone_label(i.title), ' -–—:：|【】[]'), :series)=1" + ordered)
             for row in conn.execute(text(series_sql), {**bindings, 'series': series}):
                 if _title_series(row.title) == series:
@@ -99,7 +101,7 @@ def related_videos(service, item, query, limit=8):
             ), frequency AS (SELECT label, count(*) AS total FROM tag_matches GROUP BY label)
             SELECT m.id, sum(1.0 / f.total) AS score, group_concat(m.label,char(31)) AS labels
             FROM tag_matches m JOIN frequency f USING(label) JOIN catalog_items i ON i.id=m.id
-            WHERE m.id<>:current_video GROUP BY m.id
+            GROUP BY m.id
             ORDER BY score DESC, i.captured_at DESC, i.id LIMIT :related_pool'''
             for row in conn.execute(text(tag_sql), {**bindings, 'related_tags': json.dumps(variants, ensure_ascii=False)}):
                 labels = '、'.join(sorted(row.labels.split(chr(31)))[:2])
@@ -111,7 +113,7 @@ def related_videos(service, item, query, limit=8):
             title_sql = f'''{eligible}
                 SELECT i.id, i.title FROM catalog_fts JOIN eligible e ON e.id=catalog_fts.catalog_item_id
                 JOIN catalog_items i ON i.id=e.id
-                WHERE catalog_fts MATCH :related_fts AND i.id<>:current_video
+                WHERE catalog_fts MATCH :related_fts
                 ORDER BY rank, i.captured_at DESC, i.id LIMIT :related_pool'''
             for row in conn.execute(text(title_sql), {**bindings, 'related_fts': expression}):
                 other = _title_words(row.title)
@@ -128,8 +130,14 @@ def related_videos(service, item, query, limit=8):
     ranked = sorted(matches, key=lambda key: rank(matches[key]), reverse=True)
     if not ranked:
         return []
-    all_origins = service.get_origins_for_items([item['id'], *ranked], folder=query.folder, archive=query.archive)
+    all_origins = service.get_origins_for_items([*reserved_ids, *ranked], folder=query.folder, archive=query.archive)
     seen = _work_keys(item, all_origins.get(item['id'], {}))
+    if series_ids:
+        with service.database.engine.connect() as conn:
+            episodes = conn.execute(text('''SELECT id, original_url, content_fingerprint FROM catalog_items
+                WHERE id IN (SELECT value FROM json_each(:reserved_ids))'''), bindings).mappings()
+            for episode in episodes:
+                seen.update(_work_keys(episode, all_origins.get(episode['id'], {})))
     results = []
     for offset in range(0, len(ranked), pool_size):
         ids = ranked[offset:offset + pool_size]

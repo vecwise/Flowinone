@@ -161,7 +161,7 @@ def clean_values(field, values):
     return result
 
 
-def labelled_values(description):
+def labelled_values(description, *, include_previous=True):
     """Read JSON objects, HTML definition/table rows, and label: value lines."""
     try:
         parsed = json.loads(description)
@@ -185,6 +185,13 @@ def labelled_values(description):
                         pairs[path] = value
 
             flatten(parsed)
+            metadata = parsed.get("metadata")
+            previous = parsed.get("previousAnnotation")
+            if (include_previous and parsed.get("schemaVersion") == 1
+                    and isinstance(metadata, dict) and metadata.get("mediaType") in ("album", "comic")
+                    and isinstance(previous, str)):
+                for key, value in labelled_values(previous, include_previous=False).items():
+                    pairs.setdefault(key, value)
             return pairs
     except (ValueError, TypeError):
         pass

@@ -25,7 +25,10 @@
     };
     buttons.forEach(button => button.addEventListener('click', () => apply(button.dataset.galleryColumnsOption,true)));
     root.addEventListener('flowinone:ui-changed', () => apply(read()));
-    root.addEventListener('flowinone:items-added', () => apply(read()));
+    root.addEventListener('flowinone:items-added', () => {
+      const columns = read();
+      if (grid.dataset.galleryColumns !== columns) apply(columns);
+    });
     apply(read());
     return {apply};
   }

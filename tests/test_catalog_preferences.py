@@ -216,7 +216,9 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
             browser = p.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.on('pageerror', lambda error: errors.append(str(error)))
-            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?mode=non-h&source=local&sort=personalized', wait_until='networkidle')
+            base = f'http://127.0.0.1:{server.server_port}'
+            listing = base + '/navigator/?source=local&sort=personalized'
+            page.goto(listing + '&mode=non-h', wait_until='networkidle')
             seed = page.locator('#item-' + ids['non-h-seed'])
             like = seed.get_by_role('button', name='喜歡這類：Ambient arrangement', exact=True)
             initial_url = page.url
@@ -236,8 +238,8 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
             like.click()
             playwright.expect(like).to_have_attribute('aria-pressed', 'true')
             for mode in ('music', 'h'):
-                with page.expect_navigation(wait_until='networkidle'):
-                    page.locator('#browse-mode').select_option(mode)
+                page.goto(base + f'/home/{mode}/', wait_until='domcontentloaded')
+                page.goto(listing, wait_until='networkidle')
                 playwright.expect(page.locator('[data-preference-summary]')).to_contain_text('尚無回饋')
                 current = page.locator('#item-' + ids[mode + '-seed'])
                 current.get_by_role('button', name='少看這類：Ambient arrangement', exact=True).click()
@@ -247,8 +249,8 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
                 assert page.locator('[data-navigator-item]').last.get_attribute('data-navigator-item') == ids[mode + '-seed']
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 page.screenshot(path=str(captures / f'preferences-{mode}-{width}.png'), full_page=True)
-            with page.expect_navigation(wait_until='networkidle'):
-                page.locator('#browse-mode').select_option('non-h')
+            page.goto(base + '/home/non-h/', wait_until='domcontentloaded')
+            page.goto(listing, wait_until='networkidle')
             playwright.expect(page.locator('#item-' + ids['non-h-seed'] + ' [data-preference-value=like]')).to_have_attribute('aria-pressed', 'true')
             assert errors == []
             browser.close()

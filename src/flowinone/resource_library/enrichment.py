@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
-import fitz
 from PIL import Image
 from sqlalchemy import select, update
 from sqlalchemy import text
@@ -140,6 +139,8 @@ class EnrichmentService:
 
     def _render_pdf_thumbnail(self, resource_id: str, payload: bytes) -> Optional[str]:
         try:
+            import fitz
+
             document = fitz.open(stream=payload, filetype="pdf")
             if document.page_count < 1:
                 document.close()

@@ -10,7 +10,7 @@
     <input id="navigator-command-input" class="navigator-command-input" data-command-palette-input type="search" placeholder="搜尋動作或常用條件" autocomplete="off">
     <div class="navigator-command-list" data-command-palette-list aria-label="快速開啟選項">
       <button type="button" class="navigator-command-item" data-command-item data-command-action="focus-search">{{ '搜尋漫畫／圖集' if query.album_reading else '搜尋目前範圍' }}</button>
-      <a class="navigator-command-item" data-command-item href="{{ (album_detail.search_url|ui_href) if album_detail else url_for('catalog.navigator_page', scope='all', channel=query.channel or none) }}">{{ '查看全部' ~ browse_channel_label if query.channel else '查看全部收藏' }}</a>
+      <a class="navigator-command-item" data-command-item href="{{ (album_detail.search_url|ui_href) if album_detail else url_for('catalog.navigator_page', scope='all', channel=query.channel or none, mode=query.mode if query.channel else none) }}">{{ '查看全部' ~ browse_channel_label if query.channel in browse_media_channels else '查看全部收藏' }}</a>
       {% if not query.album_reading %}
       <a class="navigator-command-item" data-command-item href="{{ quick_filter_urls.favorites }}">查看我的最愛</a>
       <a class="navigator-command-item" data-command-item href="{{ quick_filter_urls.unviewed }}">查看尚未瀏覽</a>

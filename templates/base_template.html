@@ -23,7 +23,7 @@
 
 </head>
 
-<body data-browse-mode="{{ browse_mode }}">
+<body data-browse-mode="{{ browse_mode }}"{% if scoped_browse_mode %} data-scoped-browse-mode{% endif %}>
     <a class="skip-link" href="#main-content">跳到主要內容</a>
     <header class="app-header">
       {% include '_navbar.html' %}
@@ -32,11 +32,13 @@
     {% block page_content %}{% endblock %}
     <script src="{{ url_for('static', filename='js/favorites.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/compact_menus.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/search_suggestions.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/reading_progress.js') }}"></script>
     <script src="{{ url_for('static', filename='js/classification_filters.js') }}"></script>
     <script src="{{ url_for('static', filename='js/ui_switcher.js') }}"></script>
     <script src="{{ url_for('static', filename='js/browse_sources.js') }}"></script>
     <script src="{{ url_for('static', filename='js/browse_modes.js') }}"></script>
+    {% if defer_stats or home_deferred or defer_related %}<script src="{{ url_for('static', filename='js/browse_fragments.js') }}" defer></script>{% endif %}
     {% if request.endpoint in ['catalog.collection_home','catalog.collection_directory','catalog.navigator_page'] %}<script src="{{ url_for('static', filename='js/home_discovery.js') }}"></script>{% endif %}
 </body>
 </html>

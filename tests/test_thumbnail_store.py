@@ -1,6 +1,10 @@
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Barrier
+
+import pytest
 
 from src.file_handler.thumbnails.store import ThumbnailStore
 
@@ -39,7 +43,7 @@ def _old_database(path, media_id, image_path):
     conn.close()
 
 
-def test_migration_preserves_legacy_thumbnail(tmp_path):
+def test_migration_preserves_legacy_thumbnail(tmp_path, monkeypatch):
     db_path = tmp_path / "cache.db"
     cache_dir = tmp_path / "thumbnails"
     cache_dir.mkdir()
@@ -53,6 +57,7 @@ def test_migration_preserves_legacy_thumbnail(tmp_path):
     assert store.get_thumbnail_path(media_id) == str(image_path)
     assert store.get_status(media_id)["status"] == "ready"
     with store.connect() as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM thumbnails").fetchone()[0] == 1
         assert {row[1] for row in conn.execute("PRAGMA table_info(media_items)")} >= {
             "canonical_url",
@@ -60,19 +65,45 @@ def test_migration_preserves_legacy_thumbnail(tmp_path):
             "last_error",
         }
 
+    def unexpected_migration(*_args):
+        raise AssertionError("current cache reran the legacy repair")
 
-def test_prune_preserves_shared_image_until_last_reference_and_cancels_jobs(tmp_path):
+    monkeypatch.setattr(ThumbnailStore, "_migrate_schema", unexpected_migration)
+    reopened = ThumbnailStore(str(db_path), str(cache_dir))
+    assert reopened.get_status(media_id)["status"] == "ready"
+    assert reopened.get_thumbnail_path(media_id) == str(image_path)
+
+
+def test_concurrent_thumbnail_cache_setup(tmp_path):
+    db_path = str(tmp_path / "cache.db")
+    cache_dir = str(tmp_path / "thumbnails")
+    simultaneous = Barrier(2, timeout=5)
+
+    def initialize():
+        simultaneous.wait()
+        return ThumbnailStore(db_path, cache_dir)
+
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        first, second = [callers.submit(initialize) for _ in range(2)]
+        assert first.result(timeout=10).db_path == second.result(timeout=10).db_path
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+@pytest.mark.parametrize("scoped", [False, True])
+def test_prune_preserves_shared_image_until_last_reference_and_cancels_jobs(tmp_path, scoped):
     store=ThumbnailStore(str(tmp_path/'gc.db'),str(tmp_path/'thumbs'))
     first=store.register_bookmark('https://example.com/one','one')
     second=store.register_bookmark('https://example.com/two','two')
     image=tmp_path/'thumbs'/'shared.webp';image.write_bytes(b'image')
     store.record_thumbnail(first.media_id,str(image),provider='metadata',source_url=None,width=1,height=1)
     assert store.reuse_thumbnail(first.media_id,second.media_id)
-    assert store.prune_bookmarks({second.media_id})['deleted_media']==1
+    assert store.prune_bookmarks({second.media_id}, candidates={first.media_id} if scoped else None)['deleted_media']==1
     assert image.exists()
     with store.connect() as conn:
         assert conn.execute('SELECT count(*) FROM thumbnail_jobs WHERE media_id=?',(first.media_id,)).fetchone()[0]==0
-    assert store.prune_bookmarks(set())['deleted_files']==1
+    assert store.prune_bookmarks(set(), candidates={second.media_id} if scoped else None)['deleted_files']==1
     assert not image.exists()
 
 

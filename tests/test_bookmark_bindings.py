@@ -628,6 +628,146 @@ def test_mirror_dedup_then_url_change_preserves_surviving_row_and_user_metadata(
         assert conn.execute(text('SELECT count(*) FROM bookmark_url_history')).scalar()==1
 
 
+def test_mirror_replaying_same_snapshot_keeps_resource_revision(seeded, monkeypatch, tmp_path):
+    from src.flowinone.catalog.watch import CatalogSourceWatcher, _resource_signature
+    from src.flowinone.resource_library.jobs import JobQueue
+
+    seed = seeded(('https://example.com/article', 'https://example.com/article/'))
+    enable_mirror(seed, monkeypatch, tmp_path)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    watcher = CatalogSourceWatcher(
+        seed.db, signatures={'resources': lambda: _resource_signature(seed.db)}, debounce_seconds=0,
+    )
+    watcher.set_enabled(True)
+    original = watcher.process_once()['sources']['resources']
+    catalog = CatalogService(seed.db)
+    revision = catalog.catalog_revision()
+    with seed.db.engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT COUNT(DISTINCT resource_id) FROM chrome_bookmark_nodes").scalar_one() == 1
+        assert conn.exec_driver_sql("""
+            SELECT COUNT(DISTINCT json_extract(metadata_json, '$.thumbnail_ref'))
+            FROM catalog_origins WHERE source_kind='bookmarks' AND stale=0
+        """).scalar_one() == 2
+        media_id = conn.exec_driver_sql("SELECT thumbnail_media_id FROM resources").scalar_one()
+
+    replay = seed.sync.sync(('bookmarks',))['bookmarks']
+    assert replay['status'] == 'complete'
+    assert 'cache_cleanup' not in replay
+    assert catalog.catalog_revision() == revision
+    with seed.db.write_transaction() as conn:
+        conn.exec_driver_sql("""
+            UPDATE catalog_sync_state SET synced_at='2000-01-01T00:00:00+00:00' WHERE source_kind='bookmarks'
+        """)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['synced_at'] > '2000-01-01T00:00:00+00:00'
+    assert catalog.catalog_revision() == revision
+    assert watcher.process_once()['sources']['resources'] == original
+    assert JobQueue(seed.db).counts() == {}
+    with seed.db.engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT thumbnail_media_id FROM resources").scalar_one() == media_id
+
+    seed.payload['roots']['bookmark_bar']['children'][0]['name'] = 'Moved folder'
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert watcher.process_once()['sources']['resources']['state'] == 'queued'
+    assert JobQueue(seed.db).counts() == {'pending': 1}
+    with seed.db.engine.connect() as conn:
+        assert conn.exec_driver_sql("""
+            SELECT t.name FROM tags t JOIN resource_tags rt ON rt.tag_id=t.id
+            WHERE rt.source='chrome_folder'
+        """).scalars().all() == ['Moved folder']
+
+
+def test_mirror_updates_only_added_renamed_moved_and_removed_nodes(seeded, monkeypatch, tmp_path):
+    seed = seeded(tuple(f'https://example.com/{name}' for name in ('rename', 'move', 'remove', 'keep')))
+    store = enable_mirror(seed, monkeypatch, tmp_path)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    catalog = CatalogService(seed.db)
+    revision = catalog.catalog_revision()
+
+    def nodes():
+        with seed.db.engine.connect() as conn:
+            return {row['guid']: dict(row) for row in conn.exec_driver_sql(
+                "SELECT rowid, * FROM chrome_bookmark_nodes"
+            ).mappings()}
+
+    before = nodes()
+    rename, move, remove, keep = seed.nodes
+    rename['name'] = 'Renamed document'
+    added = {**remove, 'guid': str(uuid.uuid4()), 'url': 'https://example.com/added'}
+    # Chrome can reuse the numeric ID of the node removed in this same snapshot.
+    seed.nodes[:] = [rename, keep, added, {'type': 'folder', 'name': 'Destination',
+                                          'guid': str(uuid.uuid4()), 'children': [move]}]
+    write_nodes(seed)
+    sync = seed.sync.sync(('bookmarks',))['bookmarks']
+    assert sync['status'] == 'complete'
+    assert sync['new_bindings'] == sync['deleted_bindings'] == 1
+    after = nodes()
+    assert after[keep['guid']] == before[keep['guid']]
+    assert after[rename['guid']]['rowid'] == before[rename['guid']]['rowid']
+    assert after[rename['guid']]['title'] == 'Renamed document'
+    assert after[move['guid']]['rowid'] == before[move['guid']]['rowid']
+    assert after[move['guid']]['folder_path'].endswith(' / Destination')
+    assert after[added['guid']]['chrome_id'] == remove['id']
+    assert remove['guid'] not in after
+    assert catalog.catalog_revision() != revision
+
+    # A committed mirror can reuse its nodes even if cache maintenance needs
+    # to be retried after interruption or after replacing the thumbnail DB.
+    store.set_state('chrome_mirror_snapshot', '')
+    revision = catalog.catalog_revision()
+    assert 'cache_cleanup' in seed.sync.sync(('bookmarks',))['bookmarks']
+    assert catalog.catalog_revision() == revision
+    assert nodes() == after
+
+    # Chrome can update file metadata while leaving the projected nodes intact.
+    seed.payload['roots']['bookmark_bar']['date_modified'] = '13300000000001000'
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert catalog.catalog_revision() == revision
+    assert nodes() == after
+
+
+def test_mirror_scopes_deleted_alias_to_shared_resource_and_keeps_referenced_thumbnail(seeded, monkeypatch, tmp_path):
+    seed = seeded(('https://example.com/shared', 'https://example.com/shared/', 'https://example.com/unrelated'))
+    store = enable_mirror(seed, monkeypatch, tmp_path)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    removed, survivor, unrelated = seed.nodes
+    with seed.db.write_transaction() as conn:
+        route = conn.execute(text("""
+            SELECT json_extract(o.metadata_json, '$.thumbnail_ref')
+            FROM bookmark_bindings b JOIN catalog_origins o
+              ON o.source_kind='bookmarks' AND o.source_key='chrome-bookmark:' || b.id
+            WHERE b.guid=:guid
+        """), {'guid': removed['guid']}).scalar_one()
+        other_item = conn.execute(text("SELECT catalog_item_id FROM bookmark_bindings WHERE guid=:guid"),
+                                  {'guid': unrelated['guid']}).scalar_one()
+        conn.execute(text("UPDATE catalog_items SET thumbnail_ref=:route WHERE id=:id"),
+                     {'id': other_item, 'route': route})
+        conn.execute(text("UPDATE bookmark_bindings SET last_seen_at='sentinel' WHERE guid=:guid"),
+                     {'guid': unrelated['guid']})
+    registered = []
+    register = store.register_bookmark
+
+    def track(url, *args, **kwargs):
+        registered.append(url)
+        return register(url, *args, **kwargs)
+
+    monkeypatch.setattr(store, 'register_bookmark', track)
+    seed.nodes[:] = [survivor, unrelated]
+    write_nodes(seed)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
+    assert registered == [survivor['url']]
+    with seed.db.engine.connect() as conn:
+        assert conn.execute(text("SELECT resource_id FROM bookmark_bindings WHERE guid=:guid"),
+                            {'guid': survivor['guid']}).scalar_one() == seed.rid
+        assert conn.execute(text("SELECT last_seen_at FROM bookmark_bindings WHERE guid=:guid"),
+                            {'guid': unrelated['guid']}).scalar_one() == 'sentinel'
+        assert conn.execute(text("SELECT favorite FROM item_user_state WHERE catalog_item_id=:id"),
+                            {'id': seed.cid}).scalar_one() == 1
+    with store.connect() as conn:
+        assert conn.execute("SELECT 1 FROM media_items WHERE id=?", (route.split('/')[-2],)).fetchone()
+
+
 def test_source_archive_survives_mirror_folder_and_bound_url_changes_without_writing_chrome(seeded, monkeypatch, tmp_path):
     from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
     from src.flowinone.catalog.query import CatalogQuery
@@ -696,6 +836,11 @@ def test_mirror_collision_keeps_two_rows_without_merging(seeded,monkeypatch,tmp_
     enable_mirror(seed,monkeypatch,tmp_path)
     seed.nodes[0]['url']=seed.nodes[1]['url'];write_nodes(seed)
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status']=='complete'
+    catalog = CatalogService(seed.db)
+    revision = catalog.catalog_revision()
+    replay = seed.sync.sync(('bookmarks',))['bookmarks']
+    assert replay['identity_conflicts'] == 1
+    assert catalog.catalog_revision() == revision
     with seed.db.engine.connect() as conn:
         assert conn.execute(text('SELECT count(*) FROM catalog_items')).scalar()==2
         assert conn.execute(text('SELECT count(*) FROM resources')).scalar()==2
@@ -732,6 +877,127 @@ def test_mirror_auto_watcher_is_bookmark_only_and_queues_first_snapshot(seeded,m
     assert watcher.process_once()['enabled'] is False
 
 
+def test_mirror_watcher_only_queues_node_changes_and_reuses_file_observation(seeded, monkeypatch, tmp_path):
+    from src.flowinone.bookmarks import backfill
+    from src.flowinone.catalog import watch
+    from src.flowinone.resource_library.jobs import JobQueue
+    from src.flowinone.resource_library.worker import ResourceWorker
+
+    seed = seeded()
+    enable_mirror(seed, monkeypatch, tmp_path)
+    assert seed.sync.sync(("bookmarks",))["bookmarks"]["status"] == "complete"
+    monkeypatch.setattr(watch, "CHROME_BOOKMARK_PATH", str(seed.path))
+    reads = []
+    read_bookmarks = backfill.read_bookmarks
+
+    def counted(path):
+        reads.append(path)
+        return read_bookmarks(path)
+
+    monkeypatch.setattr(backfill, "read_bookmarks", counted)
+    watcher = watch.CatalogSourceWatcher(seed.db, debounce_seconds=0)
+    queue = JobQueue(seed.db)
+    worker = ResourceWorker(seed.db)
+    revision = CatalogService(seed.db).catalog_revision()
+    assert watcher.process_once()["sources"]["bookmarks"]["state"] == "watching"
+    assert queue.counts() == {}
+    assert reads == [seed.path]
+
+    seed.payload["checksum"] = "file metadata only"
+    write_nodes(seed)
+    assert watcher.process_once()["sources"]["bookmarks"]["state"] == "watching"
+    assert queue.counts() == {}
+    assert reads == [seed.path, seed.path]
+    assert CatalogService(seed.db).catalog_revision() == revision
+    watcher = watch.CatalogSourceWatcher(seed.db, debounce_seconds=0)
+    watcher.process_once()
+    assert reads == [seed.path, seed.path]
+
+    seed.path.write_text("{")
+    assert watcher.process_once()["sources"]["bookmarks"]["state"] == "error"
+    assert watcher.process_once()["sources"]["bookmarks"]["state"] == "error"
+    assert reads == [seed.path] * 3
+    write_nodes(seed)
+    assert watcher.process_once()["sources"]["bookmarks"]["state"] == "watching"
+    assert queue.counts() == {}
+
+    def sync(number):
+        write_nodes(seed)
+        assert watcher.process_once()["sources"]["bookmarks"]["state"] == "queued"
+        assert worker.run_until_idle() == 1
+        assert watcher.process_once()["sources"]["bookmarks"]["state"] == "complete"
+        assert queue.counts() == {"complete": number}
+
+    new = dict(seed.nodes[0], id="101", guid=str(uuid.uuid4()), url="https://example.com/added")
+    seed.nodes.append(new)
+    sync(1)
+    new["name"] = "Renamed bookmark"
+    sync(2)
+    seed.payload["roots"]["bookmark_bar"]["children"][0]["name"] = "Moved folder"
+    sync(3)
+    with seed.db.engine.connect() as conn:
+        assert conn.execute(text("""
+            SELECT title, folder_path FROM chrome_bookmark_nodes WHERE guid=:guid
+        """), {"guid": new["guid"]}).one() == ("Renamed bookmark", "Bookmarks Bar / Moved folder")
+    seed.nodes.remove(new)
+    sync(4)
+    with seed.db.engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM chrome_bookmark_nodes")).scalar_one() == 1
+
+
+def test_mirror_watcher_ignores_metadata_during_debounce_and_discards_reverted_edit(seeded, monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from src.flowinone.catalog import watch
+    from src.flowinone.resource_library.jobs import JobQueue
+
+    class Clock(datetime):
+        current = datetime(2026, 11, 24, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz)
+
+    seed = seeded()
+    enable_mirror(seed, monkeypatch, tmp_path)
+    assert seed.sync.sync(("bookmarks",))["bookmarks"]["status"] == "complete"
+    monkeypatch.setattr(watch, "CHROME_BOOKMARK_PATH", str(seed.path))
+    monkeypatch.setattr(watch, "datetime", Clock)
+    watcher = watch.CatalogSourceWatcher(seed.db, debounce_seconds=8)
+    queue = JobQueue(seed.db)
+    watcher.process_once()
+    original = seed.nodes[0]["name"]
+
+    seed.nodes[0]["name"] = "Changed temporarily"
+    write_nodes(seed)
+    first = watcher.process_once()["sources"]["bookmarks"]
+    assert first["state"] == "changed"
+
+    Clock.current += timedelta(seconds=4)
+    seed.nodes[0]["name"] = original
+    write_nodes(seed)
+    assert watcher.process_once()["sources"]["bookmarks"]["state"] == "watching"
+    assert queue.counts() == {}
+
+    seed.nodes[0]["name"] = "Changed for good"
+    write_nodes(seed)
+    first = watcher.process_once()["sources"]["bookmarks"]
+    Clock.current += timedelta(seconds=5)
+    seed.payload["checksum"] = "metadata during debounce"
+    write_nodes(seed)
+    reobserved = watcher.process_once()["sources"]["bookmarks"]
+    assert reobserved["changed_at"] == first["changed_at"]
+    assert reobserved["signature"] == first["signature"]
+    Clock.current += timedelta(seconds=3)
+    queued = watcher.process_once()["sources"]["bookmarks"]
+    assert queued["state"] == "queued"
+
+    seed.payload["checksum"] = "metadata while queued"
+    write_nodes(seed)
+    assert watcher.process_once()["sources"]["bookmarks"]["job_id"] == queued["job_id"]
+    assert queue.counts() == {"pending": 1}
+
+
 def test_mirror_independent_resource_origin_blocks_url_reassignment(seeded,monkeypatch,tmp_path):
     seed=seeded();enable_mirror(seed,monkeypatch,tmp_path)
     seed.service.create_url('https://example.com/old',enqueue=False)
@@ -743,12 +1009,21 @@ def test_mirror_independent_resource_origin_blocks_url_reassignment(seeded,monke
 
 
 def test_mirror_deleted_resource_reclaims_owned_files_but_preserves_shared_paths(seeded,monkeypatch,tmp_path):
-    seed=seeded();enable_mirror(seed,monkeypatch,tmp_path)
+    seed=seeded(('https://example.com/drop', 'https://example.com/keep'))
+    enable_mirror(seed,monkeypatch,tmp_path)
+    assert seed.sync.sync(('bookmarks',))['bookmarks']['status']=='complete'
     own=tmp_path/'content'/'text'/seed.rid/'old.txt';own.parent.mkdir(parents=True);own.write_text('owned')
+    shared=own.with_name('shared.txt');shared.write_text('shared')
+    orphan=own.parent.with_name('f'*32)/'unrelated.txt';orphan.parent.mkdir();orphan.write_text('unrelated')
     external=tmp_path/'external.txt';external.write_text('external')
-    seed.nodes.clear();write_nodes(seed)
+    with seed.db.write_transaction() as conn:
+        conn.execute(text("UPDATE resources SET thumbnail_path=:path WHERE canonical_url='https://example.com/keep'"),
+                     {'path':str(shared)})
+    seed.nodes.pop(0);write_nodes(seed)
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status']=='complete'
     assert not own.exists()
+    assert shared.exists()
+    assert orphan.exists()
     assert external.exists()
 
 
@@ -854,13 +1129,16 @@ def test_mirror_bulk_fts_refresh_preserves_content_with_rowid_lookups(seeded, mo
     finally:
         event.remove(seed.db.engine, 'before_cursor_execute', capture)
     catalog_reads = [sql for sql in statements if sql.startswith('SELECT') and 'catalog_fts' in sql]
-    assert len(catalog_reads) == 12
+    assert len(catalog_reads) == 1
     assert all('doc.rowid = ref.fts_rowid' in sql for sql in catalog_reads)
-    assert sum(sql.startswith('SELECT rowid,resource_id,title FROM resource_fts') for sql in statements) == 1
+    assert not any(sql.startswith('SELECT rowid,resource_id,title FROM resource_fts') for sql in statements)
     assert not any('FROM catalog_fts WHERE catalog_item_id=' in sql for sql in statements)
-    assert not any(sql.startswith('UPDATE resource_fts') and 'WHERE resource_id=' in sql for sql in statements)
+    resource_updates = [sql for sql in statements if sql.startswith('UPDATE resource_fts SET')]
+    assert len(resource_updates) == 1
+    assert 'WHERE rowid = (' in resource_updates[0] and 'FROM resource_fts_rowids' in resource_updates[0]
     with seed.db.engine.connect() as conn:
         assert conn.execute(text("SELECT catalog_item_id FROM catalog_fts WHERE catalog_fts MATCH 'Renamed'")).scalar_one() == seed.cid
+        assert conn.execute(text("SELECT resource_id FROM resource_fts WHERE resource_fts MATCH 'Renamed'")).scalar_one() == seed.rid
         assert conn.execute(text('SELECT extracted_text FROM catalog_fts WHERE catalog_item_id=:id'), {'id':seed.cid}).scalar_one() == 'Retained article text'
         assert conn.execute(text('SELECT extracted_text FROM resource_fts WHERE resource_id=:id'), {'id':seed.rid}).scalar_one() == 'Retained resource text'
         assert conn.execute(text('SELECT count(*) FROM catalog_fts')).scalar_one() == 20_012
@@ -900,16 +1178,9 @@ def test_mirror_source_change_rolls_back_bulk_fts_updates_and_deletions(seeded, 
     seed.nodes[0]['name'] = 'Replacement title'
     seed.nodes.pop()
     write_nodes(seed)
-    original_read = backfill.read_bookmarks
-    reads = []
-
-    def changing_snapshot(path):
-        records, sha = original_read(path)
-        reads.append(sha)
-        return records, sha if len(reads) == 1 else 'changed-during-sync'
-
-    monkeypatch.setattr(backfill, 'read_bookmarks', changing_snapshot)
-    result = seed.sync.sync(('bookmarks',))['bookmarks']
+    with monkeypatch.context() as changed:
+        changed.setattr(backfill, 'bookmark_file_sha', lambda _path: 'changed-during-sync')
+        result = seed.sync.sync(('bookmarks',))['bookmarks']
     assert result['status'] == 'failed'
     assert 'snapshot changed' in result['error']
     with seed.db.engine.connect() as conn:
@@ -917,7 +1188,6 @@ def test_mirror_source_change_rolls_back_bulk_fts_updates_and_deletions(seeded, 
         assert conn.execute(text('SELECT count(*) FROM resources')).scalar_one() == 2
         assert conn.execute(text('SELECT title,description,tags,extracted_text FROM catalog_fts WHERE catalog_item_id=:id'), {'id':seed.cid}).one() == before
     # A fresh transaction must load fresh rowids after the rollback.
-    monkeypatch.setattr(backfill, 'read_bookmarks', original_read)
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
     with seed.db.engine.connect() as conn:
         assert conn.execute(text('SELECT count(*) FROM bookmark_bindings')).scalar_one() == 1

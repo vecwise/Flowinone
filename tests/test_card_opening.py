@@ -171,7 +171,7 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             page.locator('[data-navigator-item] h3 a').first.click()
             page.wait_for_load_state('networkidle')
             assert '/EAGLE_video/' in page.url
-            assert page.locator('.media-reading-stage video[controls]').is_visible()
+            assert page.get_by_role('group', name='影片播放器').get_by_role('button', name='播放', exact=True).is_visible()
             assert not page.locator('video[autoplay]').count()
             page.locator('.media-reading-stage video').evaluate('(video) => video.play()')
             page.wait_for_function('document.querySelector("video").currentTime > 0')

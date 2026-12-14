@@ -112,12 +112,12 @@ def _eagle_signature() -> str | None:
     return f"{identity}:{version}" if identity and version else None
 
 
-def _resource_signature(database: ResourceDatabase) -> str | None:
+def _resource_signature(database: ResourceDatabase) -> str:
     with database.engine.connect() as conn:
-        row = conn.execute(
-            text("SELECT COUNT(*) AS count, MAX(updated_at) AS updated_at FROM resources")
-        ).mappings().one()
-    return f"{int(row['count'] or 0)}:{row['updated_at'] or ''}"
+        generation, revision = conn.exec_driver_sql(
+            "SELECT generation, revision FROM resource_change_state WHERE id=1"
+        ).one()
+    return f"resources-revision:{generation}:{revision}"
 
 
 class CatalogSourceWatcher:
@@ -155,12 +155,13 @@ class CatalogSourceWatcher:
         self.stop_event = stop_event or Event()
         self._local_events = local_events
         self._local_due = float("inf")
+        self._chrome_bookmarks = Path(CHROME_BOOKMARK_PATH) if signatures is None else None
         if signatures is None:
             if sys.platform == "darwin" and self._local_events is None:
                 self._local_events = MacLocalEvents(DB_route_external, self.database.path)
             signatures = {
                 "eagle": _eagle_signature,
-                "bookmarks": lambda: _file_signature(Path(CHROME_BOOKMARK_PATH)),
+                "bookmarks": lambda: _file_signature(self._chrome_bookmarks),
                 "resources": lambda: _resource_signature(self.database),
             }
             if self._local_events is None:
@@ -276,6 +277,85 @@ class CatalogSourceWatcher:
     def process_once(self, *, local_only: bool = False) -> dict[str, Any]:
         return self.status(self._observe(local_only=local_only))
 
+    def _observe_chrome_nodes(self, previous, file_signature):
+        """Keep file observation, bookmark content and job identity separate."""
+        last_file = previous.get("file_signature")
+        if last_file == file_signature or (
+            last_file is None and previous.get("signature") == file_signature
+            and previous.get("state") != "changed"
+        ):
+            if last_file and previous.get("state") == "unavailable":
+                if previous.get("error"):
+                    previous["state"] = "error"
+                elif previous.get("job_id"):
+                    previous["state"] = "queued"
+                elif previous.get("changed_at"):
+                    previous["state"] = "changed"
+            return previous["signature"], previous, {}
+
+        from src.flowinone.bookmarks.backfill import read_bookmarks
+        from src.flowinone.bookmarks.mirror import mirror_source, validate_mirror_identities
+        from src.flowinone.bookmarks.node_fingerprint import record_snapshot_fields, snapshot_fingerprint
+
+        path = self._chrome_bookmarks
+        with self.database.engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN")
+            source = mirror_source(conn, str(path))
+            if source is None or not source["last_synced_at"]:
+                return file_signature, previous, {}
+            # Let an in-flight sync publish its projection before testing
+            # whether the latest file is a no-op against that projection.
+            running = conn.exec_driver_sql("""
+                SELECT 1 FROM processing_jobs
+                WHERE job_type='catalog_sync' AND status='running'
+                AND EXISTS (SELECT 1 FROM json_each(payload_json, '$.sources') WHERE value='bookmarks')
+                LIMIT 1
+            """).scalar()
+            if running:
+                return None
+            try:
+                records, raw_hash = read_bookmarks(path)
+                validate_mirror_identities(records)
+            except ValueError as exc:
+                if _file_signature(path) != file_signature:
+                    return None
+                signature = previous.get("signature") or file_signature
+                return signature, {**previous, "signature": signature, "state": "error",
+                                   "error": str(exc)[:300]}, {"file_signature": file_signature}
+            if _file_signature(path) != file_signature:
+                return None
+            nodes = {record["guid"]: snapshot_fingerprint(record_snapshot_fields(record)) for record in records}
+            matches_index = raw_hash == source["last_snapshot_sha256"] or nodes == dict(conn.execute(text("""
+                SELECT guid, snapshot_fingerprint FROM chrome_bookmark_nodes WHERE source_id=:source
+            """), {"source": source["id"]}).all())
+
+        digest = hashlib.sha256()
+        for guid, fingerprint in sorted(nodes.items()):
+            digest.update(guid.encode("utf-8"))
+            digest.update(fingerprint)
+        node_signature = digest.hexdigest()
+        tokens = {"file_signature": file_signature, "node_signature": node_signature}
+        if matches_index:
+            if not previous.get("signature") or previous.get("state") in {"changed", "error", "unavailable"}:
+                previous = {"signature": file_signature, "state": "watching"}
+            return previous["signature"], previous, tokens
+
+        if previous.get("state") in {"error", "unavailable"}:
+            previous.pop("error", None)
+            if previous.get("job_id"):
+                previous["state"] = "queued"
+            else:
+                previous["state"] = "changed" if previous.get("changed_at") else "watching"
+        if previous.get("node_signature") == node_signature:
+            job = self.queue.get(previous["job_id"]) if previous.get("job_id") else None
+            if previous.get("state") != "queued" or (job and job["status"] in {"pending", "running", "retry"}):
+                return previous["signature"], previous, tokens
+        if not previous.get("signature"):
+            previous = {"signature": "indexed-chrome-mirror", "state": "watching"}
+        # A genuine edit can restore an older snapshot whose job already ran.
+        signature = hash_text(f"{previous['signature']}:{file_signature}:{node_signature}")
+        return signature, previous, tokens
+
     def _observe(self, *, local_only: bool) -> dict[str, Any]:
         """Observe settled Local events independently of the periodic fingerprints."""
         state = self._state()
@@ -298,6 +378,7 @@ class CatalogSourceWatcher:
                 continue
             observed_sources.append(source)
             previous = dict(sources.get(source) or {})
+            bookmark_tokens = {}
             is_event_source = source == "local" and local_events is not None
             if source == 'eagle':
                 from .eagle_library import EagleLibraryService
@@ -316,6 +397,12 @@ class CatalogSourceWatcher:
                     signature = local_events.signature(prior_signature, check_root=not local_only)
                 else:
                     signature = self.signatures[source]()
+                    if source == "bookmarks" and self._chrome_bookmarks is not None and signature is not None:
+                        observation = self._observe_chrome_nodes(previous, signature)
+                        if observation is None:
+                            observed_sources.pop()
+                            continue
+                        signature, previous, bookmark_tokens = observation
             except Exception as exc:  # pragma: no cover - provider boundary
                 if is_event_source:
                     local_events.close()
@@ -340,6 +427,7 @@ class CatalogSourceWatcher:
                 sources[source] = {
                     "signature": signature,
                     "state": "watching",
+                    **bookmark_tokens,
                 }
                 if source=='bookmarks' and state.get('_auto_mirror'):
                     job = self._queue_source(source,signature)
@@ -370,7 +458,7 @@ class CatalogSourceWatcher:
                     )
                 elif is_event_source:
                     self._local_due = time.monotonic() + remaining
-            sources[source] = previous
+            sources[source] = {**previous, **bookmark_tokens}
         checkpoint_due = not local_only and (
             self._seconds_since(state.get("last_checked_at"), now) >= OBSERVATION_CHECKPOINT_SECONDS
         )
@@ -393,6 +481,8 @@ class CatalogSourceWatcher:
         for source in CATALOG_SOURCE_WATCH_SOURCES:
             source_state = dict((state.get("sources") or {}).get(source) or {})
             source_state.pop("local_delta", None)
+            source_state.pop("file_signature", None)
+            source_state.pop("node_signature", None)
             job_id = source_state.get("job_id")
             if job_id and source_state.get("state") not in {"unavailable", "error"}:
                 job = self.queue.get(str(job_id))

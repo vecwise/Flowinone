@@ -20,6 +20,7 @@ from src.flowinone.web.browse_sources import apply_source_preference, source_pre
 from src.flowinone.web.schemas import (
     CatalogEventRequest, CatalogFacetsOutput, CatalogItemOutput, CatalogItemsOutput,
     CatalogListOutput, CatalogListQuery, CatalogSessionOutput, CatalogSessionRequest,
+    CatalogSearchSuggestionsQuery, CatalogSearchSuggestionsOutput,
     CatalogSessionsOutput, SavedCatalogSearchDeleteOutput, SavedCatalogSearchesOutput,
     SavedCatalogSearchOutput, SavedCatalogSearchRequest, SavedSearchLimitQuery,
     CatalogSyncOutput, CatalogSyncJobEnvelope, CatalogSyncRequest, CatalogSyncStatusOutput,
@@ -168,13 +169,27 @@ def image_sequence():
         return api_error(str(exc), 400)
 
 
+@bp.get('/api/catalog/search-suggestions')
+def api_search_suggestions():
+    from .search_suggestions import suggestions
+
+    params = parse_query(CatalogSearchSuggestionsQuery, list_fields=('source', 'tags', 'attribute'))
+    try:
+        query = _catalog_query_from_params(params)
+        values = suggestions(CatalogService(_database()), query, params.field, params.prefix)
+        return validated_json({'suggestions': values}, CatalogSearchSuggestionsOutput)
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+
+
 @bp.get("/api/catalog/items/<item_id>")
 def api_item(item_id: str):
     try:
         service = CatalogService(_database())
         item = service.get(item_id)
         context = _preview_query()
-        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive, mode=context.mode, channel=context.channel,
+        visibility = CatalogQuery.create(sources=context.sources, archive=context.archive, mode=context.mode,
+                                         channel=context.channel, media=context.media,
                                          album_reading=context.album_reading, target=context.target if context.album_reading else '')
         if item_id not in service.matching_ids(visibility, [item_id]):
             return api_error("Catalog item is outside selected sources", 404)
@@ -183,7 +198,7 @@ def api_item(item_id: str):
             item_id, sources=context.sources, eagle_allowed=service._eagle_allowed(), context=context,
         )
         if visible and visible[0]["item_type"] == "video" and visible[0].get("launch_source") in {"local", "eagle"}:
-            visible[0]["playback_uri"] = url_for("catalog.catalog_video_playback", item_id=item_id, source=visible[0]["launch_source"])
+            visible[0]["playback_uri"] = visible[0]["media_uri"]
         return validated_json(
             visible[0] if visible else item, CatalogItemOutput
         )
@@ -216,9 +231,12 @@ def _catalog_media_content(item_id: str, kind: str):
         abort(404)
     if item["item_type"] != kind:
         abort(404)
-    from src.flowinone.web.browse_modes import current_mode
     from .modes import ModeService
-    if item_id not in ModeService(_database()).matching_ids([item_id], current_mode()):
+    try:
+        mode = _preview_query().mode
+    except ValueError:
+        abort(404)
+    if item_id not in ModeService(_database()).matching_ids([item_id], mode):
         abort(404)
     origin = service.get_origin(item_id, source)
     if not origin:
@@ -323,15 +341,17 @@ def _preview_query() -> CatalogQuery:
 
 @bp.get("/api/catalog/items/<item_id>/similar-images")
 def api_similar_images(item_id: str):
-    query = parse_query(SimilarImageQuery)
+    query = parse_query(SimilarImageQuery, list_fields=('source',))
     service = CatalogService(_database())
     try:
+        context = _preview_query()
         payload = CatalogSimilarityService(_database()).similar_images(
             item_id, limit=query.limit, max_distance=query.max_distance
         )
     except LookupError:
         return api_error("Catalog item not found", 404)
-    context = apply_source_preference(CatalogQuery.create(scope="all", sources=CATALOG_SOURCES))
+    except ValueError as exc:
+        return api_error(str(exc), 400)
     if source_preference() or context.mode:
         matching = service.matching_ids(context, [item["id"] for item in payload["items"]])
         payload["items"] = [item for item in payload["items"] if item["id"] in matching]
@@ -340,6 +360,10 @@ def api_similar_images(item_id: str):
         payload,
         context,
     )
+    if context.channel:
+        from src.flowinone.web.detail_recommendations import with_browse_return
+        for item in payload['items']:
+            item['launch_uri'] = with_browse_return(item['launch_uri'] or '#')
     return validated_json(payload, SimilarImagesOutput)
 
 

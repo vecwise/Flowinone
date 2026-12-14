@@ -28,17 +28,26 @@ def _rows(conn, sql: str) -> list[dict]:
 
 def read_bookmarks(path: Path) -> tuple[list[dict], str]:
     path = path.expanduser().resolve(strict=True)
-    before = path.stat()
-    raw = path.read_bytes()
-    after = path.stat()
-    if (before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_ino, after.st_mtime_ns, after.st_size):
-        raise ValueError("Bookmark file changed while reading; regenerate the preview")
+    raw = _read_bookmark_bytes(path)
     payload = json.loads(raw)
     validate_chrome_tree(payload)
     records = [record_dict(record) for record in iter_chrome_json_bookmarks(payload)]
     for record in records:
         record["source_path"] = str(path)
     return records, hashlib.sha256(raw).hexdigest()
+
+
+def bookmark_file_sha(path: Path) -> str:
+    return hashlib.sha256(_read_bookmark_bytes(path.expanduser().resolve(strict=True))).hexdigest()
+
+
+def _read_bookmark_bytes(path: Path) -> bytes:
+    before = path.stat()
+    raw = path.read_bytes()
+    after = path.stat()
+    if (before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_ino, after.st_mtime_ns, after.st_size):
+        raise ValueError("Bookmark file changed while reading; regenerate the preview")
+    return raw
 
 
 def validate_chrome_tree(payload: dict) -> None:

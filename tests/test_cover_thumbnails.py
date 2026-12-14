@@ -180,10 +180,35 @@ def test_search_and_source_grid_request_existing_thumbnails(covers, source, grid
     thumbnail.unlink()
     for card in cards:
         response = client.get(card.select_one(".gallery-card-media img")["src"])
-        indexed_local = source == "local" and card is cards[0]
-        assert response.mimetype == ("image/svg+xml" if indexed_local else "image/jpeg")
-        if not indexed_local:
-            assert response.data == original.read_bytes()
+        assert response.mimetype == "image/svg+xml"
+
+
+def test_gallery_missing_cover_is_generated_by_worker(covers, monkeypatch, tmp_path):
+    from src.flowinone.resource_library.jobs import JobQueue
+    from src.flowinone.resource_library.worker import ResourceWorker
+
+    app, (original, thumbnail), _ = covers
+    thumbnail.unlink()
+    monkeypatch.setenv('FLOWINONE_DATA_DIR', str(tmp_path / 'data'))
+    client = app.test_client()
+    url = _build_thumbnail_route(original, fallback_to_original=False)
+    for _ in range(2):
+        response = client.get(url)
+        assert response.mimetype == 'image/svg+xml'
+        assert response.cache_control.max_age == 0
+    db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
+    queue = JobQueue(db)
+    assert len(queue.list_active('catalog_image_thumbnail')) == 1
+    assert ResourceWorker(db).run_until_idle() == 1
+    response = client.get(url)
+    assert response.mimetype == 'image/webp'
+    assert len(response.data) < original.stat().st_size
+    assert not queue.list_active('catalog_image_thumbnail')
+
+    Image.new('RGB', (900, 1600), 'red').save(original)
+    assert client.get(url).mimetype == 'image/svg+xml'
+    assert ResourceWorker(db).run_until_idle() == 1
+    assert client.get(url).mimetype == 'image/webp'
 
 
 def test_cover_route_uses_video_poster_and_ignores_out_of_root_symlinks(covers, tmp_path):

@@ -111,7 +111,7 @@ def test_database_backup_is_consistent_before_manual_upgrade(tmp_path):
     with sqlite3.connect(backup) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert connection.execute(
-            "SELECT component FROM runtime_state"
+            "SELECT component FROM runtime_state WHERE component='test'"
         ).fetchone() == ("test",)
 
 

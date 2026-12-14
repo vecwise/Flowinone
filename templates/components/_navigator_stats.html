@@ -1,0 +1,13 @@
+<div data-browse-fragment="navigator-stats" data-fragment-scope="{{ query.signature() }}">
+<div data-fragment-part="total">
+  {% set unit = '本圖集' if query.channel == 'album' and not query.album_reading else '個項目' %}
+  {{ '{:,}'.format(total) if collection else total }} {{ unit }}
+</div>
+<div data-fragment-part="topics">{% include 'components/_catalog_topic_list.html' %}</div>
+<div data-fragment-part="topic-cards">{% include 'components/_catalog_topic_cards.html' %}</div>
+<div data-fragment-part="explore">
+  {% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}
+</div>
+<select data-fragment-part="item-types">{% include 'components/_catalog_type_options.html' %}</select>
+<div data-fragment-part="source-status">{% include 'components/_catalog_source_status.html' %}</div>
+</div>

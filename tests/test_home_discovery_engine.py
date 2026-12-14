@@ -64,6 +64,35 @@ def test_works_are_filtered_before_counts_paging_and_types(discovery_library):
     assert catalog.list(CatalogQuery.create(mode='h',sources=['local'],presentation='works'))['total_estimate']==6
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+def test_recency_fragments_keep_works_order_across_tied_dates(discovery_library, reverse):
+    _, _, db, ids = discovery_library
+    catalog = CatalogService(db)
+    date = '2026-11-06'
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_items SET captured_at=:date, indexed_at=:date"), {'date': date})
+        conn.execute(text("UPDATE catalog_items SET captured_at=NULL WHERE id=:id"), {'id': ids['eagle-1']})
+        conn.execute(text("UPDATE catalog_items SET captured_at='2026-11-07' WHERE id=:id"), {'id': ids['eagle-2']})
+    catalog.record_event(ids['eagle-0'], 'hide')
+
+    tied = sorted(ids[key] for key in ('eagle-1', 'eagle-3', 'eagle-4', 'eagle-5',
+                                       'page-0', 'page-1', 'page-2', 'page-3'))
+    expected = [ids['eagle-2'], *tied]
+    if reverse:
+        expected.reverse()
+    query = CatalogQuery.create(mode='h', sources=['eagle'], presentation='works', limit=2, reverse=reverse)
+
+    actual = []
+    while True:
+        result = catalog.list(query, include_facets=False, include_total=False)
+        actual.extend(item['id'] for item in result['items'])
+        if not result['next_cursor']:
+            break
+        assert len(actual) < len(expected)
+        query = replace(query, cursor=result['next_cursor'])
+    assert actual == expected
+
+
 def test_candidates_can_open_and_keep_live_scopes(discovery_library):
     app,client,db,ids = discovery_library
     service = CollectionCandidateService(db)

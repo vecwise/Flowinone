@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .canonical import classify_resource, hash_text, normalize_tag, resource_identity
 from .database import ResourceDatabase
+from .fts import ResourceSearchIndex
 from .importers import BookmarkRecord
 from .models import (
     ProcessingJob,
@@ -176,30 +177,14 @@ class ResourceRepository:
     @staticmethod
     def _sync_fts(session: Session, resource: Resource, extracted_text: str = "") -> None:
         session.flush()
-        session.execute(
-            text("DELETE FROM resource_fts WHERE resource_id=:resource_id"),
-            {"resource_id": resource.id},
-        )
-        session.execute(
-            text(
-                """
-                INSERT INTO resource_fts (
-                    resource_id, title, summary_one_line, summary_short,
-                    why_this_matters, extracted_text
-                ) VALUES (
-                    :resource_id, :title, :summary_one_line, :summary_short,
-                    :why_this_matters, :extracted_text
-                )
-                """
-            ),
-            {
-                "resource_id": resource.id,
-                "title": resource.title or "",
-                "summary_one_line": resource.summary_one_line or "",
-                "summary_short": resource.summary_short or "",
-                "why_this_matters": resource.why_this_matters or "",
-                "extracted_text": extracted_text or "",
-            },
+        index = ResourceSearchIndex(session.connection())
+        index.delete(resource.id)
+        index.insert(
+            resource.id, title=resource.title or "",
+            summary_one_line=resource.summary_one_line or "",
+            summary_short=resource.summary_short or "",
+            why_this_matters=resource.why_this_matters or "",
+            extracted_text=extracted_text or "",
         )
 
     @staticmethod
@@ -469,10 +454,7 @@ class ResourceRepository:
             result = session.execute(delete(Resource).where(Resource.id == resource_id))
             if not result.rowcount:
                 raise ResourceNotFound(resource_id)
-            session.execute(
-                text("DELETE FROM resource_fts WHERE resource_id=:resource_id"),
-                {"resource_id": resource_id},
-            )
+            ResourceSearchIndex(session.connection()).delete(resource_id)
 
     def stats(self) -> dict:
         with self.database.session(write=False) as session:

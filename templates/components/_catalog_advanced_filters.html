@@ -1,11 +1,18 @@
     {% set filter_form = 'navigator-query' %}
-    <details class="navigator-advanced{% if collection %} compact-menu{% endif %}">
-      <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}{% if not collection and source_summary != '全部來源' %}<small>{{ source_summary }}</small>{% endif %}</summary>
+    <details class="navigator-advanced compact-menu">
+      <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}</summary>
       <div class="compact-menu-panel catalog-filter-panel">
       <details class="catalog-source-picker">
         <summary>來源：{{ source_summary }} <small>記住並套用至後續瀏覽</small></summary>
         {% include 'components/_browse_sources.html' %}
       </details>
+      {% if video_duration_presets %}
+      <nav class="video-duration-filters" aria-label="影片片長">
+        {% for preset in video_duration_presets %}
+        <a href="{{ preset.url }}"{% if preset.active %} aria-current="true"{% endif %}>{{ preset.label }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
       <div class="navigator-advanced-grid">
         {% for field in classification_fields %}{% if field.key == 'country' %}
           {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form=filter_form %}{% include 'components/_country_filter.html' %}{% endwith %}
@@ -13,11 +20,8 @@
         <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="{{ filter_form }}" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
         <div class="gallery-select-field">
           <label for="navigator-type">精確類型</label>
-          <select form="{{ filter_form }}" id="navigator-type" name="type">
-            <option value="">全部類型</option>
-            {% for item_type, count in payload.facets.types.items() if item_type != 'bookmark' %}
-            <option value="{{ item_type }}" {% if query.item_type == item_type %}selected{% endif %}>{{ item_type_labels.get(item_type, item_type) }} ({{ count }})</option>
-            {% endfor %}
+          <select form="{{ filter_form }}" id="navigator-type" name="type" data-fragment-part="item-types">
+            {% include 'components/_catalog_type_options.html' %}
           </select>
         </div>
         {% if query.scope == 'gallery' %}<p class="navigator-scope-note">目前連結只包含本機、Eagle 與書籤。<a href="{{ all_sources_url }}">包含所有收藏</a></p>{% endif %}
@@ -56,8 +60,6 @@
           </section>
         </div>
       </details>
-      {% if bookmark_source_health or (not eagle_available and 'eagle' in query.sources) %}
-      <details class="browse-source-status"><summary>來源狀態{% if (bookmark_source_health and bookmark_source_health.state != 'current') or (not eagle_available and 'eagle' in query.sources) %}<span>需檢查</span>{% endif %}</summary>{% include 'components/_source_health.html' %}</details>
-      {% endif %}
+      <div data-fragment-part="source-status">{% include 'components/_catalog_source_status.html' %}</div>
       </div>
     </details>

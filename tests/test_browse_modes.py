@@ -221,7 +221,7 @@ def test_bookmark_sync_persists_hin_mode_and_moves_shared_items(mode_library, mo
 def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_library):
     _app, client, _db, _ids = mode_library
     client.set_cookie('flowinone_browse_sources', 'local,bookmarks')
-    home = page(client, '/collections/career/')
+    home = page(client, '/home/')
     csrf = home.select_one('#browse-mode-form input[name=csrf_token]')['value']
     assert client.post('/browse-mode/', data={'mode': 'h'}).status_code == 403
     response = client.post('/browse-mode/', data={
@@ -232,7 +232,7 @@ def test_mode_switch_clears_incompatible_collection_and_preserves_sources(mode_l
     params = parse_qs(urlsplit(response.location).query)
     assert params['mode'] == ['h'] and params['source'] == ['local', 'bookmarks']
     assert not {'target', 'cursor', 'context', 'media'} & params.keys()
-    assert page(client, response.location).select_one('#browse-mode option[selected]')['value'] == 'h'
+    assert page(client, response.location).body['data-browse-mode'] == 'h'
     assert page(client, '/home/').select_one('h1').text.startswith('H')
 
 
@@ -324,13 +324,14 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
                 page.goto(base + '/home/' + mode + '/?ui=' + ui, wait_until='networkidle')
                 assert page.locator('h1').inner_text().startswith(label)
                 assert urlsplit(page.url).path == '/home/'
-                assert page.locator('#browse-mode').input_value() == mode
+                assert page.locator('.home-search-controls #browse-mode').input_value() == mode
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 if capture:
                     page.screenshot(path=str(capture / f'home-{mode}-{ui}-{width}.png'), full_page=True)
                 page.locator('[data-collection$="-all"]').click()
                 page.wait_for_load_state('networkidle')
-                assert page.locator('#browse-mode').input_value() == mode
+                assert page.locator('body').get_attribute('data-browse-mode') == mode
+                assert page.locator('#browse-mode').count() == 0
                 assert {node for node in page.locator('[data-navigator-item]').evaluate_all('(nodes)=>nodes.map(n=>n.dataset.navigatorItem)')} == ids_for(ids, mode)
                 page.locator('#navigator-q').fill('Resume')
                 page.locator('#navigator-q').press('Enter')
@@ -344,13 +345,13 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
                 if capture:
                     page.screenshot(path=str(capture / f'search-{mode}-{ui}-{width}.png'), full_page=True)
                 page.reload(wait_until='networkidle')
-                assert page.locator('#browse-mode').input_value() == mode
+                assert page.locator('body').get_attribute('data-browse-mode') == mode
             # A second tab sees the same remembered selection and old pages update on focus.
             second = context.new_page()
             second.goto(base + '/home/music/?ui=' + ui, wait_until='networkidle')
             page.bring_to_front()
             page.wait_for_function('document.body.dataset.browseMode === "music"')
-            assert page.locator('#browse-mode').input_value() == 'music'
+            assert page.locator('.home-search-controls #browse-mode').input_value() == 'music'
             with page.expect_navigation(wait_until='networkidle'):
                 page.locator('#browse-mode').select_option('h')
             assert page.locator('#browse-mode').input_value() == 'h'

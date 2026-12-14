@@ -14,9 +14,9 @@ from src.flowinone.config import CHROME_BOOKMARK_PATH
 from src.flowinone.catalog.browse import CatalogService
 
 from . import api as _api  # Register JSON routes on the shared Blueprint.
+from .ai import OpenAICompatibleClient
 from .canonical import ensure_within
 from .commands import register_resource_commands
-from .enrichment import EnrichmentService
 from .http import bp, _database, _form_error, _list_params, _service, decorate_resource, import_uploaded_bookmarks
 from .repository import ResourceNotFound
 from .settings import get_resource_settings
@@ -212,7 +212,7 @@ def resource_detail(resource_id: str):
         resource=resource,
         content_versions=content_versions,
         jobs=service.jobs.list_for_resource(resource_id),
-        ai_available=EnrichmentService(_database()).ai.available,
+        ai_available=OpenAICompatibleClient().available,
         resource_type_labels=RESOURCE_TYPE_LABELS,
         notice=request.args.get("notice"),
         error=request.args.get("error"),

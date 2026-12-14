@@ -1,0 +1,10 @@
+{% macro input_attributes(list_id) -%}
+role="combobox" aria-autocomplete="list" aria-controls="{{ list_id }}" aria-expanded="false"
+data-search-suggestions="{{ url_for('catalog.api_search_suggestions') }}"
+{%- endmacro %}
+{% macro panel(list_id) -%}
+<div class="search-suggestion-panel" hidden>
+  <ul id="{{ list_id }}" role="listbox" aria-label="搜尋候選" hidden></ul>
+  <p class="search-suggestion-status" role="status"></p>
+</div>
+{%- endmacro %}

@@ -125,18 +125,29 @@ class PersonService:
         return result
 
     def rename(self, person_id: str, display_name: str) -> dict[str, Any]:
+        from .video_cast import cast_name, queue_cast_export
+
         name = display_name.strip()
         if not name:
             raise ValueError("人物名稱不可空白")
-        with self.database.write_transaction() as conn:
-            result = conn.execute(text("UPDATE people SET display_name=:name,status='named',updated_at=:now WHERE id=:id"), {"id": person_id, "name": name, "now": utc_now_text()})
+        name = cast_name(name)
+        with self.database.session() as session:
+            result = session.execute(text("UPDATE people SET display_name=:name,status='named',updated_at=:now WHERE id=:id"), {"id": person_id, "name": name, "now": utc_now_text()})
             if not result.rowcount:
                 raise LookupError(person_id)
+            linked = list(session.execute(text("""SELECT catalog_item_id FROM item_people
+                WHERE person_id=:id AND source='user'"""), {"id": person_id}).scalars())
+            for item_id in linked:
+                queue_cast_export(self.database, session, item_id)
         return self.get(person_id)
 
     def link(self, person_id: str, item_id: str, *, confidence: float | None = None, source: str = "user") -> None:
-        with self.database.write_transaction() as conn:
-            conn.execute(text("INSERT OR REPLACE INTO item_people(catalog_item_id,person_id,confidence,source,created_at) VALUES(:item,:person,:confidence,:source,:created)"), {"item": item_id, "person": person_id, "confidence": confidence, "source": source[:24], "created": utc_now_text()})
+        from .video_cast import queue_cast_export
+
+        with self.database.session() as session:
+            session.execute(text("INSERT OR REPLACE INTO item_people(catalog_item_id,person_id,confidence,source,created_at) VALUES(:item,:person,:confidence,:source,:created)"), {"item": item_id, "person": person_id, "confidence": confidence, "source": source[:24], "created": utc_now_text()})
+            if source == "user":
+                queue_cast_export(self.database, session, item_id)
         # Person membership participates in cached exact totals.
         from .browse import CatalogService
         CatalogService.mark_browse_data_changed(self.database)

@@ -39,6 +39,24 @@ def create_app(test_config: dict | None = None) -> Flask:
     from .web.registration import register_routes, register_routes_debug
 
     register_routes(app)
+
+    @app.get("/readyz")
+    def ready():
+        """Check the current Catalog database without rendering a browse page."""
+        import sqlite3
+
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from .resource_library.database import DatabaseUpgradeRequired
+        from .web.database import request_database
+
+        try:
+            with request_database().engine.connect() as conn:
+                conn.exec_driver_sql("SELECT 1 FROM catalog_items LIMIT 1").first()
+        except (DatabaseUpgradeRequired, SQLAlchemyError, sqlite3.Error, OSError):
+            return "", 503
+        return "", 200
+
     if app.config.get("FLOWINONE_DEV_TOOLS"):
         register_routes_debug(app)
     return app

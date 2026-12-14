@@ -17,6 +17,7 @@ from .identity import origin_key
 from .mirror import _refresh_titles_tags
 from src.flowinone.catalog.fts import CatalogSearchIndex
 from src.flowinone.resource_library.canonical import hash_url, normalize_resource_url
+from src.flowinone.resource_library.fts import ResourceSearchIndex
 from src.flowinone.resource_library.models import utc_now_text
 
 
@@ -30,7 +31,9 @@ def _capture(conn, cid, rid):
         "catalog": "SELECT * FROM catalog_items WHERE id=:cid",
         "resource": "SELECT * FROM resources WHERE id=:rid",
         "bindings": "SELECT * FROM bookmark_bindings WHERE catalog_item_id=:cid OR resource_id=:rid",
-        "nodes": "SELECT * FROM chrome_bookmark_nodes WHERE catalog_item_id=:cid OR resource_id=:rid",
+        "nodes": """SELECT source_id,guid,chrome_id,date_added,url,title,folder_path,folder_guids_json,
+                           catalog_item_id,resource_id,unsupported_reason,observed_at
+                    FROM chrome_bookmark_nodes WHERE catalog_item_id=:cid OR resource_id=:rid""",
         "catalog_origins": "SELECT * FROM catalog_origins WHERE catalog_item_id=:cid OR (source_kind='resources' AND source_key=:rid)",
         "resource_origins": "SELECT * FROM resource_origins WHERE resource_id=:rid",
         "catalog_tags": "SELECT it.*,t.name FROM catalog_item_tags it JOIN catalog_tags t ON t.id=it.tag_id WHERE catalog_item_id=:cid",
@@ -201,9 +204,9 @@ def apply_plan(conn, plan: dict, bookmarks: Path) -> dict:
                                               "description": case["description_after"], "now": now})
         conn.execute(text("DELETE FROM catalog_origins WHERE catalog_item_id=:old_c AND source_kind='resources' AND source_key=:old_r"), p)
         CatalogSearchIndex(conn).delete(p["old_c"])
-        for table, field, key in (("resource_fts", "resource_id", "old_r"),
-                                  ("resources", "id", "old_r"), ("catalog_items", "id", "old_c")):
-            conn.execute(text(f"DELETE FROM {table} WHERE {field}=:id"), {"id": p[key]})
+        ResourceSearchIndex(conn).delete(p["old_r"])
+        conn.execute(text("DELETE FROM resources WHERE id=:old_r"), p)
+        conn.execute(text("DELETE FROM catalog_items WHERE id=:old_c"), p)
     # Rebuild folder-derived tags from every surviving placement, retaining all
     # resource-projected/user tag unions. Both binding IDs and histories survive.
     records, sha = read_bookmarks(bookmarks)

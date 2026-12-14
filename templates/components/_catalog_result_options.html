@@ -1,25 +1,27 @@
 <details class="compact-menu catalog-result-options">
-  <summary aria-label="結果顯示與更多操作">{{ '檢視選項' if collection or album_detail or album_index or query.channel == 'video' else '⋯' }}</summary>
+  <summary>更多</summary>
   <div class="compact-menu-panel">
-    {% if album_detail or album_index %}{% include 'components/_catalog_sort.html' %}{% endif %}
-    {% if collection or query.channel == 'video' %}{% include 'components/_gallery_columns.html' %}{% endif %}
-    {% if query.channel == 'video' %}
-    {% include 'components/_catalog_source_shortcuts.html' %}
-    {% if capture_collection_url %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
-    <a class="action-button" href="{{ random_url }}">隨機探索</a>
+    {% if album_detail %}
+      {% include 'components/_catalog_sort.html' %}
+      {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
     {% endif %}
+    {% if not album_detail %}{% include 'components/_gallery_columns.html' %}{% endif %}
     {% include 'components/_gallery_names.html' %}
-    {% include 'components/_thumbnail_tools.html' %}
     <label class="browse-shape-control" for="browse-shape">縮圖比例
       <select id="browse-shape" data-gallery-shape-option>
         {% for key, label in [('auto','依內容'),('landscape','橫式 16:9'),('portrait','直式 3:4'),('square','方形 1:1')] %}<option value="{{ key }}" {% if request.args.get('shape', 'auto') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
       </select>
     </label>
     <span class="browse-media-hint" data-gallery-shape-hint role="status"></span>
-    <a class="action-button" href="{{ history_url }}">依最近瀏覽</a>
-    <a class="action-button" href="{{ personal_views_url }}">依我的開啟次數</a>
-    <button class="action-button" type="button" data-command-palette-open>快速開啟 ⌘ K</button>
-    {% if not query.album_reading %}<button class="action-button" type="button" data-save-search-open>儲存條件</button>{% endif %}
+    {% include 'components/_thumbnail_tools.html' %}
+    <div class="catalog-menu-actions">
+      <button type="submit" form="navigator-sort-form" name="reverse" value="{{ '0' if query.reverse else '1' }}" data-catalog-reverse aria-pressed="{{ 'true' if query.reverse else 'false' }}">反向排序</button>
+      {# For normal sort submissions without JS, preserve reverse after the submit button's value. #}
+      {% if query.reverse %}<input form="navigator-sort-form" type="hidden" name="reverse" value="1">{% endif %}
+      <button type="button" data-command-palette-open>快速開啟 ⌘ K</button>
+      {% if capture_collection_url and not collection and not query.album_reading %}<a href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
+      {% if not query.album_reading %}<button type="button" data-save-search-open>儲存條件</button>{% endif %}
+    </div>
     <div class="catalog-share-context">
       <div class="current-context-controls">
         <label class="current-context-share"><span class="sr-only">{{ '目前圖集的連結' if query.album_reading else '目前條件的連結' }}</span><input data-context-share-url value="{{ current_context.share_url if current_context else request.url }}" readonly></label>

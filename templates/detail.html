@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/detail_reading.css') }}">
 {% endblock %}
+{% block surface_style %}{% if detail.kind == 'video' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/video_browse.css') }}">{% endif %}{% endblock %}
 {% block page_content %}
 <main id="main-content" class="container gallery-page detail-page resource-page{% if showing_versions %} resource-versions-page{% elif detail.kind in ['image', 'video'] %} media-reading-page{% endif %}" data-page-family="detail">
   {% if notice %}<div class="resource-alert is-success" role="status">{{ notice }}</div>{% endif %}
@@ -33,4 +34,5 @@
 </main>
 <script src="{{ url_for('static', filename='js/current_context.js') }}"></script>
 {% if image_viewer %}<script src="{{ url_for('static', filename='js/image_viewer.js') }}"></script>{% endif %}
+{% if detail.kind == 'video' %}<script src="{{ url_for('static', filename='js/video_timeline.js') }}" defer></script>{% endif %}
 {% endblock %}

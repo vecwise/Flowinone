@@ -1,7 +1,76 @@
+{% set cast = video_metadata.cast %}
+<section id="video-cast" class="media-reading-group video-cast" aria-labelledby="video-cast-title">
+  <h2 id="video-cast-title">演員</h2>
+  {% if cast['cast'] %}
+  <div class="gallery-tags">{% for actor in cast['cast'] %}<a data-performer="{{ actor.id }}" href="{{ actor.url|ui_href }}">{{ actor.name }}</a>{% endfor %}</div>
+  {% else %}
+  <p class="media-reading-facts">尚未確認</p>
+  {% endif %}
+  {% for message in get_flashed_messages(category_filter=['video-cast']) %}<p role="status">{{ message }}</p>{% endfor %}
+  {% for message in get_flashed_messages(category_filter=['video-cast-error']) %}<p role="alert">{{ message }}</p>{% endfor %}
+  <div class="action-row">
+    <a class="action-button" href="{{ video_metadata.cast_toggle_url }}">{{ '完成編輯' if video_metadata.cast_editing else '編輯演員' }}</a>
+    {% if cast.eagle and cast.status %}
+      {% if cast.status == 'complete' %}<span class="media-reading-facts">已更新 Eagle 備註</span>
+      {% elif cast.status in ('failed', 'cancelled') %}
+      <form method="post" action="{{ video_metadata.cast_form_url }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="action-button" type="submit" name="action" value="retry">重試寫回 Eagle</button>
+      </form>
+      {% else %}<span class="media-reading-facts">等待寫回 Eagle</span>{% endif %}
+    {% endif %}
+  </div>
+  {% if video_metadata.cast_editing %}
+  <div class="video-cast-editor">
+    {% if cast['cast'] %}
+    <details>
+      <summary>修改或移除已確認演員</summary>
+      <p class="media-reading-facts">改名會套用到這位演員的所有作品。移除只影響這部影片。</p>
+      {% for actor in cast['cast'] %}
+      <form method="post" action="{{ video_metadata.cast_form_url }}" class="action-row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="person_id" value="{{ actor.id }}">
+        <label for="cast-name-{{ actor.id }}">演員名稱</label>
+        <input id="cast-name-{{ actor.id }}" name="name" value="{{ actor.name }}" maxlength="200" required>
+        <button type="submit" class="action-button" name="action" value="rename">儲存名稱</button>
+        <button type="submit" class="action-button" name="action" value="remove" formnovalidate>從此片移除</button>
+      </form>
+      {% endfor %}
+    </details>
+    {% endif %}
+    <form method="get" action="{{ video_metadata.cast_watch_url }}#video-cast" class="action-row">
+      {% for key, value in video_metadata.cast_search_args %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+      <input type="hidden" name="edit_cast" value="1">
+      <label for="cast-search">搜尋現有演員</label>
+      <input id="cast-search" name="cast_search" type="search" value="{{ video_metadata.cast_search }}" maxlength="200">
+      <button type="submit" class="action-button">搜尋</button>
+    </form>
+    {% if video_metadata.cast_choices %}
+    <form method="post" action="{{ video_metadata.cast_form_url }}" class="action-row">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="cast-person">現有演員</label>
+      <select id="cast-person" name="person_id" required>
+        <option value="">選擇演員</option>
+        {% for actor in video_metadata.cast_choices %}<option value="{{ actor.id }}">{{ actor.name }}{% if actor.work %} · {{ actor.work|truncate(45) }}{% endif %} · {{ actor.id[:8] }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="action-button" name="action" value="add">確認加入</button>
+    </form>
+    {% elif video_metadata.cast_search %}
+    <p class="media-reading-facts">沒有符合的演員。</p>
+    {% endif %}
+    <form method="post" action="{{ video_metadata.cast_form_url }}" class="action-row">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="cast-new">新演員名稱</label>
+      <input id="cast-new" name="name" maxlength="200" required>
+      <button type="submit" class="action-button" name="action" value="create">建立並加入</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
 {% for group in video_metadata.groups %}
 {% if not eagle_paths or group.kind != 'eagle_folder' %}
 <div class="media-reading-group navigator-browse-group" aria-label="{{ group.label }}">
-  <h2>{{ group.label }}</h2>
+  <h2>{{ '人物線索' if group.kind == 'person' else group.label }}</h2>
   <div class="gallery-tags">{% for label, href in group.entries %}<a href="{{ href|ui_href }}">{{ label }}</a>{% endfor %}</div>
 </div>
 {% endif %}

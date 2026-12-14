@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from threading import Thread
 from time import monotonic, sleep
 
 import pytest
+from alembic import command
 from sqlalchemy import text
 
 from src.flowinone.catalog import watch
 from src.flowinone.catalog.service import CatalogSyncService
 from src.flowinone.catalog.watch import CatalogSourceWatcher
-from src.flowinone.resource_library.database import get_resource_database
+from src.flowinone.resource_library.database import _alembic_config, get_resource_database
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.resource_library.worker import ResourceWorker
 
@@ -91,6 +94,133 @@ def test_watcher_baselines_then_queues_one_debounced_source_change(tmp_path):
         "sources": ["bookmarks"],
         "trigger": "source_watcher",
     }
+
+
+def _resource_watcher(database):
+    return CatalogSourceWatcher(
+        database, signatures={"resources": lambda: watch._resource_signature(database)},
+        debounce_seconds=0,
+    )
+
+
+def _insert_resource(conn):
+    conn.execute("""
+        INSERT INTO resources (
+            id, original_url, canonical_url, url_hash, title, source_type,
+            availability, enrichment_status, captured_at, created_at, updated_at
+        ) VALUES (
+            'resource', 'https://example.org/', 'https://example.org/', 'example-hash',
+            'Original title', 'article', 'unknown', 'pending',
+            '2026-11-22T00:00:00+00:00', '2026-11-22T00:00:00+00:00', '2026-11-22T00:00:00+00:00'
+        )
+    """)
+
+
+def test_resource_watcher_projects_committed_changes_without_timestamp_dependence(tmp_path):
+    database = get_resource_database(tmp_path / "resources.db")
+    watcher = _resource_watcher(database)
+    watcher.set_enabled(True)
+    initial = watcher.process_once()["sources"]["resources"]
+    assert initial["state"] == "watching"
+    prefix, _, revision = initial["signature"].rpartition(":")
+    assert prefix.startswith("resources-revision:")
+    assert revision == "0"
+    queue = JobQueue(database)
+    worker = ResourceWorker(database)
+
+    def sync(expected_revision, expected_jobs):
+        source = watcher.process_once()["sources"]["resources"]
+        assert source["state"] == "queued"
+        assert source["signature"] == f"{prefix}:{expected_revision}"
+        assert worker.run_until_idle() == 1
+        watcher.process_once()
+        assert queue.counts() == {"complete": expected_jobs}
+        with database.engine.connect() as conn:
+            return conn.exec_driver_sql("""
+                SELECT i.title, o.stale FROM catalog_items i
+                JOIN catalog_origins o ON o.catalog_item_id=i.id
+                WHERE o.source_kind='resources' AND o.source_key='resource'
+            """).one()
+
+    with closing(sqlite3.connect(database.path)) as conn:
+        with conn:
+            _insert_resource(conn)
+        assert sync(1, 1) == ("Original title", 0)
+
+        with conn:
+            conn.execute("UPDATE resources SET title='Edited title' WHERE id='resource'")
+        assert sync(2, 2) == ("Edited title", 0)
+
+        with conn:
+            conn.execute("UPDATE resources SET title='Edited again' WHERE id='resource'")
+        watcher = _resource_watcher(database)
+        assert sync(3, 3) == ("Edited again", 0)
+
+        with conn:
+            conn.execute("""
+                UPDATE resources SET title=title, updated_at='2026-11-23', last_checked_at='2026-11-23'
+                WHERE id='resource'
+            """)
+        conn.execute("UPDATE resources SET title=NULL WHERE id='resource'")
+        assert watch._resource_signature(database) == f"{prefix}:3"
+        conn.rollback()
+        assert watcher.process_once()["sources"]["resources"]["signature"] == f"{prefix}:3"
+        assert queue.counts() == {"complete": 3}
+
+        with conn:
+            conn.execute("""
+                INSERT INTO tags (id, name, normalized_name, created_at)
+                VALUES ('tag', 'Tag', 'tag', '2026-11-22')
+            """)
+            conn.execute("""
+                INSERT INTO resource_tags (resource_id, tag_id, source, created_at)
+                VALUES ('resource', 'tag', 'user', '2026-11-22')
+            """)
+        assert sync(4, 4) == ("Edited again", 0)
+
+        with conn:
+            conn.execute("DELETE FROM resource_tags WHERE resource_id='resource'")
+        assert sync(5, 5) == ("Edited again", 0)
+
+        with conn:
+            conn.execute("DELETE FROM resources WHERE id='resource'")
+        assert sync(6, 6) == ("Edited again", 1)
+
+
+@pytest.mark.parametrize(("legacy_matches", "legacy_state", "queues"), [
+    (True, "watching", False),
+    (False, "watching", True),
+    (True, "changed", True),
+])
+def test_resource_revision_upgrade_preserves_watcher_progress(tmp_path, legacy_matches, legacy_state, queues):
+    path = tmp_path / "legacy.db"
+    command.upgrade(_alembic_config(path), "0033_catalog_recency_paging")
+    with closing(sqlite3.connect(path)) as conn, conn:
+        _insert_resource(conn)
+        conn.execute(
+            "INSERT INTO runtime_state(component, heartbeat_at, metadata_json) VALUES (?, ?, ?)",
+            (watch.CATALOG_SOURCE_WATCH_COMPONENT, "2026-11-22", json.dumps({
+                "enabled": True,
+                "sources": {
+                    "bookmarks": {"signature": "bookmarks-unchanged"},
+                    "resources": {
+                        "signature": "1:2026-11-22T00:00:00+00:00" if legacy_matches else "0:",
+                        "state": legacy_state,
+                        "changed_at": "2026-11-22T00:00:00+00:00",
+                    },
+                },
+            })),
+        )
+
+    database = get_resource_database(path)
+    watcher = _resource_watcher(database)
+    sources = watcher.process_once()["sources"]
+    assert sources["bookmarks"]["signature"] == "bookmarks-unchanged"
+    signature = watch._resource_signature(database)
+    assert sources["resources"]["signature"] == signature
+    assert signature.endswith(":0")
+    assert sources["resources"]["state"] == ("queued" if queues else "watching")
+    assert JobQueue(database).counts() == ({"pending": 1} if queues else {})
 
 
 def test_watcher_can_be_disabled_without_calling_source_providers(tmp_path):

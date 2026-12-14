@@ -135,7 +135,12 @@ class ResourceService:
                         summary.errors.append({"url": record.url, "error": str(exc)})
         if source_path and should_link_thumbnails:
             from src.flowinone.bookmarks.mirror import maintain_mirror_cache
-            maintain_mirror_cache(self.database,deleted_content=bool(reconciled.get('deleted_catalog') or reconciled.get('deleted_resources')))
+            maintain_mirror_cache(
+                self.database,
+                deleted_content=bool(reconciled.get('deleted_catalog') or reconciled.get('deleted_resources')),
+                reuse_snapshot=reconciled.get('data_changed') is False,
+                delta=reconciled.get('_cache_delta'),
+            )
         return summary
 
     def import_file(

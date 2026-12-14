@@ -7,6 +7,7 @@ from urllib.parse import urlencode, parse_qsl, urlsplit, urlunsplit
 from sqlalchemy import text
 from .albums import album_content_query, album_detail_link, album_page_path, album_source_key
 from .browse import CatalogService
+from . import home_cache
 from .query import CatalogQuery
 from .query_params import query_pairs
 from .targets import BrowseTarget, BrowseTargetService
@@ -62,7 +63,8 @@ class ReadingService:
         return self.for_origin('eagle',album_source_key(target.library,target.reference))
 
     def album_query(self,item_id,query):
-        self.require(item_id,CatalogQuery.create(mode=query.mode,sources=query.sources))
+        if not self.visible(item_id, CatalogQuery.create(mode=query.mode, sources=query.sources)):
+            raise LookupError('這筆作品不在目前模式與來源範圍。')
         origins=self.catalog.get_origins_for_items([item_id]).get(item_id,{})
         metadata=(origins.get('eagle') or {}).get('metadata') or {}
         if metadata.get('source_object')!='folder':
@@ -71,6 +73,18 @@ class ReadingService:
             metadata['library_signature'], metadata['folder_id'],
             sources=query.sources, mode=query.mode, item_type='image',
         )
+
+    def album_pages(self, reading):
+        context = self.catalog._navigator_cache_context(reading)
+        pages = home_cache.load(self.database, 'navigator:album_order', context)
+        if pages is not None:
+            return pages
+        with home_cache.build_lock(self.database, 'album', context), home_cache.on_demand():
+            pages = home_cache.load(self.database, 'navigator:album_order', context)
+            if pages is None:
+                pages = ordered_rows(self.catalog, reading)
+                home_cache.store(self.database, 'navigator:album_order', context, pages)
+        return pages
 
     def get(self,item_id):
         with self.database.engine.connect() as conn:
@@ -83,7 +97,7 @@ class ReadingService:
         if item['item_type'] not in {'album','video'}:
             raise ValueError('目前只保存圖集與影片進度。')
         if item['item_type']=='album':
-            pages=ordered_rows(self.catalog,self.album_query(item_id,query))
+            pages=self.album_pages(self.album_query(item_id,query))
             ids=[p['id'] for p in pages]
             if member_id not in ids:
                 raise ValueError('這一頁已不在目前可閱讀的圖集範圍。')
@@ -132,7 +146,7 @@ class ReadingService:
                 return album_detail_link(decorated[0], query, return_to=return_to)
             return decorated[0]['launch_uri']
         reading=self.album_query(item_id,query)
-        pages=ordered_rows(self.catalog,reading)
+        pages=self.album_pages(reading)
         ids=[p['id'] for p in pages]
         if member_id not in ids:
             return None

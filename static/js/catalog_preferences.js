@@ -18,6 +18,7 @@
       try {
         const url = new URL(`/api/catalog/items/${item.dataset.navigatorItem}/preference`, global.location.origin);
         url.searchParams.set('mode', group.dataset.preferenceMode);
+        if (query.channel) url.searchParams.set('channel', query.channel);
         (query.sources || []).forEach(source => url.searchParams.append('source', source));
         if (query.folder) url.searchParams.set('folder', query.folder);
         if (query.archive) url.searchParams.set('archive', query.archive);

@@ -1,5 +1,8 @@
 """Home and paged Collection directory over the shared discovery service."""
+from contextlib import nullcontext
+
 from flask import abort, make_response, render_template, request, url_for
+from .home_cache import has, on_demand
 from .http import bp, _database
 from .home_discovery import HomeDiscoveryService, TYPE_OPTIONS
 from .modes import MODE_LABELS
@@ -29,7 +32,19 @@ def render_home(mode=None, *, directory=False):
     term, kind = request.args.get('q','').strip()[:300],request.args.get('kind','')
     if kind not in dict(TYPE_OPTIONS):
         abort(400,description='不支援的集合類型。')
-    entries = service.entries(mode,active,discovery_limit=None if directory or term or kind else 24)
+    discovery_limit = None if directory or term or kind else 24
+    fragment = request.headers.get('X-Flowinone-Fragment') == 'home-shelves'
+    large = bool(active) and service.catalog.has_large_inventory()
+    home_deferred = large and not fragment and request.args.get('shelves') != '1' and not has(
+        service.database, 'entries', service.entries_context(mode, active, discovery_limit),
+    )
+    if home_deferred:
+        entries = []
+    elif large:
+        entries = service.prepare_entries(mode, active, discovery_limit)
+    else:
+        with on_demand() if discovery_limit is not None else nullcontext():
+            entries = service.entries(mode, active, discovery_limit=discovery_limit)
     from .aliases import AliasService
     aliases=AliasService(_database()).mapping()
     search_terms={term.casefold(),*(aliases.canonical(key,term).casefold() for key in ('tag','people'))}
@@ -48,12 +63,14 @@ def render_home(mode=None, *, directory=False):
         values = {'mode':mode,'q':term or None,'kind':kind or None,'batch':batch or None,**changes}
         return url_for('catalog.collection_directory' if directory else 'catalog.collection_home',**values)
 
-    response = make_response(render_template('collection_home.html',title=f'{MODE_LABELS[mode]} · Flowinone',
-        continuing_works=continuing_works(mode,active) if active else [],
+    template = 'components/_home_shelves_fragment.html' if fragment else 'collection_home.html'
+    response = make_response(render_template(template,title=f'{MODE_LABELS[mode]} · Flowinone',
+        continuing_works=continuing_works(mode,active) if active and not home_deferred else [],
         mode=mode,mode_label=MODE_LABELS[mode],collections=entries,shelves=shelves,cover_map=covers,
         listing=listing,directory=directory,shown=shown,filtered_count=len(filtered),term=term,kind=kind,
         type_options=TYPE_OPTIONS,home_url=home_url,page=page,pages=pages,batch=batch,
-        eagle_available=eagle_available,home_scope=mode+':'+','.join(sources),home_mode=HOME_MODES[mode]))
+        eagle_available=eagle_available,home_scope=mode+':'+','.join(sources),home_mode=HOME_MODES[mode],
+        home_deferred=home_deferred))
     return remember_mode(response,mode) if explicit or not mode_preference() else response
 
 

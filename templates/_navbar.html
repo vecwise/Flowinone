@@ -10,15 +10,27 @@
     {% for channel, label in browse_channels.items() %}<a class="{{ 'is-active' if browse_channel == channel else '' }}" href="{{ url_for('catalog.navigator_page', channel=channel) }}" {% if browse_channel == channel %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     <a class="{{ 'is-active' if managing else '' }}" href="{{ url_for('local.content_library') }}" {% if managing %}aria-current="page"{% endif %}>管理收藏</a>
   </div>
-  <form class="browse-mode-picker" id="browse-mode-form" method="post" action="{{ url_for('browse_modes.select_mode') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="return_to" value="{{ request.full_path.rstrip('?') }}">
-    <label for="browse-mode">模式</label><select id="browse-mode" name="mode" data-mode-select>{% for key, label in browse_modes %}<option value="{{ key }}" {% if browse_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-    <noscript><button type="submit">切換</button></noscript>
-  </form>
+  {% if media_scope_options or (not scoped_browse_mode and not on_home and request.endpoint != 'catalog.navigator_page') %}
+    {% include 'components/_browse_mode_form.html' %}
+  {% endif %}
   {% if request.endpoint == 'catalog.navigator_page' and not collection %}<div class="workbench-header-search" data-workbench-search></div>{% endif %}
   {% if request.endpoint not in ['catalog.navigator_page', 'catalog.collection_home', 'catalog.collection_directory'] %}
-  <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search"><label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label><input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q">{% if album_detail %}<input type="hidden" name="mode" value="{{ browse_mode }}">{% endif %}<input type="hidden" name="scope" value="all">{% if browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}{% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}<button type="submit">搜尋</button></form>
+  {% import 'components/_search_suggestions.html' as suggestions %}
+  <form class="search-container" action="{{ url_for('catalog.navigator_page') }}" method="get" role="search">
+    <label class="sr-only" for="globalSearch">{{ '搜尋所選來源的' ~ browse_channel_label if browse_channel else '搜尋所選來源的收藏' }}</label>
+    <div class="search-suggestion-anchor">
+      <input id="globalSearch" type="search" placeholder="{{ '搜尋' ~ browse_channel_label if browse_channel else '搜尋所選來源' }}" name="q" autocomplete="off" {{ suggestions.input_attributes('global-search-suggestions') }}>
+      {{ suggestions.panel('global-search-suggestions') }}
+    </div>
+    {% if browse_channel %}<input type="hidden" name="mode" value="{{ browse_mode }}">{% endif %}
+    <input type="hidden" name="scope" value="all">
+    {% if album_detail and browse_mode == 'music' %}<input type="hidden" name="channel" value="music"><input type="hidden" name="media" value="album">
+    {% elif browse_channel %}<input type="hidden" name="channel" value="{{ browse_channel }}">{% endif %}
+    {% for source in browse_selected_sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}
+    <button type="submit">搜尋</button>
+    {% if media_scope_options %}{% include 'components/_media_scope_picker.html' %}{% endif %}
+    {% include 'components/_search_syntax.html' %}
+  </form>
   {% endif %}
   <details class="app-settings compact-menu">
     <summary>設定</summary>

@@ -74,25 +74,57 @@ def video_choice_aggregates(fields):
 
 def count_choices(service, query, field):
     """Count the results of replacing one row while keeping every other filter."""
+    return count_choice_fields(service, query, (field,))[field]
+
+
+def count_choice_fields(service, query, fields):
+    """Share the same visible items and parent albums across choice rows."""
     eagle_allowed = service._eagle_allowed()
     parent_query = service._album_collapse_scope(query, browse_results=True, eagle_allowed=eagle_allowed)
     scope_sql, bindings = service.membership_query(replace(query, presentation=''))
     ctes = [f'scope AS MATERIALIZED ({scope_sql})']
-    collapse = ''
     if parent_query is not None:
         parent_sql, parent_bindings = service.membership_query(parent_query)
         parent_sql = re.sub(r':([a-zA-Z_]\w*)', r':parent_\1', parent_sql)
         bindings.update({'parent_' + key: value for key, value in parent_bindings.items()})
         ctes.extend([f'parents AS MATERIALIZED ({parent_sql})',
-                     'subjects AS MATERIALIZED (SELECT id FROM scope UNION SELECT id FROM parents)'])
-        collapse = '''AND NOT EXISTS (
-            SELECT 1 FROM catalog_album_members m
-            CROSS JOIN parents a ON a.id=m.album_id
-            CROSS JOIN matches parent ON parent.item_id=a.id AND parent.choice=c.choice
-            WHERE m.member_id=c.item_id)'''
+                     '''subjects AS MATERIALIZED (
+                         SELECT id FROM scope UNION SELECT id FROM parents
+                     )'''])
     else:
         ctes.append('subjects AS (SELECT id FROM scope)')
 
+    results = {field: [] for field in fields}
+    queries = []
+    with service.database.engine.connect() as conn:
+        for field in fields:
+            if field in {'people', 'country'} and not conn.execute(text('''SELECT 1 FROM catalog_field_values
+                    WHERE field_key=:field LIMIT 1'''), {'field': field}).scalar():
+                continue
+            album_domains = (service.eagle_album_site_domains(parent_query or query, eagle_allowed=eagle_allowed)
+                             if field == 'site_domain' else {})
+            if field == 'site_domain' and not album_domains and not conn.execute(text('''
+                    SELECT 1 FROM catalog_items WHERE original_url <> '' AND is_deleted=0 LIMIT 1
+                    ''')).scalar():
+                continue
+            selection, params = _choice_sql(query, field, album_domains, collapse=parent_query is not None)
+            queries.append(selection)
+            bindings.update(params)
+        if queries:
+            aliases = AliasMap(conn) if 'people' in fields else None
+            sql = f"WITH {', '.join(ctes)} " + ' UNION ALL '.join(queries) + ' ORDER BY field, count DESC, label'
+            for field, label, count in conn.execute(text(sql), bindings):
+                if not label or (field == 'tags' and not is_explore_tag(label)):
+                    continue
+                if field == 'people':
+                    label = aliases.canonical('people', label)
+                results[field].append((label, count))
+    return {field: tuple(choices) for field, choices in results.items()}
+
+
+def _choice_sql(query, field, album_domains, *, collapse):
+    ctes, bindings = [], {}
+    field_key = f':explore_{field}_field'
     if field == 'tags':
         label = tag_display_sql('t.name')
         ctes.extend([f'''tag_labels AS MATERIALIZED (
@@ -104,7 +136,6 @@ def count_choices(service, query, field):
             FROM subjects s JOIN catalog_item_tags it ON it.catalog_item_id=s.id
             JOIN tag_choices t ON t.id=it.tag_id GROUP BY s.id, t.choice)'''])
     elif field == 'site_domain':
-        album_domains = service.eagle_album_site_domains(parent_query or query, eagle_allowed=eagle_allowed)
         bindings['album_site_domains'] = json.dumps(album_domains)
         ctes.extend(['''album_sites AS MATERIALIZED (SELECT key AS item_id, value AS domain
             FROM json_each(:album_site_domains))''',
@@ -116,7 +147,7 @@ def count_choices(service, query, field):
     else:
         if query.channel:
             ctes.append(f"value_sources AS ({_channel_value_sources('subjects')})")
-            ctes.append(f"candidates AS ({_field_candidates(field, ':explore_field')})")
+            ctes.append(f"candidates AS ({_field_candidates(field, field_key)})")
         else:
             # For the full catalog, expand each field owner once before joining
             # to the subject set. An album's values may apply to many members.
@@ -124,7 +155,7 @@ def count_choices(service, query, field):
             ctes.append(f'''raw_values AS MATERIALIZED (
                 SELECT DISTINCT f.catalog_item_id, {value} AS choice
                 FROM catalog_field_values f, json_each(f.values_json) j
-                WHERE f.field_key=:explore_field AND j.type='text')''')
+                WHERE f.field_key={field_key} AND j.type='text')''')
             ctes.append('''candidates AS (
                 SELECT s.id AS item_id, r.choice FROM raw_values r JOIN subjects s ON s.id=r.catalog_item_id
                 UNION SELECT s.id, r.choice FROM raw_values r
@@ -136,29 +167,29 @@ def count_choices(service, query, field):
         other_attributes = query.attribute if query.attribute_scope == 'members' else ()
         predicate, params = filter_sql(other_attributes, query.attribute_scope, query.country_mode,
                                        choice=(field, 'candidate.choice'), item='candidate.item_id')
-        bindings.update(params, explore_field=field)
+        predicate = predicate.replace(':classification_choice_key', field_key)
+        params.pop('classification_choice_key')
+        bindings.update(params)
+        bindings[field_key[1:]] = field
         ctes.append(f'''matches AS MATERIALIZED (
             SELECT candidate.item_id, candidate.choice, candidate.choice AS label
             FROM candidates candidate WHERE {predicate})''')
 
-    sql = f'''WITH {', '.join(ctes)}
-        SELECT MIN(c.label) AS label, COUNT(*) AS count FROM matches c
-        JOIN scope s ON s.id=c.item_id WHERE 1=1 {collapse}
-        GROUP BY c.choice ORDER BY count DESC, label'''
-    with service.database.engine.connect() as conn:
-        if field in {'people', 'country'} and not conn.execute(text('''SELECT 1 FROM catalog_field_values
-                WHERE field_key=:field LIMIT 1'''), {'field': field}).scalar():
-            return ()
-        if field == 'site_domain' and not album_domains and not conn.execute(text('''
-                SELECT 1 FROM catalog_items WHERE original_url <> '' AND is_deleted=0 LIMIT 1
-                ''')).scalar():
-            return ()
-        aliases = AliasMap(conn) if field == 'people' else None
-        return tuple(
-            (aliases.canonical('people', label) if aliases else label, count)
-            for label, count in conn.execute(text(sql), bindings)
-            if (is_explore_tag(label) if field == 'tags' else label)
-        )
+    visible = ''
+    if collapse:
+        # Index the matching albums, not every matching item and choice pair.
+        ctes.append('''parent_matches AS MATERIALIZED (
+            SELECT c.item_id, c.choice FROM matches c
+            CROSS JOIN parents a ON a.id=c.item_id
+        )''')
+        visible = '''WHERE NOT EXISTS (
+            SELECT 1 FROM catalog_album_members m
+            CROSS JOIN parent_matches parent ON parent.item_id=m.album_id AND parent.choice=c.choice
+            WHERE m.member_id=c.item_id)'''
+    return f'''SELECT * FROM (WITH {', '.join(ctes)}
+        SELECT '{field}' AS field, MIN(c.label) AS label, COUNT(*) AS count FROM matches c
+        JOIN scope s ON s.id=c.item_id {visible}
+        GROUP BY c.choice)''', bindings
 
 
 def _changes(query, field, value=None):
@@ -184,6 +215,7 @@ def build_rows(service, query, effective_query, total, url):
     """Use canonical Catalog URL filters for toggling, replacement and clearing."""
     with service.database.engine.connect() as conn:
         aliases = AliasMap(conn)
+    choices_by_field = service.quick_explore_rows(effective_query)
     rows = []
     clear_query = query
     for field, label in ROWS:
@@ -194,10 +226,9 @@ def build_rows(service, query, effective_query, total, url):
         else:
             values = tuple(attr.partition('=')[2] for attr in query.attribute if attr.startswith(field + '='))
         selected = values[0] if len(values) == 1 else None
-        base = choice_query(effective_query, field)
-        if base is None:
+        if field not in choices_by_field:
             continue
-        counts = service.quick_explore_choices(base, field)
+        counts = choices_by_field[field]
         if field == 'country' and not selected and len(counts) < 2:
             continue
         if selected and field in {'tags', 'people'}:

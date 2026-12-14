@@ -1,0 +1,6 @@
+{% if bookmark_source_health or (not eagle_available and 'eagle' in query.sources) %}
+<details class="browse-source-status">
+  <summary>來源狀態{% if (bookmark_source_health and bookmark_source_health.state != 'current') or (not eagle_available and 'eagle' in query.sources) %}<span>需檢查</span>{% endif %}</summary>
+  {% include 'components/_source_health.html' %}
+</details>
+{% endif %}

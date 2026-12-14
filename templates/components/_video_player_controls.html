@@ -1,0 +1,28 @@
+<div class="video-seek-feedback" data-video-seek-feedback role="status"></div>
+<div class="video-player-controls" data-video-controls hidden>
+  <div class="video-timeline" data-video-timeline>
+    <input type="range" min="0" max="0" step="any" value="0" aria-label="預覽時間軸" aria-keyshortcuts="J L ArrowLeft ArrowRight" disabled>
+    <div class="video-timeline-tooltip" data-timeline-tooltip hidden aria-hidden="true">
+      <canvas width="168" height="94" hidden></canvas><time></time>
+    </div>
+  </div>
+  <div class="video-player-buttons">
+    <button type="button" data-video-play-toggle aria-label="播放" aria-keyshortcuts="K Space" title="播放 (K／空白鍵)">
+      <svg data-play-icon aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l12-7z"/></svg>
+      <svg data-pause-icon aria-hidden="true" viewBox="0 0 24 24" hidden><path fill="currentColor" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+    </button>
+    <button type="button" data-video-mute-toggle aria-label="靜音" title="靜音">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 9h4l5-4v14l-5-4H3z"/>
+        <path data-sound-icon d="M15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>
+        <path data-muted-icon d="m16 9 5 6m0-6-5 6" hidden/>
+      </svg>
+    </button>
+    <input class="video-player-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="音量" aria-keyshortcuts="ArrowUp ArrowDown">
+    <span class="video-player-time" data-video-time>0:00 / –:––</span>
+    <button class="video-player-fullscreen" type="button" data-video-fullscreen-toggle aria-label="全螢幕" aria-keyshortcuts="F" title="全螢幕 (F)" hidden>
+      <svg data-expand-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+      <svg data-collapse-icon aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" hidden><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></svg>
+    </button>
+  </div>
+</div>

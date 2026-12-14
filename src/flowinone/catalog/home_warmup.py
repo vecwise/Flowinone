@@ -5,7 +5,7 @@ import os
 from threading import Event
 
 from .browse import CatalogService
-from .home_cache import publishing
+from .home_cache import has, publishing
 from .home_discovery import HomeDiscoveryService
 from .home_preferences import HomePreferenceService
 from .query import CATALOG_SOURCES, CatalogQuery
@@ -29,18 +29,37 @@ class HomeWarmWorker:
                 tuple(str(HomePreferenceService(self.database).list(mode)) for mode in ('h','non-h','music')))
 
     def warm_once(self):
+        if self.stop_event.is_set() or any(
+            state.get('status') in {'syncing', 'retrying'} for state in self.database.catalog_sync_status().values()
+        ):
+            return False
         context = self.context()
         if context == self.completed:
             return False
+        service = HomeDiscoveryService(self.database)
+        revision = service.catalog.catalog_revision()
+        modes = ('h', 'non-h', 'music')
+        anchor = CatalogQuery.create(mode='h', sources=('local',))
+        # A revision-bound cache hit is enough to leave missing day/source
+        # scopes to the page that needs them. The anchor ignores activity-only
+        # revisions, which still invalidate the page's own exact cache key.
+        large = service.catalog.has_large_inventory()
+        if not large and (has(self.database, 'navigator:total', service.catalog._navigator_cache_context(anchor)) or any(
+            has(self.database, 'candidates', service.candidates.context(mode)) for mode in modes
+        )):
+            self.completed = context
+            return True
         with publishing():
-            service = HomeDiscoveryService(self.database)
             # Common single-source choices and all sources. Other combinations
             # continue through the same exact live queries on demand.
-            for mode in ('h','non-h','music'):
-                for sources in (('eagle',), CATALOG_SOURCES, ('bookmarks',), ('local',), ('resources',)):
-                    if self.stop_event.is_set():
+            for sources in (CATALOG_SOURCES, ('eagle',), ('bookmarks',), ('local',), ('resources',)):
+                for mode in modes:
+                    if self.stop_event.is_set() or (large and revision != service.catalog.catalog_revision()):
                         return False
-                    service.entries(mode, sources, discovery_limit=24)
+                    if large:
+                        service.prepare_entries(mode, sources, 24)
+                    else:
+                        service.entries(mode, sources, discovery_limit=24)
                     # Yield between scopes; never hold a DB write during work.
                     if self.stop_event.wait(.05):
                         return False

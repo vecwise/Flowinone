@@ -13,16 +13,22 @@
   const names = root.querySelector('[data-gallery-names-option]');
   const next = root.querySelector('[data-browse-next]');
   const status = root.querySelector('[data-browse-load-status]');
-  const knownCards = new WeakSet();
+  const knownCards = new Set();
+  const cardIds = new Set();
+  const dirtyCards = new Set();
   const loadedPages = [];
   const rememberedRatios = new Map();
   let loading = false;
   let failed = false;
   let restoring = false;
+  let retryRestore = false;
   let readyToLoad = false;
   let selectedCard;
   let restoredScroll;
   let layoutFrame = 0;
+  let scrollFrame = 0;
+  let galleryWidth;
+  let prefetched;
 
   function updateShareLink() {
     const current = new URL(global.location.href);
@@ -82,36 +88,86 @@
   function layout() {
     layoutFrame = 0;
     gallery.classList.add('is-masonry-ready');
+    const cards = [...dirtyCards];
+    dirtyCards.clear();
+    if (!cards.length) return;
     const style = global.getComputedStyle(gallery);
     const row = parseFloat(style.gridAutoRows) || 4;
     const gap = parseFloat(style.rowGap) || 8;
-    gallery.querySelectorAll('.gallery-card').forEach((card) => {
-      const span = continuous() || card.hidden ? '' : `span ${Math.ceil((card.getBoundingClientRect().height + gap) / (row + gap))}`;
+    const isContinuous = continuous();
+    const spans = cards.map(card => isContinuous || card.hidden ? ''
+      : `span ${Math.ceil((card.getBoundingClientRect().height + gap) / (row + gap))}`);
+    cards.forEach((card, index) => {
+      const span = spans[index];
       if (card.style.gridRowEnd !== span) card.style.gridRowEnd = span;
     });
   }
-  function scheduleLayout() {
+  function scheduleLayout(cards = knownCards) {
+    for (const card of cards) dirtyCards.add(card);
     if (!layoutFrame) layoutFrame = global.requestAnimationFrame(layout);
   }
-  const resize = new global.ResizeObserver(scheduleLayout);
+  const resize = new global.ResizeObserver((entries) => {
+    const cards = [];
+    for (const {target, contentRect} of entries) {
+      if (target !== gallery) cards.push(target);
+      else if (contentRect.width !== galleryWidth) cards.push(...knownCards);
+      if (target === gallery) galleryWidth = contentRect.width;
+    }
+    if (cards.length) scheduleLayout(cards);
+  });
   resize.observe(gallery);
 
-  function loadMedia(media) {
+  function acceptsMedia(media) {
     const twoColumnAlbumImage = albumReader && gallery.dataset.galleryColumns === '2'
       && media.matches('.album-image-inline > img');
-    if (!(continuous() || twoColumnAlbumImage) || media.getAttribute('src')) return;
+    return (continuous() || twoColumnAlbumImage) && !media.getAttribute('src');
+  }
+  const queuedMedia = new Set();
+  const activeMedia = new Set();
+  function pumpMedia() {
+    for (const media of queuedMedia) {
+      if (activeMedia.size >= 3) break;
+      queuedMedia.delete(media);
+      if (acceptsMedia(media)) loadMedia(media);
+    }
+  }
+  function loadMedia(media) {
+    activeMedia.add(media);
+    const loaded = media.tagName === 'VIDEO' ? 'loadedmetadata' : 'load';
+    const timer = global.setTimeout(() => {
+      media.removeAttribute('src');
+      if (media.tagName === 'VIDEO') media.load();
+      media.hidden = true;
+      statusFor(media).hidden = false;
+      finish();
+    }, 20000);
+    function finish() {
+      global.clearTimeout(timer);
+      media.removeEventListener(loaded, finish);
+      media.removeEventListener('error', finish);
+      activeMedia.delete(media);
+      pumpMedia();
+    }
+    media.addEventListener(loaded, finish);
+    media.addEventListener('error', finish);
     media.hidden = false;
-    media.closest('[data-continuous-media]').querySelector('[role="status"]').hidden = true;
+    statusFor(media).hidden = true;
     media.src = media.dataset.mediaSrc;
     if (media.tagName === 'VIDEO') { media.preload = 'metadata'; media.load(); }
   }
+  const statusFor = media => media.closest('[data-continuous-media]').querySelector('[role="status"]');
   const mediaObserver = new global.IntersectionObserver((entries) => {
-    entries.forEach(({target, isIntersecting}) => { if (isIntersecting) loadMedia(target); });
-  }, {rootMargin: '1000px 0px'});
-  function bindCards() {
-    gallery.querySelectorAll('.gallery-card').forEach((card) => {
+    for (const {target, isIntersecting} of entries) {
+      if (isIntersecting && acceptsMedia(target)) queuedMedia.add(target);
+      else queuedMedia.delete(target);
+    }
+    pumpMedia();
+  }, {rootMargin: '350px 0px'});
+  function bindCards(cards = gallery.querySelectorAll('.gallery-card')) {
+    cards.forEach((card) => {
       if (knownCards.has(card)) return;
       knownCards.add(card);
+      cardIds.add(card.id);
       resize.observe(card);
       const thumb = card.querySelector('.gallery-card-media img');
       const media = card.querySelector('[data-media-src]');
@@ -125,7 +181,7 @@
         if (media?.tagName === 'IMG' && !media.naturalWidth) {
           media.width = image.naturalWidth; media.height = image.naturalHeight;
         }
-        scheduleLayout();
+        scheduleLayout([card]);
       };
       if (thumb) {
         thumb.addEventListener('load', () => rememberRatio(thumb));
@@ -139,20 +195,23 @@
         });
         media.addEventListener('error', () => {
           media.hidden = true;
-          media.closest('[data-continuous-media]').querySelector('[role="status"]').hidden = false;
+          statusFor(media).hidden = false;
         });
         media.addEventListener('play', () => {
           gallery.querySelectorAll('video').forEach((other) => { if (other !== media) other.pause(); });
         });
       }
     });
-    scheduleLayout();
+    scheduleLayout(cards);
   }
   gallery.addEventListener('click', (event) => {
     const retry = event.target.closest('[data-media-retry]');
     if (!retry) return;
     const media = retry.closest('[data-continuous-media]').querySelector('[data-media-src]');
-    media.removeAttribute('src'); loadMedia(media);
+    if (activeMedia.has(media)) return;
+    media.removeAttribute('src');
+    queuedMedia.add(media);
+    pumpMedia();
   });
 
   // Keep appended batches across a detail round trip, without storing media or HTML.
@@ -162,13 +221,16 @@
   // empty fields and a different parameter order than a detail return link.
   // Use the validated query identity so both URLs replay the same batches.
   const catalogPage = root.querySelector('[data-navigator-query]');
+  let catalogQuery;
   let positionIdentity = `${identity.pathname}${identity.search}`;
   if (catalogPage) {
     try {
-      const query = JSON.parse(catalogPage.dataset.navigatorQueryPayload);
-      positionIdentity = `catalog:${catalogPage.dataset.navigatorQuery}:${query.limit}:${query.cursor || ''}`;
+      catalogQuery = JSON.parse(catalogPage.dataset.navigatorQueryPayload);
+      positionIdentity = `catalog:${catalogPage.dataset.navigatorQuery}:${catalogQuery.limit}:${catalogQuery.cursor || ''}`;
     } catch (_) { /* Source pages and malformed payloads keep their URL identity. */ }
   }
+  const canPrefetch = catalogQuery && !catalogQuery.favorite && !catalogQuery.unviewed
+    && ['recently_added', 'title', 'relevance', 'random', 'page_order', 'series_order'].includes(catalogQuery.sort);
   const storageKey = `flowinone-gallery-batches:${positionIdentity}`;
   let savedPosition;
   try {
@@ -192,6 +254,35 @@
     } catch (_) { /* Browsing also works without storage. */ }
   };
 
+  async function fetchBatch(url, options = {}) {
+    const response = await global.fetch(url, {
+      credentials: 'same-origin',
+      headers: {'X-Flowinone-Fragment': 'gallery'},
+      ...options,
+    });
+    if (!response.ok) throw new Error('batch unavailable');
+    return response.text();
+  }
+
+  function discardPrefetch() {
+    if (prefetched && prefetched.readyAt === undefined) prefetched.controller.abort();
+    prefetched = undefined;
+  }
+
+  function prefetchNext() {
+    const url = new URL(next.href, global.location.href);
+    if (prefetched?.url === url.href || url.origin !== global.location.origin || loadedPages.includes(url.href)) return;
+    discardPrefetch();
+    const controller = new global.AbortController();
+    const batch = {url: url.href, controller};
+    // Buffer the fragment as text so the browser doesn't request its media.
+    batch.body = fetchBatch(url, {signal: controller.signal, priority: 'low'}).then(html => {
+      batch.readyAt = global.performance.now();
+      return html;
+    }).catch(() => null);
+    prefetched = batch;
+  }
+
   async function loadNext({keyboard = false} = {}) {
     if (loading || !next || next.hidden) return false;
     loading = true;
@@ -202,17 +293,31 @@
     try {
       const url = new URL(next.href, global.location.href);
       if (url.origin !== global.location.origin || loadedPages.includes(url.href)) throw new Error('invalid next batch');
-      const response = await global.fetch(url, {credentials: 'same-origin'});
-      if (!response.ok) throw new Error('batch unavailable');
-      const page = new global.DOMParser().parseFromString(await response.text(), 'text/html');
+      const recent = prefetched?.url === url.href
+        && (prefetched.readyAt === undefined || global.performance.now() - prefetched.readyAt < 5000);
+      const prepared = recent ? prefetched : null;
+      let html = prepared ? await prepared.body : null;
+      if (!recent) discardPrefetch();
+      if (prepared?.controller.signal.aborted) {
+        status.textContent = '';
+        return false;
+      }
+      if (next.href === url.href && html === null) html = await fetchBatch(url);
+      if (next.href !== url.href) {
+        status.textContent = '';
+        return false;
+      }
+      const template = root.createElement('template');
+      template.innerHTML = html;
+      const page = template.content;
       const batch = page.querySelector('[data-gallery-view]');
       if (!batch) throw new Error('batch missing');
-      if (videoChannel && page.querySelector('[data-navigator-query]')?.dataset.navigatorQuery !== catalogPage?.dataset.navigatorQuery) {
+      if (catalogPage && page.querySelector('[data-navigator-query]')?.dataset.navigatorQuery !== catalogPage.dataset.navigatorQuery) {
         throw new Error('batch scope changed');
       }
-      const ids = new Set([...gallery.children].map((card) => card.id));
+      const ids = new Set();
       const cards = [...batch.children].filter((card) => {
-        if (!card.matches('.gallery-card') || ids.has(card.id)) return false;
+        if (!card.matches('.gallery-card') || cardIds.has(card.id) || ids.has(card.id)) return false;
         ids.add(card.id);
         return true;
       });
@@ -221,7 +326,7 @@
       // batch chain can be replayed, rather than opening only that later batch.
       const owner = new URL(global.location.href);
       owner.searchParams.delete('resume_scroll');
-      cards.forEach((card) => card.querySelectorAll('a[href]').forEach((link) => {
+      cards.forEach((card) => card.querySelectorAll('a[href*="return_to="]').forEach((link) => {
         const destination = new URL(link.href, owner);
         if (destination.origin !== owner.origin || !destination.searchParams.has('return_to')) return;
         const cardReturn = new URL(destination.searchParams.get('return_to'), owner);
@@ -235,12 +340,10 @@
       next.hidden = !following;
       if (following) next.href = following.href;
       status.textContent = following ? '' : '已全部載入';
-      bindCards();
-      root.dispatchEvent(new global.CustomEvent('flowinone:items-added'));
-      setNames(gallery.dataset.galleryNames);
+      bindCards(cards);
+      root.dispatchEvent(new global.CustomEvent('flowinone:items-added', {detail: {cards, next}}));
       const search = root.querySelector('[data-browse-filter]');
       if (search?.value) search.dispatchEvent(new global.Event('input'));
-      if (continuous()) observeMedia();
       if (autoGrid()) {
         // The new cards initially span one masonry row. Measure them before
         // deciding whether the pagination control is still in the viewport.
@@ -254,6 +357,7 @@
       status.textContent = '載入失敗，按「載入下一批」重試。';
       return false;
     } finally {
+      discardPrefetch();
       loading = false;
       next.removeAttribute('aria-disabled');
       gallery.removeAttribute('aria-busy');
@@ -262,38 +366,63 @@
   }
   function maybeLoad() {
     if (global.location.hash === '#album-related-heading') return;
-    if (!readyToLoad || restoring || failed || !next || next.hidden || root.hidden) return;
+    if (!readyToLoad || loading || restoring || failed || !next || next.hidden || root.hidden) return;
+    const isContinuous = continuous();
+    const isAutomaticGrid = autoGrid();
+    if (!isContinuous && !isAutomaticGrid && !canPrefetch) return;
     // Restoration itself can fire scroll and intersection events at the footer.
-    if (autoGrid() && restoredScroll === global.scrollY && root.activeElement !== next) return;
+    if (isAutomaticGrid && restoredScroll === global.scrollY && root.activeElement !== next) return;
     restoredScroll = undefined;
     const {top, bottom} = next.getBoundingClientRect();
-    if (continuous() ? top < global.innerHeight + 800 : autoGrid() && top < global.innerHeight && bottom > 0) {
-      void loadNext({keyboard: autoGrid() && next.matches(':focus-visible')});
+    if (isContinuous ? top < global.innerHeight + 800 : isAutomaticGrid && top < global.innerHeight && bottom > 0) {
+      void loadNext({keyboard: isAutomaticGrid && next.matches(':focus-visible')});
+    } else if (!isContinuous && !isAutomaticGrid && canPrefetch
+        && global.scrollY > 0 && bottom > 0 && top < global.innerHeight + 1400) {
+      prefetchNext();
     }
   }
-  const nextObserver = new global.IntersectionObserver(maybeLoad, {rootMargin: '800px 0px'});
+  function scheduleLoad() {
+    if (scrollFrame) return;
+    scrollFrame = global.requestAnimationFrame(() => {
+      scrollFrame = 0;
+      maybeLoad();
+    });
+  }
+  const nextObserver = new global.IntersectionObserver(scheduleLoad, {rootMargin: '800px 0px'});
   if (next) {
     nextObserver.observe(next);
+    new global.MutationObserver(() => {
+      if (prefetched && (next.hidden || prefetched.url !== next.href)) discardPrefetch();
+    }).observe(next, {attributes: true, attributeFilter: ['href', 'hidden']});
     next.addEventListener('click', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      if (pendingRestore) void restore();
+      if (restoring && failed) retryRestore = true;
+      else if (pendingRestore) void restore();
       else void loadNext({keyboard: autoGrid() && event.detail === 0});
     });
   }
   function observeMedia() {
+    queuedMedia.clear();
     gallery.querySelectorAll('[data-media-src]').forEach((media) => {
       mediaObserver.unobserve(media); mediaObserver.observe(media);
       if (!continuous() && media.tagName === 'VIDEO') media.pause();
     });
   }
   root.addEventListener('flowinone:view-changed', () => { scheduleLayout(); observeMedia(); maybeLoad(); updateShareLink(); });
-  root.addEventListener('flowinone:shape-changed', () => { scheduleLayout(); updateShareLink(); });
+  root.addEventListener('flowinone:shape-changed', (event) => {
+    scheduleLayout(event.detail?.cards);
+    updateShareLink();
+  });
   root.addEventListener('flowinone:columns-changed', () => {
     scheduleLayout();
     if (albumReader) observeMedia();
   });
-  global.addEventListener('scroll', maybeLoad, {passive: true});
+  root.addEventListener('submit', event => {
+    if (event.target.method !== 'dialog') discardPrefetch();
+  });
+  global.addEventListener('scroll', scheduleLoad, {passive: true});
+  global.addEventListener('pagehide', discardPrefetch);
   global.addEventListener('pagehide', savePosition);
   root.addEventListener('click', (event) => {
     const link = event.target.closest('.gallery-card a');
@@ -310,7 +439,7 @@
   let initial = initialUrl.searchParams.get('names');
   try { initial ||= global.localStorage.getItem(namesKey); } catch (_) { /* optional */ }
   setNames(initial || 'auto');
-  bindCards(); observeMedia();
+  bindCards();
 
   async function restore() {
     if (restoring) return;
@@ -344,6 +473,13 @@
       if (!failed || !autoGrid()) pendingRestore = null;
     }
     readyToLoad = true;
+    if (retryRestore) {
+      retryRestore = false;
+      if (pendingRestore) {
+        void restore();
+        return;
+      }
+    }
     if (!saved || continuous()) maybeLoad();
   }
   if (root.readyState === 'loading') root.addEventListener('DOMContentLoaded', restore, {once: true});

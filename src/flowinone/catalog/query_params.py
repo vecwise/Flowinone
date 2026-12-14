@@ -58,7 +58,7 @@ def query_pairs(query: CatalogQuery, *, cursor=None, return_to=None):
     if query.tags:
         pairs.extend((("tags", ",".join(query.tags)), ("tag_mode", query.tag_mode)))
     pairs.extend(('attribute', value) for value in query.attribute)
-    if query.attribute:
+    if query.attribute or query.attribute_scope != 'effective':
         pairs.append(('attribute_scope', query.attribute_scope))
     if query.country_mode != 'any' or any(v.startswith('country=') for v in query.attribute):
         pairs.append(('country_mode', query.country_mode))

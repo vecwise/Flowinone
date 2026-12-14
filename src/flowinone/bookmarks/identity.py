@@ -101,7 +101,8 @@ def _scoped(record: dict, source: dict) -> bool:
     return folder == prefix or folder.startswith(prefix + " / ")
 
 
-def reconcile_bound_bookmarks(conn, records: list[dict], source_path: str, *, _mirror_dispatch: bool = True) -> dict:
+def reconcile_bound_bookmarks(conn, records: list[dict], source_path: str, *,
+                              _mirror_dispatch: bool = True, _bindings=None, _all_records=None) -> dict:
     """Apply a full source observation atomically inside the caller transaction.
 
     Return record indexes handled by the registry (including held/excluded
@@ -122,7 +123,7 @@ def reconcile_bound_bookmarks(conn, records: list[dict], source_path: str, *, _m
     if _mirror_dispatch and source.get("sync_mode") == "mirror":
         from .mirror import reconcile_mirror
         return reconcile_mirror(conn, records, source)
-    bindings = [dict(row) for row in conn.execute(text(
+    bindings = _bindings if _bindings is not None else [dict(row) for row in conn.execute(text(
         "SELECT * FROM bookmark_bindings WHERE source_id=:source"
     ), {"source": source["id"]}).mappings()]
     by_guid = {b["guid"]: b for b in bindings if b["guid"]}
@@ -161,6 +162,7 @@ def reconcile_bound_bookmarks(conn, records: list[dict], source_path: str, *, _m
     groups = defaultdict(list)
     for binding in bindings:
         groups[(binding["catalog_item_id"], binding["resource_id"])].append(binding)
+    records_by_url = None
     now = utc_now_text()
     for (item_id, resource_id), group in groups.items():
         group_ids = {b["id"] for b in group}
@@ -198,12 +200,23 @@ def reconcile_bound_bookmarks(conn, records: list[dict], source_path: str, *, _m
             if any(other not in group_ids for other in others):
                 reason = "shared_row_other_source"
             bound_identities = {(r.get("guid"), r.get("chrome_id")) for r in observed.values()}
-            for r in records:
-                try:
-                    if normalize_resource_url(r["url"]) in old_urls and (r.get("guid"), r.get("chrome_id")) not in bound_identities:
-                        reason = reason or "shared_row_unbound_bookmark"
-                except ValueError:
-                    pass
+            if records_by_url is None:
+                records_by_url = defaultdict(list)
+                for record in records if _all_records is None else _all_records:
+                    try:
+                        records_by_url[normalize_resource_url(record["url"])].append(record)
+                    except ValueError:
+                        continue
+            for url in old_urls:
+                for record in records_by_url[url]:
+                    identity = record.get("guid"), record.get("chrome_id")
+                    if identity in bound_identities:
+                        continue
+                    if _all_records is not None and conn.execute(text("""
+                        SELECT 1 FROM bookmark_bindings WHERE source_id=:source AND guid=:guid
+                    """), {"source": source["id"], "guid": identity[0]}).scalar():
+                        continue
+                    reason = reason or "shared_row_unbound_bookmark"
             target_hash = hashlib.sha256(target.encode()).hexdigest()
             owner = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key=:key"),
                                  {"key": "url:" + target_hash}).scalar()

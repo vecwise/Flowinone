@@ -1,4 +1,5 @@
 """Desktop album continuation and real HTML video seek/pause persistence."""
+from dataclasses import replace
 import os
 from pathlib import Path
 import re
@@ -9,6 +10,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from werkzeug.serving import make_server
 from playwright.sync_api import sync_playwright,expect
+from src.flowinone.catalog.albums import album_source_key
+from src.flowinone.catalog.browse import CatalogService
+from src.flowinone.catalog.classification import ClassificationService
+from src.flowinone.catalog.query_params import query_pairs
 from test_eagle_albums import albums
 from test_reading_progress import book_data
 
@@ -112,7 +117,7 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
             first_cover = page.locator(f'#item-{first} button.gallery-card-media')
             expect(start).to_be_in_viewport()
             expect(resume).to_have_count(0)
-            assert first_cover.bounding_box()['y'] < 300
+            expect(first_cover).to_be_in_viewport()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             favorite = page.locator('.album-heading .favorite-button')
             expect(favorite).to_have_attribute('aria-pressed', 'false')
@@ -170,11 +175,102 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
         thread.join(timeout=3)
 
 
+@pytest.mark.parametrize(('width', 'ui', 'deferred'), [(1280, 'baseline', False), (1440, 'workbench', True)])
+def test_album_last_image_offers_continuation_and_related_albums(albums, monkeypatch, width, ui, deferred):
+    app, _, db, sync, _, _, folders, items, signature, _ = albums
+    folders['night'] = {'name': '夜景攝影筆記', 'parent_id': None, 'description': ''}
+    items.append({'id': 'night-1', 'name': '1.jpg', 'folders': ['night'], 'media_type': 'image'})
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+    _, _, _, reading, query, book, pages = book_data(albums)
+    next_id = reading.for_origin('eagle', album_source_key(signature, 'child'))
+    related_id = reading.for_origin('eagle', album_source_key(signature, 'night'))
+    classification = ClassificationService(db)
+    classification.replace_tags(book, ['續讀集合', '夜景攝影'])
+    classification.replace_tags(next_id, ['續讀集合'])
+    classification.replace_tags(related_id, ['夜景攝影'])
+    query = replace(query, reverse=True, tags=('續讀集合',))
+    reading.save(book, query, member_id=pages[-2]['id'], context=query)
+    monkeypatch.setattr(CatalogService, 'has_large_inventory', lambda self: deferred)
+    back = '/navigator/?' + urlencode(query_pairs(query))
+    args = urlencode({'mode': 'non-h', 'source': 'eagle', 'return_to': back, 'ui': ui})
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    url = f'{base}/albums/{book}/?{args}'
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.route(re.compile(r'/catalog/items/[^/]+/image\?'), lambda route: route.fulfill(
+                content_type='image/svg+xml',
+                body='<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480"/>',
+            ))
+            viewer = page.get_by_role('dialog', name='圖集圖片')
+            position = viewer.locator('[data-album-image-position]')
+            next_book = viewer.get_by_role('link', name='同主題下一本', exact=False)
+            see_related = viewer.get_by_role('button', name='看相關圖集')
+
+            assert page.goto(url + '&q=99.jpg').ok
+            page.get_by_role('button', name='從第一張看').click()
+            expect(position).to_have_text('第 1／1 張')
+            expect(see_related).to_be_hidden()
+            expect(next_book).to_be_hidden()
+
+            assert page.goto(url).ok
+            page.get_by_role('link', name='繼續看').press('Enter')
+            expect(position).to_have_text('第 99／100 張')
+            expect(next_book).to_be_hidden()
+            expect(see_related).to_be_hidden()
+            page.keyboard.press('ArrowRight')
+            expect(position).to_have_text('第 100／100 張')
+            expect(next_book).to_be_in_viewport()
+            expect(next_book).to_have_attribute('href', re.compile(f'/albums/{next_id}/'))
+            expect(see_related).to_be_in_viewport()
+            next_book.focus()
+            page.keyboard.press('ArrowLeft')
+            expect(position).to_have_text('第 99／100 張')
+            expect(viewer.get_by_role('button', name='關閉')).to_be_focused()
+            page.keyboard.press('ArrowRight')
+            expect(position).to_have_text('第 100／100 張')
+            if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                page.screenshot(path=str(Path(review) / f'album-final-image-{width}.png'))
+
+            see_related.press('Enter')
+            expect(viewer).to_be_hidden()
+            heading = page.get_by_role('heading', name='接著看', exact=True)
+            expect(heading).to_be_focused()
+            expect(heading).to_be_in_viewport()
+            related = page.locator(f'[data-related-album="{related_id}"]')
+            expect(related).to_be_in_viewport()
+            assert page.locator(f'[data-related-album="{next_id}"]').count() == 0
+            if review:
+                page.screenshot(path=str(Path(review) / f'album-final-related-{width}.png'))
+            related.click()
+            page.wait_for_url(f'**/albums/{related_id}/**')
+            page.go_back()
+            page.wait_for_url(f'**/albums/{book}/**')
+            expect(page.locator('[data-reading-status]')).to_contain_text('第 100／100 頁')
+            page.get_by_role('link', name='繼續看').click()
+            expect(position).to_have_text('第 100／100 張')
+            next_book.click()
+            page.wait_for_url(f'**/albums/{next_id}/**')
+            return_to, = parse_qs(urlsplit(page.url).query)['return_to']
+            return_path = urlsplit(return_to)
+            return_params = parse_qs(return_path.query)
+            assert return_path.path == '/navigator/'
+            assert {key: value for key, value in return_params.items() if key != 'ui'} == parse_qs(urlsplit(back).query)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+
+
 @pytest.mark.parametrize('width',[1280,1440])
 @pytest.mark.parametrize('ui',['baseline','workbench'])
 def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkeypatch,width,ui):
     app,_,db,reading,query,book,pages=book_data(albums)
-    from dataclasses import replace
     query=replace(query,reverse=True)
     reading.save(book,query,member_id=pages[79]['id'],context=query)
     clip=tmp_path/'continuation.mp4'

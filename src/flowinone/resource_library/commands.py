@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import click
 from flask import Flask, current_app
 
-from .database import backup_database, upgrade_database
+from .database import backup_database, restore_database, upgrade_database
 from .http import _database
 from .maintenance import rebuild_fts, retry_failed_jobs
 from .service import ResourceService
@@ -45,6 +46,30 @@ def register_resource_commands(app: Flask) -> None:
             click.echo(f"backup={backup_path}")
         upgrade_database(database_path)
         click.echo("resource database is at head")
+
+    @app.cli.command("resources-db-backup")
+    @click.option("--directory", type=click.Path(path_type=Path, file_okay=False))
+    def resources_db_backup(directory):
+        """Create and verify a SQLite backup outside the Flowinone data directory."""
+        try:
+            backup = backup_database(Path(current_app.config["FLOWINONE_RESOURCE_DB_PATH"]), directory)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if backup is None:
+            raise click.ClickException("找不到 Flowinone 主資料庫。")
+        click.echo(f"backup={backup}")
+
+    @app.cli.command("resources-db-restore")
+    @click.argument("backup", type=click.Path(path_type=Path, exists=True, dir_okay=False))
+    @click.option("--to", "destination", type=click.Path(path_type=Path, dir_okay=False))
+    def resources_db_restore(backup, destination):
+        """Restore a verified snapshot to a missing path. Stop web and worker first."""
+        path = destination or Path(current_app.config["FLOWINONE_RESOURCE_DB_PATH"])
+        try:
+            restored = restore_database(backup, path)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(f"restored={restored}")
 
     @app.cli.command("resources-rebuild-fts")
     def resources_rebuild_fts():

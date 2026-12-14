@@ -1,0 +1,48 @@
+{% set rules = review.stats.get('rules', []) %}
+{% set revision = review.stats.get('rules_revision', '') %}
+{% set rules_url = url_for('catalog.album_credit_filename_rules', role=review_filters.role, decision=review_filters.decision, q=review_filters.q, page=review.page) %}
+{% macro filename_rule_form(rule, title) %}
+  {% set edited = submitted_rule if submitted_rule and submitted_rule.rule_id == rule.id else none %}
+  {% set suffix = rule.id or 'new' %}
+  <form class="album-credit-rule-form" method="post" action="{{ rules_url }}" aria-label="{{ title }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="rules_revision" value="{{ revision }}">
+    <input type="hidden" name="rule_id" value="{{ rule.id }}">
+    <label for="rule-role-{{ suffix }}">角色
+      <select id="rule-role-{{ suffix }}" name="role">
+        {% for key, label in review_roles.items() %}
+        <option value="{{ key }}"{% if key == (edited.role if edited else rule.role) %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label for="rule-name-{{ suffix }}">建議署名
+      <input id="rule-name-{{ suffix }}" name="name" required maxlength="200" value="{{ edited.name if edited else rule.name }}">
+    </label>
+    <label for="rule-keywords-{{ suffix }}">比對字串（每行一個）
+      <textarea id="rule-keywords-{{ suffix }}" name="keywords" rows="2" maxlength="6000" required>{{ edited.keywords if edited else rule.patterns|join('\n') }}</textarea>
+    </label>
+    <div class="action-row album-credit-rule-actions">
+      <button type="submit" class="action-button{% if not rule.id %} primary{% endif %}" name="action" value="save">{{ '儲存並比對' if rule.id else '新增並比對' }}</button>
+      {% if rule.id %}<button type="submit" class="action-button" name="action" value="delete" formnovalidate>移除規則</button>{% endif %}
+    </div>
+  </form>
+{% endmacro %}
+<details id="filename-rules" class="album-credit-rules" {% if show_rules %}open{% endif %}>
+  <summary>檔名比對規則（{{ rules|length }}）</summary>
+  <p class="inventory-detail-note">Eagle 圖集名稱或已同步的成員檔名包含其中一個字串，就建立一筆待確認建議。只命中成員時會顯示命中的檔名。</p>
+  {% for message in get_flashed_messages(category_filter=['album-credit-filename-rules']) %}
+  <p class="resource-alert is-success" role="status">{{ message }}</p>
+  {% endfor %}
+  {% if rule_error %}<p class="resource-alert is-error" role="alert">{{ rule_error }}</p>{% endif %}
+  {% for rule in rules %}
+  {{ filename_rule_form(rule, rule.name ~ '的檔名規則') }}
+  {% endfor %}
+  {{ filename_rule_form({'id': '', 'role': 'model', 'name': '', 'patterns': []}, '新增檔名比對規則') }}
+  {% if rules %}
+  <form method="post" action="{{ rules_url }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="rules_revision" value="{{ revision }}">
+    <button type="submit" class="action-button" name="action" value="rescan">重新比對現有圖集</button>
+  </form>
+  {% endif %}
+</details>

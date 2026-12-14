@@ -73,7 +73,66 @@
       void load(branch);
     });
   }
-  search?.addEventListener('input',filter);
+  const deferred = [...sidebar.querySelectorAll('[data-workbench-folder-section]')];
+  function fetchFragment(fragment) {
+    return global.fetch(global.location.href, {headers: {'X-Flowinone-Fragment': fragment}});
+  }
+  async function loadSection(section) {
+    if (root.documentElement.dataset.ui !== 'workbench'
+      || !section.open || section.dataset.loaded || section.dataset.loading) return;
+    const content = section.querySelector('[data-workbench-folder-content]');
+    section.dataset.loading = '1';
+    section.setAttribute('aria-busy', 'true');
+    content.textContent = '載入資料夾…';
+    try {
+      const response = await fetchFragment('sidebar-' + section.dataset.workbenchFolderSection);
+      if (!response.ok) throw new Error();
+      const fragment = root.createElement('template');
+      fragment.innerHTML = await response.text();
+      const rendered = fragment.content.querySelector('[data-folder-section]');
+      if (!rendered) throw new Error();
+      rendered.querySelector('.workbench-folders-heading').remove();
+      content.replaceChildren(...rendered.childNodes);
+      section.dataset.loaded = '1';
+      bind(content);
+      if (search?.value) filter();
+    } catch (_) {
+      content.textContent = '無法載入資料夾。收合後再展開可重試。';
+    } finally {
+      delete section.dataset.loading;
+      section.removeAttribute('aria-busy');
+    }
+  }
+  deferred.forEach(section => {
+    section.addEventListener('toggle', () => { void loadSection(section); });
+    void loadSection(section);
+  });
+  if (deferred.length && sidebar.querySelector('[data-workbench-range-count][hidden]')) {
+    let countsRequested = false;
+    const fillCounts = async () => {
+      if (countsRequested || root.documentElement.dataset.ui !== 'workbench') return;
+      countsRequested = true;
+      try {
+        const response = await fetchFragment('sidebar-counts');
+        if (!response.ok) throw new Error();
+        const counts = await response.json();
+        sidebar.querySelectorAll('[data-workbench-range]').forEach(link => {
+          const count = link.querySelector('[data-workbench-range-count]');
+          if (!Number.isInteger(counts[link.dataset.workbenchRange])) return;
+          count.textContent = String(counts[link.dataset.workbenchRange]);
+          count.hidden = false;
+        });
+      } catch (_) { countsRequested = false; }
+    };
+    if (global.requestIdleCallback) global.requestIdleCallback(fillCounts);
+    else global.addEventListener('load', fillCounts, {once: true});
+    root.addEventListener('flowinone:ui-changed', fillCounts);
+  }
+  root.addEventListener('flowinone:ui-changed', () => deferred.forEach(section => { void loadSection(section); }));
+  search?.addEventListener('input', () => {
+    if (search.value.trim()) deferred.forEach(section => { section.open = true; });
+    filter();
+  });
   root.addEventListener('flowinone:ui-changed',()=>branches().forEach(branch=>{void load(branch);}));
   bind(sidebar);
 }(window));

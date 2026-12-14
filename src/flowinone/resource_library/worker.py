@@ -9,16 +9,18 @@ import threading
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Optional
+from functools import cached_property
+from typing import Optional, TYPE_CHECKING
 
 from sqlalchemy import text
 from src.flowinone.catalog.locking import database_is_locked
 
 from .database import ResourceDatabase, get_resource_database
-from .enrichment import EnrichmentService
 from .jobs import JobQueue
 from .models import utc_now_text
 
+if TYPE_CHECKING:
+    from .enrichment import EnrichmentService
 
 LOGGER = logging.getLogger(__name__)
 
@@ -29,11 +31,16 @@ class ResourceWorker:
     def __init__(self, database: Optional[ResourceDatabase] = None, max_workers: int = 2):
         self.database = database or get_resource_database()
         self.queue = JobQueue(self.database)
-        self.enrichment = EnrichmentService(self.database)
         self.max_workers = max(1, min(max_workers, 4))
         self.owner = f"{os.getpid()}:{uuid.uuid4().hex}"
         self.stop_event = threading.Event()
         self._last_heartbeat = 0.0
+
+    @cached_property
+    def enrichment(self) -> EnrichmentService:
+        from .enrichment import EnrichmentService
+
+        return EnrichmentService(self.database)
 
     def _heartbeat(self) -> None:
         now = time.monotonic()
@@ -80,6 +87,14 @@ class ResourceWorker:
             elif job.get("job_type") == "catalog_web_metrics":
                 from src.flowinone.catalog.web_metrics import WebMetricsService
                 WebMetricsService(self.database).refresh(job['payload']['metric_key'])
+            elif job.get("job_type") == "catalog_eagle_cast":
+                from src.flowinone.catalog.eagle_cast import export_eagle_cast
+
+                export_eagle_cast(self.database, job["payload"]["item_id"])
+            elif job.get('job_type') == 'catalog_image_thumbnail':
+                from src.flowinone.catalog.media_thumbnails import generate_image_cover
+
+                generate_image_cover(job['payload'])
             elif job.get("job_type") == "catalog_similarity":
                 from src.flowinone.catalog.similarity import CatalogSimilarityService
 
@@ -92,7 +107,8 @@ class ResourceWorker:
                 self.enrichment.process_job(job)
         except Exception as exc:
             status = self._retry_bookkeeping(lambda: self.queue.fail(str(job["id"]), str(exc)))
-            self._retry_bookkeeping(lambda: self.enrichment.record_failure(job.get("resource_id"), str(exc)))
+            if job.get("resource_id"):
+                self._retry_bookkeeping(lambda: self.enrichment.record_failure(job["resource_id"], str(exc)))
             LOGGER.warning(
                 "resource_job_failed",
                 extra={
@@ -115,7 +131,7 @@ class ResourceWorker:
                     exists = conn.execute(text('SELECT 1 FROM resources WHERE id=:id'),{'id':resource_id}).scalar()
                 if not exists:
                     from src.flowinone.bookmarks.mirror import prune_resource_files
-                    prune_resource_files(self.database)
+                    prune_resource_files(self.database, resource_ids=(resource_id,))
         self._retry_bookkeeping(lambda: self.queue.complete(str(job["id"])))
         LOGGER.info(
             "resource_job_complete",

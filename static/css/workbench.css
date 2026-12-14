@@ -23,12 +23,10 @@ html[data-ui="workbench"] .navigator-page { grid-template-rows: auto 1fr; }
 html[data-ui="workbench"] .navigator-page > .browse-controls { grid-column: 2; grid-row: 1; padding: 0; border: 0; }
 html[data-ui="workbench"] .navigator-page > .browse-content { display: block; grid-column: 2; grid-row: 2; min-width: 0; }
 html[data-ui="workbench"] .navigator-page > .navigator-sessions { grid-column: 2; }
-html[data-ui="workbench"] .navigator-page .catalog-quick-bar { display: none; }
-html[data-ui="workbench"] .navigator-page .catalog-toolbar { justify-content: end; padding-bottom: 12px; border-bottom: 1px solid var(--fo-border); }
-html[data-ui="workbench"] .workbench-media-slot { display: block; margin-right: auto; }
-html[data-ui="workbench"] .workbench-media-slot select { min-height: 40px; width: 180px; padding: 6px 10px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); font: inherit; }
+html[data-ui="workbench"] .navigator-page :is(.catalog-toolbar, .catalog-quick-bar) { flex: 1 1 100%; }
+html[data-ui="workbench"] .workbench-media-slot:not(:empty) { display: block; }
+html[data-ui="workbench"] .workbench-media-slot select { min-height: 36px; width: 165px; padding: 6px 10px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); font: inherit; }
 html[data-ui="workbench"] .navigator-page .catalog-result-title { gap: 5px 10px; }
-html[data-ui="workbench"] .navigator-page .catalog-source-summary { flex-basis: 100%; border: 0; padding: 0; }
 html[data-ui="workbench"] .navigator-page .gallery-results-heading { align-items: start; }
 .workbench-sidebar-intro { display: grid; gap: 6px; padding: 0 12px 20px; }
 .workbench-sidebar-intro > span { font-size: 1rem; font-weight: 750; }
@@ -45,6 +43,7 @@ html[data-ui="workbench"] .navigator-page .gallery-results-heading { align-items
 .workbench-folder-tree { margin-top: 8px; }
 .workbench-folder-reset { grid-column: 2; color: var(--fo-muted-text); }
 .workbench-folders-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 8px; }
+summary.workbench-folders-heading { display: list-item; cursor: pointer; font-size: .84rem; font-weight: 700; }
 .workbench-folders h2 { margin: 0; font-size: .84rem; }
 .workbench-folders-heading > span { color: var(--fo-muted-text); font-size: .68rem; }
 .workbench-folders input { width: 100%; min-width: 0; min-height: 36px; margin: 12px 0 10px; padding: 6px 10px; border: 1px solid var(--fo-border); border-radius: 6px; background: var(--fo-surface); color: var(--fo-text); font: inherit; font-size: .8rem; }

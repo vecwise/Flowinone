@@ -1,0 +1,104 @@
+"""Bounded background generation for missing Gallery image covers."""
+
+from contextlib import closing
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+from stat import S_ISREG
+from tempfile import NamedTemporaryFile
+
+from PIL import Image, ImageOps
+
+from src.file_handler.paths import IMAGE_EXTENSIONS
+from src.file_handler.thumbnails.images import MAX_IMAGE_EDGE, WEBP_QUALITY
+from src.flowinone.paths import data_dir
+from src.flowinone.resource_library.models import new_id, utc_now_text
+
+JOB_TYPE = 'catalog_image_thumbnail'
+
+
+def image_fingerprint(source: Path) -> str | None:
+    try:
+        stat = source.stat()
+    except OSError:
+        return None
+    if not S_ISREG(stat.st_mode):
+        return None
+    return sha256(f'1:{stat.st_dev}:{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_size}'.encode()).hexdigest()[:24]
+
+
+def _source_key(source):
+    return sha256(os.fsencode(source)).hexdigest()
+
+
+def generated_image_cover(source, fingerprint):
+    key = _source_key(source)
+    return data_dir() / 'thumbnails' / 'items' / 'images' / key[:2] / f'{key}-{fingerprint}.webp'
+
+
+def request_image_cover(database, source, root, fingerprint):
+    payload = json.dumps({'source': str(source), 'root': str(root), 'fingerprint': fingerprint})
+    values = {'id': new_id(), 'key': f'global:{JOB_TYPE}:{_source_key(source)}', 'type': JOB_TYPE,
+              'payload': payload, 'fingerprint': fingerprint, 'now': utc_now_text()}
+    try:
+        # File requests may arrive in bursts. SQLite coordinates concurrent
+        # enqueues while media responses stay independent of a busy writer.
+        with closing(sqlite3.connect(database.path, timeout=0)) as conn, conn:
+            conn.execute('''
+                INSERT INTO processing_jobs(
+                    id,job_key,job_type,status,priority,attempts,max_attempts,payload_json,
+                    input_hash,run_after,created_at,updated_at
+                )
+                SELECT :id,:key,:type,'pending',90,0,2,:payload,:fingerprint,:now,:now,:now
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM processing_jobs
+                    WHERE job_type=:type AND status IN ('pending','retry','running') LIMIT 1 OFFSET 127
+                )
+                ON CONFLICT(job_key) DO UPDATE SET
+                    status='pending',attempts=0,payload_json=excluded.payload_json,input_hash=excluded.input_hash,
+                    run_after=excluded.run_after,updated_at=excluded.updated_at,
+                    lease_owner=NULL,lease_expires_at=NULL,started_at=NULL,finished_at=NULL,error_message=NULL
+                WHERE processing_jobs.status!='running'
+                  AND (processing_jobs.input_hash!=excluded.input_hash OR processing_jobs.status='complete')
+            ''', values)
+    except sqlite3.OperationalError:
+        # Another image visit can enqueue it after the writer is available.
+        pass
+
+
+def generate_image_cover(payload):
+    source = Path(payload['source'])
+    root = Path(payload['root'])
+    if (not source.is_absolute() or not root.is_absolute() or source.resolve() != source
+            or root.resolve() != root or not source.is_relative_to(root)
+            or source.suffix.lower().lstrip('.') not in IMAGE_EXTENSIONS):
+        return
+    fingerprint = payload['fingerprint']
+    if image_fingerprint(source) != fingerprint:
+        return
+    target = generated_image_cover(source, fingerprint)
+    if target.is_file():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=target.parent, suffix='.webp', delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        with Image.open(source) as image:
+            if image.width * image.height > 48_000_000:
+                raise ValueError('Image is too large for background cover generation')
+            image.draft('RGB', (MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))
+            image.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
+            image = ImageOps.exif_transpose(image)
+            if image.mode not in ('RGB', 'RGBA'):
+                image = image.convert('RGBA' if 'transparency' in image.info or 'A' in image.getbands() else 'RGB')
+            image.save(temporary, format='WEBP', quality=WEBP_QUALITY, method=4)
+        if image_fingerprint(source) != fingerprint:
+            return
+        os.replace(temporary, target)
+        for old in target.parent.glob(f'{_source_key(source)}-*.webp'):
+            if old != target:
+                old.unlink(missing_ok=True)
+    finally:
+        temporary.unlink(missing_ok=True)

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from src.file_handler.thumbnails.worker import ThumbnailWorker
 
 from .catalog.watch import CatalogSourceWatcher
+from .resource_library.database import backup_database_if_due
 from .resource_library.worker import ResourceWorker
 
 
@@ -57,6 +58,16 @@ class WorkerRuntime:
         except Exception:
             LOGGER.exception("%s stopped unexpectedly", name)
 
+    def _run_database_backups(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                snapshot = backup_database_if_due(self.resource_worker.database.path)
+                if snapshot:
+                    LOGGER.info("database backup: %s", snapshot)
+            except Exception:
+                LOGGER.exception("database backup failed")
+            self.stop_event.wait(3600)
+
     def run_forever(self) -> None:
         self._threads = [
             threading.Thread(
@@ -77,6 +88,10 @@ class WorkerRuntime:
                     args=("catalog source watcher", self.source_watcher.run_forever),
                     name="flowinone-catalog-watch-runtime",
                 )
+            )
+        if getattr(self.resource_worker, "database", None) is not None:
+            self._threads.append(
+                threading.Thread(target=self._run_database_backups, name="flowinone-database-backup")
             )
         if self.home_warmup is not None:
             self._threads.append(threading.Thread(target=self._run,

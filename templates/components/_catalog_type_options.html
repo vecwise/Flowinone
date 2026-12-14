@@ -1,0 +1,10 @@
+<option value="">全部類型</option>
+{% if defer_stats %}
+  {% for item_type, label in item_type_labels.items() if item_type != 'bookmark' %}
+  <option value="{{ item_type }}"{% if query.item_type == item_type %} selected{% endif %}>{{ label }}</option>
+  {% endfor %}
+{% else %}
+  {% for item_type, count in payload.facets.types.items() if item_type != 'bookmark' %}
+  <option value="{{ item_type }}"{% if query.item_type == item_type %} selected{% endif %}>{{ item_type_labels.get(item_type, item_type) }} ({{ count }})</option>
+  {% endfor %}
+{% endif %}

@@ -14,7 +14,9 @@ from routes import register_routes
 from src.eagle_api.models import EaglePage
 from src.flowinone.catalog import blueprint as catalog_blueprint
 from src.flowinone.catalog import eagle_sync
+from src.flowinone.catalog.classification import labelled_values
 from src.flowinone.catalog.service import CatalogService, CatalogSyncService
+from src.flowinone.catalog.video_cast import merge_cast_note
 from src.flowinone.resource_library.database import get_resource_database
 
 
@@ -200,6 +202,38 @@ def test_eagle_video_refresh_merges_confirmed_data_and_keeps_404_as_a_note(monke
         assert dict(conn.execute(text("SELECT source,raw_description FROM catalog_metadata_inputs")).all()) == {
             "eagle:one": original, "eagle-refresh:one": refresh, "eagle-refresh-404:one": missing,
         }
+
+
+def test_crawler_video_import_keeps_source_metrics_tags_and_confirmed_cast(monkeypatch, tmp_path):
+    database = get_resource_database(tmp_path / "crawler-video.db")
+    url = "https://clips.test/abc/video/title"
+    note = {"schemaVersion": 1, "sourceSite": "Clips", "fetchedAt": "2026-01-01T00:00:00+00:00",
+            "metadata": {"url": url, "mediaType": "video", "actors": ["Credited actor"],
+                         "statistics": {"viewCount": 123},
+                         "fieldCoverage": {"version": 1, "statuses": {"people": "found"},
+                                           "values": {"people": ["Credited actor"]}}}}
+    cast = [{"id": "a" * 32, "name": "Confirmed actor"}]
+    item = {**_item("one", "One", tags=("manual",)), "media_type": "video", "ext": "mp4",
+            "original_url": url, "description": merge_cast_note(json.dumps(note), cast)}
+    _install_eagle(monkeypatch, [item])
+    sync, catalog = CatalogSyncService(database), CatalogService(database)
+    assert sync.sync(("eagle",))["eagle"]["count"] == 1
+    with database.engine.connect() as conn:
+        item_id = conn.execute(text("SELECT id FROM catalog_items WHERE identity_key='eagle:one'")).scalar_one()
+        assert tuple(conn.execute(text("SELECT view_count, observed_at FROM catalog_web_metrics")).one()) == (
+            123, "2026-01-01T00:00:00+00:00")
+        assert conn.execute(text("SELECT person_id FROM item_people WHERE source='user'")).scalar_one() == cast[0]["id"]
+    imported = catalog.get(item_id)
+    assert "manual" in imported["tags"]
+    assert imported["classification"]["fields"]["people"]["values"] == ["Credited actor"]
+
+
+def test_crawler_collection_description_retains_labelled_manual_credits():
+    note = {"schemaVersion": 1, "metadata": {"mediaType": "comic", "authors": ["Source credit"]},
+            "previousAnnotation": "作畫：Manual credit\n附註：Keep this"}
+    fields = labelled_values(json.dumps(note))
+    assert fields["metadata.authors"] == ["Source credit"]
+    assert fields["作畫"] == "Manual credit"
 
 
 def test_eagle_sync_resumes_only_after_validating_the_last_committed_page(

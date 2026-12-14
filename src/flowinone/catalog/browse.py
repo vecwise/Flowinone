@@ -24,7 +24,8 @@ from .locking import database_is_locked
 from .media import media_category_sql
 from .site_domains import EAGLE_ALBUM_SITE_DOMAINS_SQL, SITE_DOMAIN_SQL
 from .user_state import write_user_action, user_state_transaction
-from .query import CATALOG_SOURCES, CatalogQuery, _fts_query, _json, _search_terms
+from .query import CATALOG_SOURCES, CatalogQuery, _json
+from .search import MATCH_NAMES, compile_search
 from .targets import BrowseTargetService
 from .bookmark_archive import origin_archive_sql
 
@@ -254,6 +255,15 @@ class CatalogService:
         with self.database.engine.connect() as conn:
             return int(conn.execute(text(f"SELECT COUNT(*) FROM catalog_items i WHERE is_deleted=0 AND {visibility}")).scalar() or 0)
 
+    def has_large_inventory(self) -> bool:
+        with self.database.engine.connect() as conn:
+            return conn.exec_driver_sql('SELECT 1 FROM catalog_items LIMIT 1 OFFSET 10000').scalar() is not None
+
+    def prepared_total(self, query):
+        context = self._navigator_cache_context(query)
+        count = self._browse_cache.get_total(*context)
+        return home_cache.load(self.database, 'navigator:total', context) if count is None else count
+
     def folder_children(self, parent: str = "", *, limit: int = 24, archive: str = "active", context: CatalogQuery | None = None) -> list[dict[str, Any]]:
         """Show direct Chrome folder children while counting bookmarked items below them."""
         parent = parent.strip()[:500]
@@ -268,7 +278,9 @@ class CatalogService:
                 cached = home_cache.load(self.database, 'navigator:bookmark_roots', cache_context)
                 if isinstance(cached, list):
                     return cached
-            context_clause, context_params = _mode_sql(self.database, context.mode, context.channel)
+            from .channels import MEDIA_CHANNELS
+            context_clause, context_params = _mode_sql(self.database, context.mode,
+                                                      context.channel if context.channel in MEDIA_CHANNELS else '')
         with self.database.engine.connect() as conn:
             rows = conn.execute(text(f"""
                 WITH folders AS (
@@ -330,10 +342,11 @@ class CatalogService:
     @staticmethod
     def _row(row: Any) -> dict[str, Any]:
         result = dict(row)
+        search_reason = result.pop("search_reason", None)
         match_reason = None
         for field, label, key in _MATCH_REASON_FIELDS:
             value = str(result.pop(key, "") or "")
-            if _MATCH_MARKER_START not in value:
+            if match_reason or _MATCH_MARKER_START not in value:
                 continue
             excerpt = " ".join(
                 value.replace(_MATCH_MARKER_START, "")
@@ -345,7 +358,9 @@ class CatalogService:
                 "label": label,
                 "excerpt": excerpt[:360],
             }
-            break
+        if not match_reason and search_reason:
+            _, field, excerpt = search_reason.split("\x1f", 2)
+            match_reason = {"field": field, "label": MATCH_NAMES[field], "excerpt": " ".join(excerpt.split())[:360]}
         result["tags"] = [tag for tag in str(result.pop("tag_names", "") or "").split("\x1f") if tag]
         result["sources"] = [source for source in str(result.pop("source_names", "") or "").split(",") if source]
         result["favorite"] = bool(result.get("favorite"))
@@ -355,63 +370,72 @@ class CatalogService:
             result["match_reason"] = match_reason
         return result
 
-    def membership_query(self, query: CatalogQuery, *, topic_search=False):
+    def membership_query(self, query: CatalogQuery, *, candidate_ids=None, prefer_capture_index=False):
         """Compile an unpaged item set with the same filters as Navigator."""
-        joins, conditions, params, _rank, _match, prefix, _eagle = self._selection_plan(query, topic_search=topic_search)
-        return f"{prefix} SELECT DISTINCT i.id FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}", params
+        joins, conditions, params, _rank, _match, prefix, _eagle = self._selection_plan(query, search_details=False)
+        source = "catalog_items i"
+        if candidate_ids is not None:
+            params["membership_candidates"] = json.dumps(sorted(candidate_ids))
+            source = "json_each(:membership_candidates) candidate CROSS JOIN catalog_items i ON i.id=candidate.value"
+        elif prefer_capture_index and query.added_from:
+            source += " INDEXED BY idx_catalog_items_captured"
+        return f"{prefix} SELECT DISTINCT i.id FROM {source} {' '.join(joins)} WHERE {' AND '.join(conditions)}", params
 
     @staticmethod
     def _album_collapse_scope(query, *, browse_results, eagle_allowed):
+        from .channels import MEDIA_CHANNELS
         mixed_eagle = (browse_results and eagle_allowed and 'eagle' in query.sources
-                       and not (query.media or query.item_type or query.channel)
+                       and not (query.media or query.item_type or query.channel in MEDIA_CHANNELS)
                        and not query.target.startswith('eagle_folder:'))
         if not query.album_reading and (query.presentation == 'works' or mixed_eagle):
             return replace(query, presentation='', channel='', media='', item_type='album', cursor='')
         return None
 
     def quick_explore_choices(self, query, field):
-        from .quick_explore import count_choices
+        return self._quick_explore_choices({field: query})[field]
 
-        key, revision = self._navigator_cache_context(query)
-        context = key + f':explore={field}', revision
-        choices = self._browse_cache.get_explore_choices(*context)
-        if choices is None or home_cache.is_publishing():
-            prepared = home_cache.load(self.database, 'navigator:explore', context)
-            if prepared is None:
-                if choices is None:
-                    choices = count_choices(self, query, field)
+    def quick_explore_rows(self, query):
+        from .quick_explore import ROWS, choice_query
+
+        queries = {field: base for field, _ in ROWS if (base := choice_query(query, field)) is not None}
+        return self._quick_explore_choices(queries)
+
+    def _quick_explore_choices(self, queries):
+        from .quick_explore import count_choice_fields
+
+        results, misses = {}, {}
+        publishing = home_cache.is_publishing()
+        for field, query in queries.items():
+            key, revision = self._navigator_cache_context(query)
+            context = f'{key}:explore={field}', revision
+            choices = self._browse_cache.get_explore_choices(*context)
+            if choices is None or publishing:
+                prepared = home_cache.load(self.database, 'navigator:explore', context)
+                if prepared is not None:
+                    choices = tuple(tuple(choice) for choice in prepared)
+                elif choices is None:
+                    _, fields = misses.setdefault((key, revision), (query, {}))
+                    fields[field] = context
+                    continue
+                else:
+                    home_cache.store(self.database, 'navigator:explore', context, choices)
+                self._browse_cache.store_explore_choices(*context, choices)
+            results[field] = choices
+
+        for query, fields in misses.values():
+            for field, choices in count_choice_fields(self, query, tuple(fields)).items():
+                context = fields[field]
                 home_cache.store(self.database, 'navigator:explore', context, choices)
-            else:
-                choices = tuple(tuple(choice) for choice in prepared)
-            self._browse_cache.store_explore_choices(*context, choices)
-        return choices
+                self._browse_cache.store_explore_choices(*context, choices)
+                results[field] = choices
+        return results
 
-    @staticmethod
-    def keyword_membership_query(keywords):
-        """Union topic searches with one FTS pass and one Chinese text pass.
+    def keyword_membership_query(self, keywords, *, attribute_scope='effective'):
+        prefix, params = compile_search(self.database, keywords, attribute_scope=attribute_scope)
+        return (f"{prefix} SELECT id FROM search_ids" if prefix else "SELECT NULL AS id WHERE 0"), params
 
-        Match the Collection search semantics without ranking/snippets or
-        repeating a whole-library tag aggregation once per keyword.
-        Visibility, mode and other filters are applied by the enclosing set.
-        """
-        terms = [_fts_query(value) for value in keywords]
-        groups = [re.findall(r'[\w\u3400-\u9fff-]+', value.lower())[:24]
-                  for value in keywords if re.search(r'[\u3400-\u9fff]', value)]
-        params = {'keyword_fts': ' OR '.join('(' + term + ')' for term in terms if term),
-                  'keyword_chinese': json.dumps(groups, ensure_ascii=False)}
-        fts = 'SELECT catalog_item_id AS id FROM catalog_fts WHERE catalog_fts MATCH :keyword_fts'
-        if not groups:
-            return fts, params
-        return '''WITH topic_text AS MATERIALIZED (
-            SELECT a.id,lower(COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' ||
-                COALESCE((SELECT group_concat(ct.name,' ') FROM catalog_item_tags cit
-                    JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=a.id),'')) AS body
-            FROM catalog_items a)
-            ''' + fts + ''' UNION SELECT t.id FROM topic_text t WHERE EXISTS (
-                SELECT 1 FROM json_each(:keyword_chinese) phrase WHERE NOT EXISTS (
-                    SELECT 1 FROM json_each(phrase.value) word WHERE instr(t.body,word.value)=0))''', params
-
-    def _selection_plan(self, query, candidate_ids=None, *, topic_search=False, browse_results=False):
+    def _selection_plan(self, query, candidate_ids=None, *, browse_results=False,
+                        check_members_per_item=False, search_details=True):
         params: dict[str, Any] = {"limit": query.limit + 1, "seed": query.seed or 1}
         joins = ["LEFT JOIN item_user_state us ON us.catalog_item_id=i.id"]
         conditions = ["i.is_deleted=0", "COALESCE(us.hidden,0)=0"]
@@ -534,11 +558,19 @@ class CatalogService:
         if parent_query is not None:
             # Find matching albums before pagination. Works tabs also suppress
             # pages when the matching album belongs to another tab.
-            parent_sql, parent_params = self.membership_query(parent_query, topic_search=topic_search)
+            parent_sql, parent_params = self.membership_query(parent_query)
             parent_sql = re.sub(r':([a-zA-Z_]\w*)', lambda match: ':works_' + match[1], parent_sql)
             params.update({'works_' + key: value for key, value in parent_params.items()})
-            conditions.append('''i.id NOT IN (WITH work_scope AS MATERIALIZED (''' + parent_sql + ''')
-                SELECT am.member_id FROM work_scope ws JOIN catalog_album_members am ON am.album_id=ws.id)''')
+            if check_members_per_item:
+                # An ordered page can stop early. Check only the candidates
+                # it reaches through the existing member-to-album index.
+                conditions.append('''NOT EXISTS (SELECT 1 FROM catalog_album_members am
+                    WHERE am.member_id=i.id AND EXISTS (
+                        SELECT 1 FROM (''' + parent_sql + ''') work WHERE work.id=am.album_id
+                    ))''')
+            else:
+                conditions.append('''i.id NOT IN (WITH work_scope AS MATERIALIZED (''' + parent_sql + ''')
+                    SELECT am.member_id FROM work_scope ws JOIN catalog_album_members am ON am.album_id=ws.id)''')
         rank_expression = "0.0"
         match_select = """
             NULL AS fts_matched_title,
@@ -547,118 +579,25 @@ class CatalogService:
             NULL AS fts_matched_content,
         """
         search_prefix = ""
-        fts = _fts_query(query.q)
-        album_search = query.channel == 'album' and not query.album_reading
-        metadata_search = query.channel == 'video' or album_search
-        if query.q and not (fts or metadata_search):
-            conditions.append("0=1")
-        if query.q and (fts or metadata_search):
-            from .aliases import AliasMap, normalized
-            with self.database.engine.connect() as conn:
-                aliases=AliasMap(conn)
-            alias_kinds = [kind for kind in ('tag', 'people') if aliases.known(kind, query.q)]
-            extra_matches = []
-            if alias_kinds:
-                variants={v for kind in alias_kinds for v in aliases.variants(kind,query.q)}
-                fts=' OR '.join('('+_fts_query(v)+')' for v in sorted(variants) if _fts_query(v))
-            if metadata_search or 'tag' in alias_kinds:
-                params['search_tags'] = json.dumps(aliases.variants('tag', query.q))
-                extra_matches.append('''SELECT it.catalog_item_id FROM catalog_tags t
-                    JOIN catalog_item_tags it ON it.tag_id=t.id
-                    WHERE t.normalized_name IN (SELECT value FROM json_each(:search_tags))''')
-            if 'people' in alias_kinds:
-                from .classification import filter_sql
-                from .aliases import PEOPLE_FIELDS
-                for field in PEOPLE_FIELDS:
-                    clause, bindings = filter_sql([field + '=' + query.q])
-                    for key in sorted(bindings, key=len, reverse=True):
-                        name = 'search_alias_' + field + '_' + key
-                        clause = clause.replace(':' + key, ':' + name)
-                        params[name] = bindings[key]
-                    extra_matches.append('SELECT i.id FROM catalog_items i WHERE ' + clause)
-                params['search_alias_people'] = json.dumps(aliases.variants('people', query.q))
-                extra_matches.append('''SELECT ip.catalog_item_id FROM item_people ip JOIN people p ON p.id=ip.person_id
-                    WHERE flowinone_label(p.display_name) IN (SELECT value FROM json_each(:search_alias_people))''')
-            if metadata_search:
-                params['search_metadata'] = normalized(query.q)
-                # Imported classifications live separately from the FTS document.
-                extra_matches.append('''SELECT v.catalog_item_id FROM catalog_field_values v, json_each(v.values_json) j
-                    WHERE v.field_key IN ('people', 'topics') AND j.type='text'
-                    AND flowinone_label(j.value)=:search_metadata
-                    AND (v.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values u
-                        WHERE u.catalog_item_id=v.catalog_item_id AND u.field_key=v.field_key AND u.source='user'))''')
-            if album_search:
-                from .classification import filter_sql
-                # Check matching member values against the same effective-field
-                # rules used by album details and filters.
-                for field in ('people', 'topics'):
-                    bind = f'search_common_{field}'
-                    predicate, _ = filter_sql((), choice=(field, 'candidate.value'), item='candidate.album_id')
-                    predicate = predicate.replace(':classification_choice_key', ':' + bind)
-                    params[bind] = field
-                    extra_matches.append(f'''SELECT candidate.album_id FROM (
-                        SELECT DISTINCT m.album_id, j.value FROM catalog_field_values v
-                        JOIN catalog_album_members m ON m.member_id=v.catalog_item_id
-                        JOIN json_each(v.values_json) j
-                        WHERE v.field_key=:{bind} AND j.type='text' AND flowinone_label(j.value)=:search_metadata
-                    ) candidate WHERE {predicate}''')
-            params["fts"] = fts or '""'
-            words = _search_terms(query.q.lower()) if re.search(r'[\u3400-\u9fff]', query.q) else []
-            substring_cte = ''
-            title_fallback = "''"
-            if words:
-                # unicode61 treats uninterrupted Chinese as one token. Keep
-                # album substring matching, and allow topic resources to find
-                # Chinese phrases inside longer titles/descriptions/tags.
-                title_conditions = []
-                broad_substring = topic_search or query.target.startswith('collection:')
-                searchable = ("COALESCE(a.title,'') || ' ' || COALESCE(a.description,'') || ' ' || "
-                              "COALESCE((SELECT group_concat(ct.name,' ') FROM catalog_item_tags cit "
-                              "JOIN catalog_tags ct ON ct.id=cit.tag_id WHERE cit.catalog_item_id=a.id),'')"
-                              if broad_substring else "a.title")
-                for number, word in enumerate(words):
-                    params[f"album_word_{number}"] = word
-                    title_conditions.append(f"instr(lower({searchable}),:album_word_{number})>0")
-                if not broad_substring:
-                    title_conditions.append("a.item_type='album'")
-                substring_cte = ("substring_matches AS MATERIALIZED (SELECT a.id FROM catalog_items a WHERE "
-                                 + " AND ".join(title_conditions) + "), ")
-                extra_matches.append("SELECT id FROM substring_matches")
-                if not alias_kinds:
-                    title_fallback = "CASE WHEN i.id IN (SELECT id FROM substring_matches) THEN char(1)||i.title||char(2) END"
-            if extra_matches:
-                search_prefix = """
-                    WITH search_matches AS MATERIALIZED (
-                        SELECT catalog_item_id,bm25(catalog_fts) AS rank,
-                               highlight(catalog_fts,1,char(1),char(2)) AS title_match,
-                               highlight(catalog_fts,2,char(1),char(2)) AS description_match,
-                               highlight(catalog_fts,3,char(1),char(2)) AS tags_match,
-                               snippet(catalog_fts,4,char(1),char(2),'…',20) AS content_match
-                        FROM catalog_fts WHERE catalog_fts MATCH :fts
-                    ), """ + substring_cte + """search_ids AS (
-                        SELECT catalog_item_id FROM search_matches
-                        UNION """ + " UNION ".join(extra_matches) + ") "
-                joins.extend([
-                    "JOIN search_ids si ON si.catalog_item_id=i.id",
-                    "LEFT JOIN search_matches sm ON sm.catalog_item_id=i.id",
-                ])
-                params["album_exact"] = query.q.lower()
-                rank_expression = "CASE WHEN i.item_type='album' AND lower(i.title)=:album_exact THEN -1000000 ELSE COALESCE(sm.rank,0) END"
-                match_select = f"""
-                    COALESCE(sm.title_match,{title_fallback}) AS fts_matched_title,
-                    sm.description_match AS fts_matched_description,
-                    sm.tags_match AS fts_matched_tags,sm.content_match AS fts_matched_content,
-                """
+        if query.q:
+            search_prefix, search_params = compile_search(
+                self.database, [query.q], details=search_details, attribute_scope=query.attribute_scope,
+            )
+            params.update(search_params)
+            if search_prefix:
+                joins.append("JOIN search_ids found ON found.id=i.id")
+                if search_details:
+                    joins.append("LEFT JOIN search_rank ranked ON ranked.id=i.id")
+                    params["album_exact"] = query.q.lower()
+                    rank_expression = ("CASE WHEN i.item_type='album' AND lower(i.title)=:album_exact "
+                                       "THEN -1000000 ELSE COALESCE(ranked.rank,0) END")
+                    match_select = """
+                        ranked.title AS fts_matched_title, ranked.description AS fts_matched_description,
+                        ranked.tags AS fts_matched_tags, ranked.content AS fts_matched_content,
+                        found.reason AS search_reason,
+                    """
             else:
-                joins.append("JOIN catalog_fts f ON f.catalog_item_id=i.id")
-                conditions.append("catalog_fts MATCH :fts")
-                rank_expression = "bm25(catalog_fts)"
-                match_select = """
-                    highlight(catalog_fts, 1, char(1), char(2)) AS fts_matched_title,
-                    highlight(catalog_fts, 2, char(1), char(2)) AS fts_matched_description,
-                    highlight(catalog_fts, 3, char(1), char(2)) AS fts_matched_tags,
-                    snippet(catalog_fts, 4, char(1), char(2), '…', 20) AS fts_matched_content,
-                """
+                conditions.append("0=1")
 
         return joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed
 
@@ -715,6 +654,7 @@ class CatalogService:
         candidate_ids: tuple[str, ...] | None = None,
         include_facets: bool = True,
         include_items: bool = True,
+        include_total: bool = True,
         prepare_first_page: bool = False,
         include_explore_choices: bool = False,
     ) -> dict[str, Any]:
@@ -734,6 +674,9 @@ class CatalogService:
             raise PreferenceChanged('偏好已更新，請從第一批重新瀏覽。')
         joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed = self._selection_plan(
             query, candidate_ids, browse_results=candidate_ids is None,
+            search_details=include_items or prepare_first_page,
+            check_members_per_item=(include_items and not include_total and bool(query.mode)
+                                    and not query.q and query.sort == 'recently_added'),
         )
         sort_expression, direction, secondary_expression, id_direction = self._ordering(query, rank_expression, params, profile, eagle_allowed)
         filter_conditions = conditions
@@ -748,18 +691,22 @@ class CatalogService:
                 params['cursor_added'] = cursor.get('preference_added')
                 tie_condition = f'(({secondary_expression}) {comparator} :cursor_added OR (({secondary_expression})=:cursor_added AND {tie_condition}))'
             page_conditions.append(f"(({sort_expression}) {comparator} :cursor_sort OR (({sort_expression})=:cursor_sort AND {tie_condition}))")
+            if query.sort == 'recently_added':
+                # Allow the recency index to seek directly to the cursor date.
+                page_conditions.append(f"({sort_expression}) {comparator}= :cursor_sort")
 
         eagle_clause = "" if eagle_allowed else "AND o.source_kind!='eagle'"
         secondary_select = f'{secondary_expression} AS preference_added,' if secondary_expression else ''
         secondary_order = f'preference_added {direction},' if secondary_expression else ''
-        cache_context = self._navigator_cache_context(query) if candidate_ids is None else None
+        cache_context = self._navigator_cache_context(query) if candidate_ids is None and (
+            include_total or include_facets or prepare_first_page or (include_items and not cursor and query.channel == 'video')
+        ) else None
         facets = None
         if cache_context and include_facets and include_explore_choices and query.channel == 'video':
             # When the scopes are identical, the facet totals replace a second membership scan.
             facets = self.facets(query, include_explore_choices=True)
         page_context = None
         prepared_ids = None
-        page_source = "catalog_items i"
         if (include_items or prepare_first_page) and cache_context and query.channel == 'video' and (
             not cursor and not query.reverse and query.sort == 'recently_added' and query.limit <= NAVIGATOR_PAGE_MAX
         ):
@@ -767,25 +714,10 @@ class CatalogService:
             saved_page = home_cache.load(self.database, 'navigator:page', page_context)
             if isinstance(saved_page, list) and all(isinstance(item_id, str) for item_id in saved_page):
                 prepared_ids = saved_page
-            if prepared_ids is not None and include_items:
-                # Drive the lookup by the prepared IDs. Keep current visibility
-                # checks and load the card's personal state during the request.
-                page_source = "json_each(:prepared_ids) prepared CROSS JOIN catalog_items i ON i.id=prepared.value"
-                params['prepared_ids'] = json.dumps(prepared_ids[:query.limit + 1])
         page_filter = ' AND '.join(page_conditions)
         page_joins = ' '.join(joins)
         order_by = f"sort_value {direction}, {secondary_order} i.id {id_direction}"
-        card_prefix, card_joins, card_filter = search_prefix, page_joins, page_filter
-        if page_context and prepared_ids is None and include_items and not query.q:
-            # Keep the sort narrow. Load card metadata and correlated aggregates
-            # only for the IDs that make it onto this page.
-            card_prefix = f"""WITH live_page AS MATERIALIZED (
-                SELECT i.id, ({sort_expression}) AS sort_value FROM catalog_items i {page_joins}
-                WHERE {page_filter} ORDER BY {order_by} LIMIT :limit
-            )"""
-            page_source = "live_page p CROSS JOIN catalog_items i ON i.id=p.id"
-            card_joins, card_filter = "LEFT JOIN item_user_state us ON us.catalog_item_id=i.id", "1=1"
-        sql = f"""{card_prefix}
+        card_columns = f"""
             SELECT i.*, COALESCE(us.favorite,0) AS favorite, COALESCE(us.hidden,0) AS hidden,
                    COALESCE(us.open_count,0) AS open_count, us.last_viewed_at,
                    ({sort_expression}) AS sort_value,
@@ -793,9 +725,6 @@ class CatalogService:
                    {match_select}
                    (SELECT GROUP_CONCAT(name, char(31)) FROM (SELECT DISTINCT t.name AS name FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id WHERE it.catalog_item_id=i.id ORDER BY t.name)) AS tag_names,
                    (SELECT GROUP_CONCAT(DISTINCT source_kind) FROM catalog_origins o WHERE o.catalog_item_id=i.id AND o.stale=0 {eagle_clause} AND {origin_archive_sql('o', query.archive)}) AS source_names
-            FROM {page_source} {card_joins}
-            WHERE {card_filter}
-            ORDER BY {order_by} LIMIT :limit
         """
         total = self._browse_cache.get_total(*cache_context) if cache_context else None
         if cache_context and (total is None or home_cache.is_publishing()):
@@ -805,15 +734,39 @@ class CatalogService:
                 self._browse_cache.store_total(*cache_context, total)
             elif total is not None:
                 home_cache.store(self.database, 'navigator:total', cache_context, total)
-        needs_total = total is None
+        needs_total = include_total and total is None
         new_page_ids = None
+        rows = []
         with self.database.engine.connect() as conn:
-            rows = list(conn.execute(text(sql), params).mappings()) if include_items else []
             if prepare_first_page and page_context and prepared_ids is None:
+                if include_items:
+                    conn.exec_driver_sql("BEGIN")
                 ids_sql = f"""{search_prefix} SELECT i.id FROM catalog_items i {page_joins}
                     WHERE {page_filter}
                     ORDER BY ({sort_expression}) {direction}, i.id {id_direction} LIMIT :limit"""
                 new_page_ids = list(conn.execute(text(ids_sql), {**params, 'limit': NAVIGATOR_PAGE_MAX + 1}).scalars())
+                prepared_ids = new_page_ids
+            if include_items:
+                page_source = "catalog_items i"
+                card_prefix, card_joins, card_filter = search_prefix, page_joins, page_filter
+                if prepared_ids is not None:
+                    # A cold visit already selected the IDs for the shared
+                    # cache. Hydrate that slice in the same read snapshot.
+                    page_source = "json_each(:prepared_ids) prepared CROSS JOIN catalog_items i ON i.id=prepared.value"
+                    params['prepared_ids'] = json.dumps(prepared_ids[:query.limit + 1])
+                elif not query.q and (page_context or not include_total):
+                    # Sort IDs before loading card metadata and aggregates.
+                    secondary_column = f', {secondary_expression} AS preference_added' if secondary_expression else ''
+                    card_prefix = f"""WITH live_page AS MATERIALIZED (
+                        SELECT i.id, ({sort_expression}) AS sort_value{secondary_column} FROM catalog_items i {page_joins}
+                        WHERE {page_filter} ORDER BY {order_by} LIMIT :limit
+                    )"""
+                    page_source = "live_page p CROSS JOIN catalog_items i ON i.id=p.id"
+                    card_joins, card_filter = "LEFT JOIN item_user_state us ON us.catalog_item_id=i.id", "1=1"
+                sql = f"""{card_prefix} {card_columns}
+                    FROM {page_source} {card_joins} WHERE {card_filter}
+                    ORDER BY {order_by} LIMIT :limit"""
+                rows = list(conn.execute(text(sql), params).mappings())
             if needs_total:
                 count_sql = f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(filter_conditions)}"
                 count_params = {key: value for key, value in params.items() if key not in {"limit", "cursor_sort", "cursor_id"}}
@@ -829,24 +782,37 @@ class CatalogService:
         if secondary_expression and rows:
             preference_cursor['preference_added'] = rows[-1]['preference_added']
         next_cursor = self._encode_cursor(query, rows[-1]["sort_value"], rows[-1]["id"], **preference_cursor) if has_more and rows else None
-        from .classification import decorate_items
-        with self.database.engine.connect() as conn:
-            items = [self._row(row) for row in rows]
-            from .preferences import features, decorate_feedback
-            item_features = {item['id']: features(item['title'], item['tags']) for item in items} if profile else None
-            items = decorate_items(conn, items)
-            decorate_feedback(conn, items, query.mode, profile=profile, item_features=item_features)
-            if query.sort == 'website_views':
-                from .web_metrics import decorate_metrics
-                decorate_metrics(conn, items, query, eagle_allowed)
-                coverage = int(conn.execute(text(f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(filter_conditions)} AND ({sort_expression})>=0"), params).scalar() or 0)
-            else:
-                coverage = None
+        items = [self._row(row) for row in rows]
+        coverage = None
+        if items or (query.sort == 'website_views' and include_total):
+            with self.database.engine.connect() as conn:
+                items, coverage = self._decorate_page(
+                    conn, items, query, profile, eagle_allowed,
+                    coverage_sql=(
+                        f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i "
+                        f"{' '.join(joins)} WHERE {' AND '.join(filter_conditions)} AND ({sort_expression})>=0"
+                    ) if query.sort == 'website_views' and include_total else None,
+                    params=params,
+                )
         return {
             "items": items, "next_cursor": next_cursor, "total_estimate": total, "query": query.public_dict(),
             "website_metrics_known": coverage, "preference_profile": profile.public() if profile else None,
             "facets": (facets if facets is not None else self.facets(query)) if include_facets else {},
         }
+
+    @staticmethod
+    def _decorate_page(conn, items, query, profile, eagle_allowed, *, coverage_sql, params):
+        from .classification import decorate_items
+        from .preferences import features, decorate_feedback
+
+        item_features = {item['id']: features(item['title'], item['tags']) for item in items} if profile else None
+        items = decorate_items(conn, items)
+        decorate_feedback(conn, items, query.mode, profile=profile, item_features=item_features)
+        if query.sort == 'website_views':
+            from .web_metrics import decorate_metrics
+            decorate_metrics(conn, items, query, eagle_allowed)
+        coverage = int(conn.execute(text(coverage_sql), params).scalar() or 0) if coverage_sql else None
+        return items, coverage
 
     def image_sequence(self, query: CatalogQuery) -> list[str]:
         """Snapshot image order with the exact browse membership and ordering plan."""
@@ -899,14 +865,35 @@ class CatalogService:
             matches.update(item["id"] for item in page["items"])
         return matches
 
-    def facets(self, query: CatalogQuery, *, include_explore_choices: bool = False) -> dict[str, Any]:
-        """Return catalog facets with live sync state kept outside the cache."""
+    @staticmethod
+    def _facet_scope(query):
         # Ordinary facets are already mode-wide; channel facets depend on the
         # selected sources and album reading target, but not page-level filters.
-        scope = CatalogQuery.create(channel=query.channel, mode=query.mode, archive=query.archive,
-                                    sources=query.sources if query.channel else CATALOG_SOURCES,
-                                    album_reading=query.album_reading,
-                                    target=query.target if query.album_reading else '')
+        return CatalogQuery.create(channel=query.channel, mode=query.mode, archive=query.archive,
+                                   sources=query.sources if query.channel else CATALOG_SOURCES,
+                                   album_reading=query.album_reading,
+                                   target=query.target if query.album_reading else '')
+
+    def has_prepared_explore(self, query):
+        from .quick_explore import ROWS, choice_query
+
+        context = self._navigator_cache_context(self._facet_scope(query))
+        if not (self._browse_cache.get_facets(*context) or home_cache.has(self.database, 'navigator:facets', context)):
+            return False
+        for field, _ in ROWS:
+            base = choice_query(query, field)
+            if base is None:
+                continue
+            key, revision = self._navigator_cache_context(base)
+            context = key + f':explore={field}', revision
+            if (self._browse_cache.get_explore_choices(*context) is None
+                    and not home_cache.has(self.database, 'navigator:explore', context)):
+                return False
+        return True
+
+    def facets(self, query: CatalogQuery, *, include_explore_choices: bool = False) -> dict[str, Any]:
+        """Return catalog facets with live sync state kept outside the cache."""
+        scope = self._facet_scope(query)
         context = self._navigator_cache_context(scope)
         share_explore = include_explore_choices and scope.channel == 'video' and not scope.album_reading
         cached = self._browse_cache.get_facets(*context)
@@ -914,14 +901,19 @@ class CatalogService:
             prepared = home_cache.load(self.database, 'navigator:facets', context)
             if prepared is None:
                 if cached is None:
-                    explore_fields = ()
+                    explore_fields = []
                     if share_explore:
                         from .quick_explore import ROWS, choice_query
 
                         signature = scope.filter_signature()
-                        explore_fields = tuple(field for field, _ in ROWS if
-                                               (base := choice_query(query, field)) is not None
-                                               and base.filter_signature() == signature)
+                        for field, _ in ROWS:
+                            base = choice_query(query, field)
+                            if base is None or base.filter_signature() != signature:
+                                continue
+                            explore_context = f'{context[0]}:explore={field}', context[1]
+                            if (self._browse_cache.get_explore_choices(*explore_context) is None
+                                    and not home_cache.has(self.database, 'navigator:explore', explore_context)):
+                                explore_fields.append(field)
                     cached = self._compute_facets(scope, explore_fields=explore_fields, context=context)
                 home_cache.store(self.database, 'navigator:facets', context, vars(cached))
             else:
@@ -951,17 +943,26 @@ class CatalogService:
                 f"FROM catalog_origins WHERE stale=0 AND {origin_visibility} AND {archive_clause} "
                 f"AND catalog_item_id IN (SELECT i.id FROM catalog_items i WHERE {mode_clause}) GROUP BY source_kind"
             ), mode_params))
-            types = tuple(tuple(row) for row in conn.execute(text(
-                "SELECT item_type,COUNT(*) FROM catalog_items i "
-                f"WHERE is_deleted=0 AND {visibility} GROUP BY item_type"
-            ), mode_params))
-            tags = tuple(tuple(row) for row in conn.execute(text(
-                f"SELECT {tag_display_sql('t.name')} AS name,COUNT(DISTINCT it.catalog_item_id) AS count "
-                "FROM catalog_tags t JOIN catalog_item_tags it ON it.tag_id=t.id "
-                f"JOIN catalog_items i ON i.id=it.catalog_item_id WHERE {visibility} "
-                "GROUP BY 1 ORDER BY count DESC,1 LIMIT 100"
-            ), mode_params))
-        return _CachedFacets(sources=sources, types=types, tags=tags)
+            rows = conn.execute(text(f'''WITH visible AS MATERIALIZED (
+                    SELECT i.id, i.item_type, i.is_deleted FROM catalog_items i WHERE {visibility}
+                ), labels AS MATERIALIZED (
+                    SELECT t.id, {tag_display_sql('t.name')} AS label FROM catalog_tags t
+                ), top_tags AS (
+                    SELECT l.label, COUNT(DISTINCT v.id) AS count
+                    FROM visible v CROSS JOIN catalog_item_tags it ON it.catalog_item_id=v.id
+                    JOIN labels l ON l.id=it.tag_id
+                    GROUP BY l.label ORDER BY count DESC, l.label LIMIT 100
+                )
+                SELECT 'types' AS facet, item_type AS name, COUNT(*) AS count
+                    FROM visible WHERE is_deleted=0 GROUP BY item_type
+                UNION ALL SELECT 'tags', label, count FROM top_tags
+                ORDER BY facet, count DESC, name
+            '''), mode_params).all()
+        return _CachedFacets(
+            sources=sources,
+            types=tuple(sorted((name, count) for facet, name, count in rows if facet == 'types')),
+            tags=tuple((name, count) for facet, name, count in rows if facet == 'tags'),
+        )
 
     def _channel_facets(self, query: CatalogQuery, *, explore_fields=(), context=None) -> _CachedFacets:
         """Compute all channel facets from one materialized membership set."""

@@ -4,6 +4,8 @@
   <input type="hidden" name="names" value="{{ request.args.get('names', 'auto') }}">
 {% endmacro %}
 {% set search_channel_label = browse_channels.get(query.channel, '') %}
+{% set search_placeholder = '搜尋圖集' if query.channel == 'album' else '搜尋影片' if query.channel == 'video' else '搜尋 ' ~ search_channel_label if search_channel_label else '搜尋' ~ collection.label ~ '內的資源' if collection else '空格分隔關鍵字，雙引號搜尋片語' %}
+{% import 'components/_search_suggestions.html' as suggestions %}
 <div class="catalog-toolbar">
   <div class="workbench-search-home" data-workbench-search-home></div>
   <form id="navigator-query" class="gallery-query navigator-query" method="get" {% if query.album_reading %}action="{{ url_for('catalog.navigator_page') }}"{% endif %} role="search" aria-label="{{ '搜尋漫畫／圖集' if query.album_reading else '收藏搜尋與篩選' }}">
@@ -17,15 +19,13 @@
     <div class="gallery-search-field">
       <svg class="catalog-search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
       {% if not collection %}<label class="sr-only" for="navigator-q">{{ '搜尋' ~ search_channel_label if search_channel_label else '搜尋目前收藏' }}</label>{% endif %}
-      <input id="navigator-q"{% if collection %} aria-describedby="collection-heading"{% endif %} type="search" name="q" value="{{ '' if query.album_reading else query.q }}" placeholder="{{ '搜尋' ~ search_channel_label ~ '標題、標籤或內容' if search_channel_label else '搜尋' ~ collection.label ~ '內的資源' if collection else '搜尋標題、標籤或收藏內容' }}" autocomplete="off">
+      <input id="navigator-q" aria-describedby="{{ 'collection-heading ' if collection else '' }}navigator-search-help" type="search" name="q" value="{{ '' if query.album_reading else query.q }}" placeholder="{{ search_placeholder }}" autocomplete="off" {{ suggestions.input_attributes('navigator-search-suggestions') }}>
+      {{ suggestions.panel('navigator-search-suggestions') }}
+      <span class="sr-only" id="navigator-search-help">每個條件都要符合。用雙引號搜尋片語。輸入 tag:、country: 或 person: 後，用方向鍵與 Enter 選取候選。</span>
     </div>
     <button class="action-button primary" type="submit">搜尋</button>
-    {% if not collection and not query.channel %}{% include 'components/_catalog_media_select.html' %}{% endif %}
+    {% if media_scope_options %}{% include 'components/_media_scope_picker.html' %}{% endif %}
+    {% include 'components/_search_syntax.html' %}
+    {% if not collection and query.channel not in browse_media_channels %}{% include 'components/_catalog_media_select.html' %}{% endif %}
   </form>
-  {% if not query.album_reading %}
-  {% if not collection %}<div class="workbench-media-slot" data-workbench-media-slot></div>{% endif %}
-  {% if not collection and capture_collection_url and query.channel != 'video' %}<a class="action-button" href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
-  {% if not collection %}{% include 'components/_catalog_advanced_filters.html' %}{% endif %}
-  {% include 'components/_catalog_topics.html' %}
-  {% endif %}
 </div>

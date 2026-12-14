@@ -7,12 +7,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
-from sqlalchemy import text
+from sqlalchemy import event, text
 from werkzeug.serving import make_server
 
 from run import create_app
 from src.file_handler.thumbnails.extensions import LOCAL_PROVIDER_ENV, load_local_provider
 from src.flowinone.catalog.aliases import AliasService
+from src.flowinone.catalog.browse import CatalogService
 from src.flowinone.catalog.classification import ClassificationService
 from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.site_domains import site_domain_from_url
@@ -65,6 +66,40 @@ def option(soup, field, label):
 
 def titles(soup):
     return {heading.get_text(strip=True) for heading in soup.select('[data-navigator-item] h3')}
+
+
+def test_shared_choice_scope_partitions_sources_modes_and_catalog_revisions(video_library):
+    database = get_resource_database(Path(video_library.config['FLOWINONE_RESOURCE_DB_PATH']))
+    service = CatalogService(database)
+    query = CatalogQuery.create(mode='non-h', sources=['local'])
+    scans = []
+
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        if statement.startswith('WITH scope AS MATERIALIZED'):
+            scans.append(statement)
+
+    event.listen(database.engine, 'before_cursor_execute', capture)
+    try:
+        local = service.quick_explore_rows(query)
+        assert dict(local['tags'])['street'] == 3
+        assert dict(local['country']) == {'日本': 1, '台灣': 3, '韓國': 1}
+        assert dict(local['people']) == {'A': 2, 'B': 3}
+        assert len(scans) == 1
+        assert service.quick_explore_rows(query) == local
+        assert len(scans) == 1
+
+        assert dict(service.quick_explore_rows(replace(query, sources=('resources',)))['tags']) == {'street': 1}
+        assert not any(service.quick_explore_rows(replace(query, mode='music')).values())
+        assert len(scans) == 3
+
+        with database.engine.connect() as conn:
+            item = conn.execute(text("SELECT id FROM catalog_items WHERE title='Street A'")).scalar_one()
+        ClassificationService(database).replace_tags(item, ['refreshed tag'])
+        refreshed = service.quick_explore_rows(query)
+        assert dict(refreshed['tags'])['refreshed tag'] == 1
+        assert len(scans) == 4
+    finally:
+        event.remove(database.engine, 'before_cursor_execute', capture)
 
 
 @pytest.fixture
@@ -521,13 +556,21 @@ def test_album_detail_metadata_recommendations_and_resume_keep_scope(album_detai
     }).status_code == 200
     detail = page(client, cover['href'])
     resume = detail.find('a', string='繼續看')
+    client.set_cookie('flowinone_media_scope', 'h')
     resumed = client.get(resume['href'])
     assert resumed.status_code == 302
     assert urlsplit(resumed.location).path == f'/albums/{book}/'
     assert urlsplit(resumed.location).fragment == f'item-{member}'
     assert parse_qs(urlsplit(resumed.location).query)['open_viewer'] == ['1']
     back = page(client, resumed.location).select_one('[data-album-return]')['href']
-    assert back == f'{search}#item-{book}'
+    destination = urlsplit(back)
+    assert destination.path == '/navigator/'
+    assert parse_qs(destination.query) == {
+        **parse_qs(urlsplit(search).query),
+        'mode': ['non-h'],
+    }
+    assert destination.fragment == f'item-{book}'
+    assert page(client, back).select_one('body')['data-browse-mode'] == 'non-h'
 
 
 def test_album_edit_updates_existing_filter_counts_atomically(album_detail_library):
@@ -644,6 +687,7 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             tab.locator('[data-gallery-view-option="list"]').click()
             tab.locator('#navigator-q').press('Enter')
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'grid')
+            tab.locator('.catalog-result-options > summary').click()
             tab.locator('[data-gallery-columns-option="2"]').click()
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-columns', '2')
             tab.locator(f'#item-{book} .gallery-card-media').press('Enter')

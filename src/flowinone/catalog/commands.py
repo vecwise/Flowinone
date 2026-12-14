@@ -16,6 +16,19 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-album-credit-scan')
+    def catalog_album_credit_scan():
+        """Scan Eagle folder notes into the album credit review queue."""
+        from .album_credit_review import AlbumCreditReviewService
+        from .eagle_library import EagleLibraryError
+        from src.file_handler.models import ExternalServiceError
+
+        try:
+            stats = AlbumCreditReviewService(_database()).scan()
+        except (EagleLibraryError, ExternalServiceError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo({key: value for key, value in stats.items() if key != 'library_signature'})
+
     @app.cli.command('catalog-media-review-import')
     @click.argument('path', type=click.Path(path_type=Path, exists=True, dir_okay=False))
     def catalog_media_review_import(path):

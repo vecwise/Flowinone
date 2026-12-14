@@ -119,9 +119,10 @@ def test_duplicate_episode_versions_skip_to_a_distinct_visible_episode(library, 
     for detail_id in (original, copy):
         response = client.get(f'/watch/{detail_id}/?source=local')
         assert response.status_code == 200
-        region = BeautifulSoup(response.data, 'html.parser').select_one('.series-navigation')
+        detail = BeautifulSoup(response.data, 'html.parser')
+        region = detail.select_one('.series-navigation')
         assert first in region.select_one('[data-series-step="previous"]')['href']
-        assert last in region.select_one('[data-series-step="next"]')['href']
+        assert last in detail.select_one('.video-watch-related [data-series-step="next"]')['href']
         assert 'Field Notes Episode 3' not in region.get_text()
         assert len(region.select('ol li')) == 4
 
@@ -138,7 +139,14 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
     with db.write_transaction() as conn:
         for number in (10, 2, 1):
             sync._upsert(conn, identity_key=f'note-{number}', source_kind='local', source_key=f'note-{number}',
-                         item_type='video', title=f'Field Notes Episode {number}', detail_uri='/video/example.mp4')
+                         item_type='video', title=f'Field Notes Episode {number}', detail_uri='/video/example.mp4',
+                         tags=[('field recording', 'user')])
+        related_ids = {
+            sync._upsert(conn, identity_key=f'field-study-{number}', source_kind='local', source_key=f'field-study-{number}',
+                         item_type='video', title=f'Field recording study {number}', detail_uri='/video/example.mp4',
+                         tags=[('field recording', 'user')])
+            for number in range(5)
+        }
 
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -182,13 +190,37 @@ def test_confirmed_series_desktop_collection_and_both_readers(albums, width, ui)
                 if review:
                     series.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(review) / f'series-{route.strip("/")}-{width}.png'))
-                series.get_by_role('link', name=f'下一集 {episodes[2]}').click()
+                if route == '/watch/':
+                    rail = page.locator('.video-watch-related')
+                    next_episode = rail.get_by_role('link', name=f'下一集 · {episodes[2]}', exact=False)
+                    playwright.expect(rail.locator('a').first).to_have_attribute('data-series-step', 'next')
+                    playwright.expect(next_episode).to_be_in_viewport()
+                    related = rail.locator('[data-related-item]')
+                    playwright.expect(related).to_have_count(4)
+                    playwright.expect(related.last).to_be_in_viewport()
+                    assert set(related.evaluate_all('links => links.map(link => link.dataset.relatedItem)')) <= related_ids
+                    assert series.locator('[data-series-step="next"]').count() == 0
+                    if review:
+                        page.evaluate('window.scrollTo(0, 0)')
+                        page.screenshot(path=str(Path(review) / f'next-episode-{width}.png'))
+                else:
+                    next_episode = series.get_by_role('link', name=f'下一集 {episodes[2]}')
+                    playwright.expect(page.locator('.album-related [data-reading-next]')).to_contain_text('同系列下一本')
+                next_episode.click()
                 page.wait_for_url(f'**{destinations[2]}**')
-                assert series.locator('[data-series-step="next"]').count() == 0
+                assert page.locator('[data-series-step="next"]').count() == 0
                 back = series.get_by_role('link', name=f'上一集 {episodes[1]}')
                 back.focus()
                 page.keyboard.press('Enter')
                 page.wait_for_url(f'**{destinations[1]}**')
+                if route == '/watch/':
+                    href = related.first.get_attribute('href')
+                    related.first.press('Enter')
+                    page.wait_for_url(f'**{urlsplit(href).path}**')
+                    playwright.expect(page.locator('#media-reading-title')).to_contain_text('Field recording study')
+                    playwright.expect(rail.locator('[data-series-step="next"]')).to_have_count(0)
+                    page.go_back()
+                    page.wait_for_url(f'**{destinations[1]}**')
             browser.close()
     finally:
         server.shutdown()

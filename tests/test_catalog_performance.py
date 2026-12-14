@@ -88,7 +88,7 @@ def test_navigator_home_100k_topics_query_contract(tmp_path, monkeypatch):
         for _ in range(2):
             statements.clear()
             started = time.perf_counter()
-            response = client.get("/navigator/?scope=all&source=local")
+            response = client.get("/navigator/?scope=all&source=local&stats=1")
             timings.append(time.perf_counter() - started)
             assert response.status_code == 200
             soup = BeautifulSoup(response.data, "html.parser")
@@ -127,6 +127,50 @@ def test_smart_collection_100k_keyword_union_and_warm_membership(tmp_path):
         assert result['total_estimate'] == 3 and len(result['items']) == 2 and result['next_cursor']
     print(f'smart_collection_100k cold={timings[0]:.3f}s warm={timings[1]:.3f}s')
     assert timings[0] < 3.5 and timings[1] < .75
+
+
+@pytest.mark.performance
+def test_catalog_100k_cross_field_search_with_short_chinese_term(tmp_path):
+    database = _catalog_100k(tmp_path)
+    with database.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO catalog_fts(catalog_item_id,title) SELECT id,title FROM catalog_items")
+        conn.exec_driver_sql("""INSERT INTO catalog_field_values
+            SELECT id,'country','user','["日本"]','now' FROM catalog_items ORDER BY id LIMIT 10000""")
+        conn.exec_driver_sql("""INSERT INTO catalog_field_values
+            SELECT id,'people','user','["Alex Lee"]','now' FROM catalog_items ORDER BY id LIMIT 100""")
+    service = CatalogService(database)
+    for keywords in ('Item 日本 "Alex Lee"', 'Item country:日本 person:"Alex Lee"'):
+        query = CatalogQuery.create(q=keywords, sources=['local'], limit=48)
+        timings = []
+        for _ in range(2):
+            started = time.perf_counter()
+            page = service.list(query, include_facets=False)
+            timings.append(time.perf_counter() - started)
+            assert page['total_estimate'] == 100
+            assert len(page['items']) == 48 and page['next_cursor']
+        print(f'catalog_100k_search {keywords} cold={timings[0]:.3f}s warm={timings[1]:.3f}s')
+        assert timings[0] < 3.5 and timings[1] < 1.5
+
+
+@pytest.mark.performance
+def test_search_suggestions_with_100k_classified_items(tmp_path):
+    from src.flowinone.catalog.search_suggestions import suggestions
+
+    database = _catalog_100k(tmp_path)
+    with database.write_transaction() as conn:
+        conn.exec_driver_sql("""INSERT INTO catalog_field_values
+            SELECT id,'country','user',json_array('日本'),'now' FROM catalog_items""")
+        conn.exec_driver_sql("""INSERT INTO catalog_field_values
+            SELECT id,'people','user',json_array('Alex ' || substr(title,-3)),'now' FROM catalog_items""")
+    service = CatalogService(database)
+    query = CatalogQuery.create(sources=['local'], mode='non-h')
+
+    for field, prefix, expected in [('country', '', ['日本']), ('person', 'Alex 009', ['Alex 009'])]:
+        started = time.perf_counter()
+        assert suggestions(service, query, field, prefix) == expected
+        elapsed = time.perf_counter() - started
+        print(f'catalog_search_suggestions_100k {field}={elapsed:.3f}s')
+        assert elapsed < 2.5
 
 
 @pytest.mark.performance

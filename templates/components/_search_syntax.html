@@ -1,0 +1,24 @@
+{% macro search_example(query) -%}
+  <button type="button" class="search-syntax-example" data-search-example="{{ query }}" aria-label="帶入範例 {{ query }}"><code>{{ query }}</code></button>
+{%- endmacro %}
+<details class="search-syntax compact-menu">
+  <summary>搜尋語法</summary>
+  <div class="search-syntax-panel compact-menu-panel">
+    <p>點選範例帶入搜尋框，編輯後即可送出。</p>
+    <dl>
+      <div>
+        <dt>空格代表 AND</dt>
+        <dd>{{ search_example('街拍 夜景') }} 會找出同時符合兩個詞的收藏。</dd>
+      </div>
+      <div>
+        <dt>雙引號搜尋片語</dt>
+        <dd>{{ search_example('"street photography"') }} 兩詞須在同一欄位連續出現。</dd>
+      </div>
+      <div>
+        <dt>指定欄位</dt>
+        <dd><code>tag:</code> 指定標籤、<code>country:</code> 指定國家、<code>person:</code> 指定人物。可和一般關鍵字混用。</dd>
+        <dd>{{ search_example('夜景 tag:街拍 country:日本 person:"Alex Lee"') }}</dd>
+      </div>
+    </dl>
+  </div>
+</details>

@@ -11,7 +11,7 @@ from .web_metrics import website_target
 def video_option(item, mode):
     if item.get('media_uri'):
         source = url_for('catalog.catalog_video_playback', item_id=item['id'],
-                         source=item['launch_source'], mode=mode)
+                         source=item['launch_source'], mode=mode, channel='music' if mode == 'music' else 'video')
         return {'source': source, 'embed': '', 'original': item.get('original_uri'), 'label': '站內播放'}
     original = item.get('original_uri')
     target = website_target(original)

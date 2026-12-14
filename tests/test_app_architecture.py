@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import io
 import logging
+import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -27,6 +30,64 @@ def test_root_entry_points_keep_shared_config_and_assets(tmp_path):
     app = create_app(_test_config(tmp_path))
     assert Path(app.root_path) == root
     assert app.test_client().get("/static/css/main_styles.css").status_code == 200
+
+
+def test_readiness_checks_current_database_without_loading_inventory(tmp_path, monkeypatch):
+    from src.flowinone.catalog.inventory import InventoryService
+    from src.flowinone.resource_library.database import upgrade_database
+
+    def unexpected_query(*_args):
+        raise AssertionError("readiness loaded the inventory")
+
+    monkeypatch.setattr(InventoryService, "overview", unexpected_query)
+    settings = {**_test_config(tmp_path), "FLOWINONE_AUTO_MIGRATE": False}
+    path = Path(settings["FLOWINONE_RESOURCE_DB_PATH"])
+    client = create_app(settings).test_client()
+    assert client.get("/readyz").status_code == 503
+    assert not path.exists()
+
+    upgrade_database(path)
+    assert client.get("/readyz").status_code == 200
+
+
+def test_current_database_skips_alembic_upgrade(tmp_path, monkeypatch):
+    from alembic import command
+
+    from src.flowinone.resource_library.database import ensure_database_current, upgrade_database
+
+    path = tmp_path / "current.sqlite3"
+    upgrade_database(path)
+
+    def unexpected_upgrade(*_args):
+        raise AssertionError("current database entered the Alembic upgrade environment")
+
+    monkeypatch.setattr(command, "upgrade", unexpected_upgrade)
+    upgrade_database(path)
+    ensure_database_current(path)
+
+
+def test_idle_resource_worker_defers_extractors_and_pdf_renderer(tmp_path):
+    script = """
+import sys
+from src.flowinone.resource_library.worker import ResourceWorker
+
+worker = ResourceWorker()
+assert 'src.flowinone.resource_library.enrichment' not in sys.modules
+assert 'src.flowinone.resource_library.extractors' not in sys.modules
+assert 'fitz' not in sys.modules and 'pymupdf' not in sys.modules
+
+assert worker.enrichment.database is worker.database
+assert worker.enrichment is worker.enrichment
+assert 'src.flowinone.resource_library.extractors' in sys.modules
+assert 'fitz' not in sys.modules and 'pymupdf' not in sys.modules
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "FLOWINONE_DATA_DIR": str(tmp_path),
+             "FLOWINONE_RESOURCE_DB_PATH": str(tmp_path / "worker.sqlite3")},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_application_factory_registers_source_blueprints_without_workers(tmp_path):

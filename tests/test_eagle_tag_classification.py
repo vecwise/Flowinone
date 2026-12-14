@@ -177,6 +177,33 @@ def test_multiple_countries_are_editable_searchable_and_common_by_intersection(t
     assert inventory.overview({'attribute': ['country=馬來西亞', 'country=越南']})['total'] == 1
 
 
+def test_keyword_search_resolves_common_and_inherited_album_classifications(tagged):
+    from src.flowinone.catalog.browse import CatalogService
+    from src.flowinone.catalog.query import CatalogQuery
+
+    db, service, put = tagged
+    album = put('Album notes', kind='album')
+    first = put('Member one')
+    second = put('Member two')
+    service.update(album, {'people': ['Alex Lee']})
+    for member in (first, second):
+        service.update(member, {'country': ['日本']})
+    with db.write_transaction() as conn:
+        conn.execute(text('INSERT INTO catalog_album_members VALUES(:album,:member)'),
+                     [{'album': album, 'member': member} for member in (first, second)])
+    catalog = CatalogService(db, eagle_allowed=True)
+
+    def matching(q, channel):
+        query = CatalogQuery.create(q=q, channel=channel, sources=['eagle'])
+        return {item['id'] for item in catalog.list(query, include_facets=False)['items']}
+
+    assert matching('notes 日本 "Alex Lee"', 'album') == {album}
+    assert matching('member Japan "Alex Lee"', '') == {first, second}
+    service.update(first, {'country': [], 'people': []})
+    assert matching('notes 日本 "Alex Lee"', 'album') == set()
+    assert matching('member Japan "Alex Lee"', '') == {second}
+
+
 def test_country_any_all_modes_share_inventory_catalog_and_query_roundtrip(tagged):
     from src.flowinone.catalog.browse import CatalogService
     from src.flowinone.catalog.query import CatalogQuery
@@ -230,6 +257,7 @@ def test_country_any_keeps_other_attributes_on_same_album_member(tagged):
 def test_country_all_members_matches_album_union_in_inventory_and_catalog(tagged):
     from src.flowinone.catalog.browse import CatalogService
     from src.flowinone.catalog.query import CatalogQuery
+    from src.flowinone.catalog.query_params import query_pairs
     from src.flowinone.catalog.smart_collections import SmartCollectionService
     db, service, put = tagged
     albums = {key: put(key, kind='album') for key in ('split', 'malaysia-only', 'vietnam-only', 'both', 'empty')}
@@ -259,7 +287,14 @@ def test_country_all_members_matches_album_union_in_inventory_and_catalog(tagged
     assert matched({**values, 'country_mode': 'all'}) == {albums['split'], albums['both']}
     assert matched(values) == {albums['split'], albums['both']}  # Legacy URLs still require every country.
     assert matched({**values, 'attribute_scope': 'effective', 'country_mode': 'all'}) == {albums['both'], albums['empty']}
+    keyword_query = CatalogQuery.create(
+        q='country:馬來西亞 country:越南', type='album', attribute_scope='members', country_mode='any',
+    )
+    assert {item['id'] for item in catalog.list(keyword_query)['items']} == {albums['split'], albums['both']}
+    assert ('attribute_scope', 'members') in query_pairs(keyword_query)
     smart = SmartCollectionService(db)
+    keyword_collection = smart.save('成員國家搜尋', 'non-h', '', smart.from_query(keyword_query))
+    assert smart.member_ids(keyword_collection, sources=['eagle'], eagle_allowed=True) == {albums['split'], albums['both']}
     saved = smart.save('成員國家聯集', 'non-h', '',
                        smart.from_query(CatalogQuery.create(**values, country_mode='all')))
     assert {item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + saved.key))['items']} == {albums['split'], albums['both']}

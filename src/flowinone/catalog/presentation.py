@@ -41,17 +41,22 @@ def _card_thumbnail(item, origin, metadata):
     reference = metadata.get("thumbnail_ref") or item.get("thumbnail_ref")
     source = origin["source_kind"]
     kind = item.get("item_type")
+    if source in {'local', 'eagle'} and kind in {'image', 'album'} and reference and reference.startswith('/serve_thumbnail/'):
+        url = urlsplit(reference)
+        values = dict(parse_qsl(url.query))
+        values['fallback'] = 'placeholder'
+        return urlunsplit(url._replace(query=urlencode(values)))
     if source == "eagle" and reference and reference.startswith("/serve_image/"):
         path = reference.removeprefix("/serve_image/")
         # Older Eagle records store either the raw original path or a guessed MP4 poster.
         if kind == "video" and path.endswith("_thumbnail.png"):
             path = path.removesuffix("_thumbnail.png") + ".mp4"
-        return _build_thumbnail_route(path)
+        return _build_thumbnail_route(path, fallback_to_original=kind == 'video' or Path(path).stem.endswith('_thumbnail'))
     if source != "local" or kind not in {"image", "video"}:
         return reference
     if kind == "image" and reference and reference.startswith("/serve_image/"):
         path = unquote(reference.removeprefix("/serve_image/"))
-        return _build_thumbnail_route(path)
+        return _build_thumbnail_route(path, fallback_to_original=False)
     if reference and reference not in {DEFAULT_THUMBNAIL_ROUTE, DEFAULT_VIDEO_THUMBNAIL_ROUTE}:
         return reference
     try:
@@ -69,6 +74,11 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
     origins_by_item = service.get_origins_for_items(
         (item["id"] for item in payload["items"]), folder=query.folder, archive=query.archive
     )
+    browse_return = None
+    if has_request_context() and (request.path.rstrip('/') == '/navigator' or request.path.startswith('/albums/')):
+        browse_return = request.full_path.rstrip('?')
+        if query.channel and query.mode and 'mode' not in request.args:
+            browse_return += ('&' if '?' in browse_return else '?') + urlencode({'mode': query.mode})
     bookmark_thumbnails: list[tuple[dict, str]] = []
     for item in payload["items"]:
         available = origins_by_item.get(item["id"], {})
@@ -110,14 +120,14 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata)
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
             media_params = {"source": source}
-            if query.album_reading and item["item_type"] == "image":
-                media_params["mode"] = query.mode
+            if query.channel:
+                media_params.update(mode=query.mode, channel='music' if query.mode == 'music' else query.channel)
             item["media_uri"] = f"/catalog/items/{quote(item['id'], safe='')}/{item['item_type']}?{urlencode(media_params)}"
             # Native new-tab and no-script navigation bypass the preview's
             # context decoration, so the HTML link must carry it as well.
-            if has_request_context() and (request.path.rstrip('/') == '/navigator' or request.path.startswith('/albums/')):
+            if browse_return:
                 destination = urlsplit(item['launch_uri'] or '')
-                return_to = getattr(g, 'album_reader_url', None) or request.full_path.rstrip('?')
+                return_to = getattr(g, 'album_reader_url', None) or browse_return
                 if (not destination.scheme and not destination.netloc
                         and destination.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/'))
                         and len(return_to) <= 4000):
@@ -157,6 +167,8 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             if has_request_context() and request.path.rstrip('/') == '/navigator' and not query.album_reading:
                 outer = [(key, value) for key, value in request.args.items(multi=True)
                          if key not in {'return_to', 'resume_scroll'}]
+                if query.channel and query.mode and 'mode' not in request.args:
+                    outer.append(('mode', query.mode))
                 return_to = '/navigator/' + ('?' + urlencode(outer) if outer else '') + f"#item-{item['id']}"
                 item['album_list_uri'] = return_to if len(return_to) <= 4000 else None
             item['album_detail_uri'] = album_detail_link(item, query, return_to=return_to)
@@ -197,7 +209,7 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         for item in visible_items:
             if item.get('media_category') != 'video':
                 continue
-            back = safe_browse_return(request.full_path.rstrip('?') + f"#item-{item['id']}")
+            back = safe_browse_return(browse_return + f"#item-{item['id']}") if browse_return else None
             item['watch_uri'] = video_watch_url(item['id'], query.mode, back)
             item['video_option'] = video_option(item, query.mode)
             item['duration_label'] = video_duration_label(item.get('duration_seconds'))

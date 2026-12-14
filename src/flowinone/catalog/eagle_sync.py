@@ -16,6 +16,7 @@ from .query import _json
 from .eagle_library import EagleLibraryService
 from .albums import sync_albums
 from .classification import EAGLE_REFRESH_PREFIX, eagle_refresh_data, import_eagle_refresh
+from .video_cast import restore_cast, split_cast_note
 
 EAGLE_SYNC_CURSOR_VERSION = 1
 EAGLE_SYNC_FINGERPRINT_VERSION = 5
@@ -332,6 +333,7 @@ class EagleSyncMixin:
                         continue
 
                     description = str(row.get("description") or "")
+                    description, cast = split_cast_note(description) if item_type == "video" else (description, None)
                     refresh = eagle_refresh_data(description) if item_type == "video" else None
                     if existing and refresh is not None and refresh.get("sourceStatus") == "http_404":
                         import_eagle_refresh(
@@ -364,7 +366,7 @@ class EagleSyncMixin:
                         "modified_at": row.get("modified_at") or None,
                         "star": row.get("star"),
                     }
-                    self._upsert(
+                    catalog_id = self._upsert(
                         conn,
                         identity_key=f"eagle:{item_id}",
                         source_kind="eagle",
@@ -384,6 +386,8 @@ class EagleSyncMixin:
                         seen_at=str(cursor["scan_id"]),
                         eagle_refresh=refresh,
                     )
+                    if cast and not existing:
+                        restore_cast(conn, catalog_id, cast)
                     cursor["changed"] = int(cursor.get("changed") or 0) + 1
 
                 if unchanged:
@@ -524,6 +528,8 @@ class EagleSyncMixin:
                     "version": EAGLE_SYNC_CURSOR_VERSION,
                 },
             )
+            from .album_credit_review import refresh_after_eagle_sync
+            refresh_after_eagle_sync(conn, source_signature, folders)
         return {
             "count": count,
             "album_count": album_count,

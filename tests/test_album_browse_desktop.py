@@ -53,20 +53,20 @@ def test_album_browse_sort_cover_and_related_sections(album_detail_library, widt
             assert 0 <= bounds['x'] and bounds['x'] + bounds['width'] <= width
             assert bounds['y'] + bounds['height'] <= page.locator('.gallery-card-media').first.bounding_box()['y'] < 900
 
-            sorts = page.get_by_role('navigation', name='圖集排序')
-            recent = sorts.get_by_role('link', name='最近加入')
-            popular = sorts.get_by_role('link', name='熱門')
-            expect(recent).to_have_attribute('aria-current', 'true')
+            sort = page.get_by_role('combobox', name='結果排序', exact=True)
+            expect(sort).to_have_value('recently_added')
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(review) / f'album-index-{width}.png'))
-            popular.press('Enter')
-            expect(popular).to_have_attribute('aria-current', 'true')
+            with page.expect_navigation():
+                sort.select_option('website_views')
+            expect(sort).to_have_value('website_views')
             expect(page.locator('[data-navigator-item]').first).to_have_attribute('data-navigator-item', related[1])
             values = parse_qs(urlsplit(page.url).query)
             assert values['source'] == ['eagle', 'bookmarks'] and values['tags'] == ['outdoors']
             assert values['sort'] == ['website_views']
-            recent.click()
-            expect(recent).to_have_attribute('aria-current', 'true')
+            with page.expect_navigation():
+                sort.select_option('recently_added')
+            expect(sort).to_have_value('recently_added')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
             cover.press('Enter')
@@ -76,6 +76,7 @@ def test_album_browse_sort_cover_and_related_sections(album_detail_library, widt
             expect(people.locator('[data-related-album]')).to_have_count(2)
             expect(publisher).to_have_count(0)
             expect(page.locator(f'[data-related-album="{book}"]')).to_have_count(0)
+            expect(page.locator(f'.album-related > div > ul [data-related-album="{related[1]}"]')).to_be_visible()
             if review:
                 page.screenshot(path=str(Path(review) / f'album-related-{width}.png'))
             detail_url = page.url

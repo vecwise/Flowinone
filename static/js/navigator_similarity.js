@@ -14,6 +14,8 @@
     const rebuild = root.getElementById('catalog-similarity-rebuild');
     const dialog = root.querySelector('[data-catalog-similar-dialog]');
     if ((!panel || !rebuild) && !dialog) return null;
+    const page = root.querySelector('[data-navigator-query-payload]');
+    const query = JSON.parse(page?.dataset.navigatorQueryPayload || '{}');
     const statusSummary = panel?.querySelector('[data-catalog-similarity-summary]');
     const statusDetail = panel?.querySelector('[data-catalog-similarity-detail]');
     const summary = dialog?.querySelector('[data-catalog-similar-summary]');
@@ -97,7 +99,7 @@
       if (event.currentTarget.open) refreshStatus().catch(() => {});
     });
     const boundButtons = new WeakSet();
-    const bindButtons = () => root.querySelectorAll('[data-catalog-similar-item]').forEach((button) => {
+    const bindButtons = (scope) => scope.querySelectorAll('[data-catalog-similar-item]').forEach((button) => {
       if (boundButtons.has(button)) return;
       boundButtons.add(button);
       button.addEventListener('click', async () => {
@@ -106,7 +108,17 @@
         results.textContent = '';
         empty.hidden = true;
         try {
-          const response = await global.fetch(`/api/catalog/items/${encodeURIComponent(button.dataset.catalogSimilarItem)}/similar-images`);
+          let endpoint = `/api/catalog/items/${encodeURIComponent(button.dataset.catalogSimilarItem)}/similar-images`;
+          if (query.channel) {
+            const params = new URLSearchParams();
+            params.set('channel', query.channel === 'album' && query.mode === 'music' ? 'music' : query.channel);
+            params.set('mode', query.mode);
+            const back = global.location.pathname + global.location.search;
+            if (back.length <= 4000) params.set('return_to', back);
+            query.sources.forEach(source => params.append('source', source));
+            endpoint += `?${params}`;
+          }
+          const response = await global.fetch(endpoint);
           if (!response.ok) throw new Error('無法查詢相似圖片');
           renderMatches(await response.json());
         } catch (error) {
@@ -114,8 +126,8 @@
         }
       });
     });
-    bindButtons();
-    root.addEventListener?.('flowinone:items-added', bindButtons);
+    bindButtons(root);
+    root.addEventListener?.('flowinone:items-added', ({detail}) => detail.cards.forEach(bindButtons));
     return {refreshStatus};
   }
 

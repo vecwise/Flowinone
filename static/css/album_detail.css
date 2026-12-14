@@ -71,7 +71,9 @@
 .album-related-group + .album-related-group { margin-top: 12px; }
 .album-related-group-heading { display: grid; align-content: start; justify-items: start; gap: 6px; padding-top: 6px; }
 .album-related-group-heading h4 { margin: 0; color: var(--fo-muted-text); font-size: .9rem; overflow-wrap: anywhere; }
-.album-related-group-heading a, .album-next-book a { color: var(--fo-primary); font-size: .9rem; white-space: nowrap; }
+.album-related-group-heading a { color: var(--fo-primary); font-size: .9rem; white-space: nowrap; }
+.album-next-book { margin: 0 0 16px; }
+.album-next-book a { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .album-related-group .album-related-grid { grid-template-columns: repeat(5, minmax(0, 7.5rem)); gap: 12px; }
 .album-related-grid {
   display: grid;
@@ -127,7 +129,12 @@ button[data-album-image]:focus-visible { outline: 2px solid var(--fo-ring); outl
 .album-image-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
 .album-image-dialog::backdrop { background: rgb(12 19 28 / .8); }
 .album-image-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.album-image-toolbar span { font-variant-numeric: tabular-nums; }
+.album-image-toolbar > span { flex: none; font-variant-numeric: tabular-nums; }
+.album-image-continuation { display: flex; justify-content: flex-end; gap: 8px; min-width: 0; margin-inline-start: auto; }
+.album-image-continuation [hidden] { display: none; }
+.album-image-continuation a { min-width: 0; }
+.album-image-continuation a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.album-image-continuation button { flex: none; }
 .album-image-stage {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;

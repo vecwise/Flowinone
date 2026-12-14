@@ -261,7 +261,7 @@ def test_channel_title_search_ignores_standalone_separators(channel_library, sep
     assert not catalog.list(CatalogQuery.create(channel=channel, q='- -- _'))['items']
 
 
-@pytest.mark.parametrize('mode', ['non-h', 'h', 'music'])
+@pytest.mark.parametrize('mode', ['non-h', 'h'])
 def test_channel_filters_four_sources_before_paging_facets_and_recommendations(channel_library, mode):
     app, db, ids, _, _, channel = channel_library
     client = app.test_client()
@@ -299,9 +299,17 @@ def test_shared_ui_links_counts_reset_and_lazy_folders_stay_in_channel(channel_l
     page = soup(client, f'/navigator/?channel={channel}&ui={ui}')
     assert [a.text.strip() for a in page.select('.nav-links [aria-current=page]')] == [label]
     assert page.select_one('h1').text == label
-    assert page.select_one('#navigator-q')['placeholder'] == f'搜尋{label}標題、標籤或內容'
+    search = page.select_one('#navigator-q')
+    assert search['placeholder'] == ('搜尋影片' if channel == 'video' else '搜尋圖集')
+    assert page.select_one('label[for=navigator-q]').text == f'搜尋{label}'
     assert not page.select_one('select[name=media]')
     assert page.select_one('input[name=channel]')['value'] == channel
+    source_buttons = page.select('.catalog-quick-bar [data-source-shortcut]')
+    assert [button.get_text(strip=True) for button in source_buttons] == ['全部來源', '書籤', 'Eagle']
+    assert len(page.select('[data-source-shortcuts]')) == 1
+    assert page.select_one('.catalog-result-options [data-save-search-open]')
+    assert not page.select_one('.browse-controls [data-save-search-open]')
+    assert len(page.select('.gallery-results-heading #navigator-sort')) == 1
     assert {card['data-media-category'] for card in page.select('.gallery-card')} == {channel}
     assert not page.select_one('[data-folder-search*="Distractions"]')
     assert page.select_one('[data-quick-explore] [data-explore-choice]')
@@ -376,10 +384,110 @@ def test_saved_search_sessions_source_changes_and_mode_changes_keep_the_channel(
     assert 'target' not in params(changed.location) and 'cursor' not in params(changed.location)
     assert len(soup(client, changed.location).select('.gallery-card')) == 1
     detail_url = '/video/Watch/local-non-h-video.mp4?' + urlencode({'return_to': f'/navigator/?channel={channel}'})
-    changed = client.post('/browse-mode/', data={'csrf_token': csrf, 'mode': 'h', 'return_to': detail_url})
+    changed = client.post('/browse-mode/', data={'csrf_token': csrf, 'mode': 'h', 'scope': 'media', 'return_to': detail_url})
     assert changed.status_code == 303
     assert params(changed.location)['channel'] == [channel] and params(changed.location)['mode'] == ['h']
     assert {card['data-navigator-item'] for card in soup(client, changed.location).select('.gallery-card')} == {ids[f'local-h-{channel}']}
+
+
+def test_mode_destinations_and_media_scope_have_separate_state(channel_library):
+    app, _, ids, resources, _, channel = channel_library
+    client = app.test_client()
+    client.set_cookie('flowinone_browse_mode', 'music')
+    root = f'/navigator/?channel={channel}&q=Reference&source=resources'
+    page = soup(client, root)
+    assert page.select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'non-h'
+    assert [option['value'] for option in page.select('#media-browse-scope button')] == ['non-h', 'h']
+    csrf = page.select_one('#browse-mode-form input[name=csrf_token]')['value']
+    response = client.post('/browse-mode/', data={
+        'csrf_token': csrf, 'scope': 'media', 'mode': 'h', 'return_to': root + '&cursor=old',
+    })
+    assert response.status_code == 303
+    assert params(response.location) == {
+        'channel': [channel], 'q': ['Reference'], 'source': ['resources'], 'mode': ['h'], 'resume_scroll': ['0'],
+    }
+    assert client.get_cookie('flowinone_browse_mode').value == 'music'
+
+    page = soup(client, response.location)
+    assert {card['data-navigator-item'] for card in page.select('.gallery-card')} == {ids[f'resources-h-{channel}']}
+    client.set_cookie('flowinone_browse_mode', 'h')
+    for mode, label in [('non-h', 'non-H'), ('music', 'Music')]:
+        entry = page.find('a', string=label)
+        fixed = soup(client, entry['href'])
+        assert fixed.select_one('.nav-links [aria-current=page]').text == label
+        assert fixed.body['data-browse-mode'] == mode
+        assert not fixed.select_one('#browse-mode, #media-browse-scope')
+        assert ids[f'local-{mode}-image'] in {card['data-navigator-item'] for card in fixed.select('.gallery-card')}
+        assert fixed.select_one('.catalog-media-select')
+        result = client.get(f'/api/catalog/items?channel={mode}&mode=h&media=image&source=local').json
+        assert result['query']['mode'] == mode
+        assert {item['id'] for item in result['items']} == {ids[f'local-{mode}-image']}
+        if mode == 'music':
+            detail = soup(client, f'/resources/{resources[mode]["id"]}/?' + urlencode({'return_to': entry['href']}))
+            assert detail.select_one('.nav-links [aria-current=page]').text == label
+            assert detail.select_one('.search-container input[name=channel]')['value'] == mode
+
+    assert client.get_cookie('flowinone_browse_mode').value == 'h'
+    assert client.get_cookie('flowinone_media_scope').value == 'h'
+    assert soup(client, root).select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'h'
+    other_channel = 'album' if channel == 'video' else 'video'
+    assert soup(client, f'/navigator/?channel={other_channel}').select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'h'
+    assert soup(client, root + '&mode=non-h').select_one('#media-browse-scope [aria-pressed=true]')['value'] == 'non-h'
+    legacy_music = soup(client, root + '&mode=music')
+    assert legacy_music.select_one('.nav-links [aria-current=page]').text == 'Music'
+    assert {card['data-navigator-item'] for card in legacy_music.select('.gallery-card')} == {ids[f'resources-music-{channel}']}
+
+
+@pytest.mark.parametrize('ui,width', [('baseline', 1280), ('workbench', 1440),
+                                     ('baseline', 1440), ('workbench', 1280)])
+def test_media_scope_and_mode_destinations_on_desktop(channel_library, ui, width):
+    import os
+    from pathlib import Path
+    from threading import Thread
+    from werkzeug.serving import make_server
+
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, _, ids, _, _, channel = channel_library
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.set_default_timeout(10000)
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel={channel}&ui={ui}')
+            picker = page.get_by_role('group', name='範圍', exact=True)
+            active = picker.locator('[aria-pressed=true]')
+            assert active.get_attribute('value') == 'non-h'
+            assert picker.evaluate('(picker) => picker.closest("form[role=search]").id') == 'navigator-query'
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.locator('#navigator-q').fill('Reference')
+            with page.expect_navigation():
+                page.locator('#navigator-q').press('Enter')
+            with page.expect_navigation():
+                picker.get_by_role('button', name='H', exact=True).press('Enter')
+            assert active.get_attribute('value') == 'h'
+            assert page.locator('#navigator-q').input_value() == 'Reference'
+            assert page.locator(f'[data-navigator-item="{ids[f"local-h-{channel}"]}"]').count() == 1
+
+            nav = page.get_by_role('navigation', name='主要導覽').locator('.nav-links')
+            nav.get_by_role('link', name='Music', exact=True).click()
+            assert page.locator('.nav-links [aria-current=page]').inner_text() == 'Music'
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            nav.get_by_role('link', name='non-H', exact=True).click()
+            assert page.locator('.nav-links [aria-current=page]').inner_text() == 'non-H'
+            nav.get_by_role('link', name=CHANNEL_LABELS[channel], exact=True).click()
+            assert active.get_attribute('value') == 'h'
+            assert not errors
+            if location := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                page.screenshot(path=str(Path(location) / f'scope-{channel}-{ui}-{width}.png'))
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
 
 
 def test_channel_empty_results_and_invalid_channels_do_not_widen_scope(channel_library):
@@ -409,11 +517,13 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
         cover = card.select_one('.gallery-card-media')
         assert cover['href'] == card.select_one('h3 a')['href']
         assert urlsplit(cover['href']).path == f'/watch/{item_id}/'
-        assert params(cover['href'])['return_to'] == [f'{source}#item-{item_id}']
+        back = params(cover['href'])['return_to'][0]
+        assert params(back) == {**params(source), 'mode': ['non-h']}
+        assert urlsplit(back).fragment == f'item-{item_id}'
         assert card.select_one('[data-video-duration]').text == '1:00'
         assert cover.has_attr('data-video-preview-src') == (card['data-card-source'] in {'local', 'eagle'})
         watch = soup(client, cover['href'])
-        assert watch.select_one('.video-watch-back')['href'] == f'{source}#item-{item_id}'
+        assert watch.select_one('.video-watch-back')['href'] == back
         assert watch.select_one('html')['data-ui'] == 'workbench'
         assert watch.select_one('.nav-links [aria-current=page]').text == '影片'
         assert all(urlsplit(a['href']).path.startswith('/watch/') for a in watch.select('[data-related-item]'))

@@ -55,6 +55,36 @@ def test_migration_creates_domain_and_fts_tables(tmp_path):
         reopened.dispose()
 
 
+def test_resource_fts_rowid_migration_backfills_all_existing_documents(tmp_path):
+    from alembic import command
+    from sqlalchemy import create_engine
+
+    from src.flowinone.resource_library.database import _alembic_config, sqlite_url
+    from src.flowinone.resource_library.fts import ResourceSearchIndex
+
+    path = tmp_path / "resource.db"
+    command.upgrade(_alembic_config(path), "0035_bookmark_thumbnail_refs")
+    engine = create_engine(sqlite_url(path))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("""
+            INSERT INTO resource_fts(rowid,resource_id,title,extracted_text) VALUES
+                (2,'target','First','Body 1'), (5,'target','Second','Body 2'),
+                (9,'neighbor','Independent','Body 3')
+        """)
+    engine.dispose()
+    database = ResourceDatabase(path)
+    with database.write_transaction() as conn:
+        index = ResourceSearchIndex(conn)
+        index.update_title("target", "Renamed")
+        assert conn.exec_driver_sql("""
+            SELECT rowid,title,extracted_text FROM resource_fts ORDER BY rowid
+        """).all() == [(2, "First", "Body 1"), (5, "Renamed", "Body 2"), (9, "Independent", "Body 3")]
+        index.delete("target")
+        assert conn.exec_driver_sql("SELECT rowid FROM resource_fts").scalars().all() == [9]
+        assert conn.exec_driver_sql("SELECT fts_rowid FROM resource_fts_rowids").scalars().all() == [9]
+    database.dispose()
+
+
 def test_resource_url_identity_and_scheme_validation():
     assert normalize_resource_url("HTTPS://Example.COM/a/?utm_source=x#frag") == "https://example.com/a"
     with pytest.raises(InvalidResourceURL):

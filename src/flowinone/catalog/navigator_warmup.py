@@ -6,8 +6,8 @@ from threading import Event
 from src.file_handler.eagle_integration import is_eagle_available
 
 from .browse import CatalogService
-from .channels import CHANNEL_LABELS
-from .home_cache import publishing
+from .channels import CHANNEL_LABELS, MEDIA_CHANNELS, MODE_CHANNELS
+from .home_cache import build_lock, has, publishing, store
 from .query import CATALOG_SOURCES, CatalogQuery
 from .quick_explore import ROWS, choice_query, topic_queries
 from .workbench import bookmark_folder_tree, source_folder_trees
@@ -17,16 +17,18 @@ LOGGER = logging.getLogger(__name__)
 
 def _common_queries(eagle_available):
     active_sources = tuple(source for source in CATALOG_SOURCES if source != 'eagle' or eagle_available)
-    priority = CatalogQuery.create(channel='video', mode='h', sources=active_sources)
-    yield priority
+    priorities = tuple(CatalogQuery.create(channel=channel, mode='h', sources=active_sources)
+                       for channel in ('video', '', 'album'))
+    yield from priorities
     primary = (('bookmarks',), CATALOG_SOURCES, ('eagle',))
     for channel in ('', *CHANNEL_LABELS):
         scopes = primary if channel else (*primary, ('local',), ('resources',))
         if not eagle_available:
             scopes = tuple(tuple(source for source in scope if source != 'eagle') for scope in scopes)
-        for mode, sources in product(('h', 'non-h', 'music'), dict.fromkeys(filter(None, scopes))):
+        modes = (channel,) if channel in MODE_CHANNELS else ('h', 'non-h') if channel in MEDIA_CHANNELS else ('h', 'non-h', 'music')
+        for mode, sources in product(modes, dict.fromkeys(filter(None, scopes))):
             query = CatalogQuery.create(channel=channel, mode=mode, sources=sources)
-            if query != priority:
+            if query not in priorities:
                 yield query
 
 
@@ -52,31 +54,54 @@ class NavigatorWarmWorker:
         context = revision, allowed, available
         if context == self.completed:
             return False
+        queries = tuple(_common_queries(available))
+        large = service.has_large_inventory()
+        if has(self.database, 'navigator:revision', (revision,)) or (not large and self._has_legacy_cache(service, queries)):
+            self.completed = context
+            return True
         with publishing():
-            for query in _common_queries(available):
+            for query in queries:
                 if self.stop_event.is_set() or service.catalog_revision() != revision:
                     return False
-                prepare_page = query.channel == 'video'
-                page = service.list(query, include_items=False, prepare_first_page=prepare_page,
-                                    include_explore_choices=prepare_page)
-                for field, _label in ROWS:
-                    service.quick_explore_choices(choice_query(query, field), field)
-                previews_left = 3 if prepare_page else 0
-                for _tag, topic in topic_queries(query, page['facets']):
-                    result = service.list(topic, include_items=False, include_facets=False,
-                                          prepare_first_page=previews_left > 0)
-                    if previews_left and result['total_estimate']:
-                        previews_left -= 1
-                if prepare_page:
-                    if 'bookmarks' in query.sources:
-                        bookmark_folder_tree(self.database, mode=query.mode, media=query.channel)
-                        service.folder_children(context=query)
-                    source_folder_trees(self.database, query, eagle_allowed=available)
-        if service.catalog_revision() != revision:
-            return False
+                with build_lock(self.database, 'navigator', service._navigator_cache_context(query)):
+                    if self.stop_event.is_set() or service.catalog_revision() != revision:
+                        return False
+                    self._prepare_query(service, query, available)
+                if large and self.stop_event.wait(.05):
+                    return False
+            if service.catalog_revision() != revision:
+                return False
+            store(self.database, 'navigator:revision', (revision,), True)
         self.completed = context
         LOGGER.info('Navigator background preparation complete')
         return True
+
+    def _prepare_query(self, service, query, eagle_available):
+        prepare_page = query.channel == 'video'
+        page = service.list(query, include_items=False, prepare_first_page=prepare_page,
+                            include_explore_choices=prepare_page)
+        service.quick_explore_rows(query)
+        previews_left = 3 if prepare_page else 0
+        for _tag, topic in topic_queries(query, page['facets']):
+            result = service.list(topic, include_items=False, include_facets=False,
+                                  prepare_first_page=previews_left > 0)
+            if previews_left and result['total_estimate']:
+                previews_left -= 1
+        if prepare_page:
+            if 'bookmarks' in query.sources:
+                bookmark_folder_tree(self.database, mode=query.mode, media=query.channel)
+                service.folder_children(context=query)
+            source_folder_trees(self.database, query, eagle_allowed=eagle_available)
+
+    def _has_legacy_cache(self, service, queries):
+        """Recognize already prepared databases without loading cache payloads."""
+        if not queries:
+            return False
+        primary = service._navigator_cache_context(queries[0])
+        if has(self.database, 'navigator:total', primary) or has(self.database, 'navigator:facets', primary):
+            return True
+        local = CatalogQuery.create(mode='h', sources=('local',))
+        return has(self.database, 'navigator:total', service._navigator_cache_context(local))
 
     def run_forever(self):
         if self.stop_event.wait(2):

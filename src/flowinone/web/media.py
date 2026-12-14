@@ -131,11 +131,28 @@ def serve_thumbnail_by_full_path(media_path: str):
         if candidate.is_relative_to(root) or candidate.is_relative_to(cache_root):
             return _send_media(candidate)
 
-    if not is_video and request.args.get("fallback") != "placeholder" and original.is_file():
-        # Revalidate so a newly added thumbnail can replace the original.
-        return _send_media(original, max_age=0)
+    if not is_video:
+        if request.args.get("fallback") != "placeholder" and original.is_file():
+            # Revalidate so a newly added thumbnail can replace the original.
+            return _send_media(original, max_age=0)
+        if request.args.get("fallback") == "placeholder":
+            from src.flowinone.catalog.media_thumbnails import generated_image_cover, image_fingerprint, request_image_cover
+            from src.flowinone.resource_library.database import DatabaseUpgradeRequired
+            from .database import request_database
+
+            fingerprint = image_fingerprint(original)
+            if fingerprint:
+                generated = generated_image_cover(original, fingerprint)
+                if generated.is_file() and generated.resolve().is_relative_to(cache_root):
+                    return _send_media(generated, max_age=0)
+                try:
+                    request_image_cover(request_database(), original, root, fingerprint)
+                except DatabaseUpgradeRequired:
+                    pass
     filename = "default_video_thumbnail.svg" if is_video else "default_thumbnail.svg"
-    return current_app.send_static_file(filename)
+    response = current_app.send_static_file(filename)
+    response.cache_control.max_age = 0
+    return response
 
 
 @bp.get("/serve_image/<path:image_path>")

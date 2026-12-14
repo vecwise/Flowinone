@@ -76,9 +76,8 @@ class Host:
     def web_ready() -> bool:
         connection = http.client.HTTPConnection("127.0.0.1", 5894, timeout=5)
         try:
-            # A static asset can succeed while templates or database-backed
-            # routes fail. Only report ready after rendering management.
-            connection.request("GET", "/library/")
+            # Check database readiness without loading an inventory view.
+            connection.request("GET", "/readyz")
             response = connection.getresponse()
             response.read()
             return response.status == 200

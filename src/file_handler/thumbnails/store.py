@@ -7,6 +7,8 @@ import json
 import os
 import sqlite3
 import threading
+import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Optional
@@ -22,6 +24,7 @@ DEFAULT_DATA_DIR = str(data_dir())
 DEFAULT_CACHE_DIR = os.path.join(DEFAULT_DATA_DIR, "thumbnails")
 DEFAULT_CACHE_DB = str(thumbnail_cache_database_path())
 THUMBNAIL_ROUTE_PREFIX = "/api/bookmark-thumbnails"
+_CACHE_SCHEMA_VERSION = 1
 
 PRIORITY_VISIBLE = 0
 PRIORITY_BOOKMARK_CHANGE = 1
@@ -98,99 +101,126 @@ class ThumbnailStore:
                 return
             os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
             os.makedirs(self.cache_dir, exist_ok=True)
-            conn = sqlite3.connect(self.db_path, timeout=30)
-            try:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA foreign_keys=ON")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS media_items (
-                        id TEXT PRIMARY KEY,
-                        source TEXT NOT NULL,
-                        original_url TEXT,
-                        title TEXT,
-                        media_type TEXT,
-                        sub_type TEXT,
-                        metadata TEXT,
-                        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-                    )
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS thumbnails (
-                        media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
-                        local_path TEXT NOT NULL,
-                        fetched_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                        source TEXT
-                    )
-                    """
-                )
-                self._add_column(conn, "media_items", "canonical_url TEXT")
-                self._add_column(conn, "media_items", "thumbnail_status TEXT NOT NULL DEFAULT 'missing'")
-                self._add_column(conn, "media_items", "last_error TEXT")
-                self._add_column(conn, "thumbnails", "source_url TEXT")
-                self._add_column(conn, "thumbnails", "width INTEGER")
-                self._add_column(conn, "thumbnails", "height INTEGER")
-                self._add_column(conn, "thumbnails", "content_type TEXT")
-                self._add_column(conn, "thumbnails", "expires_at TEXT")
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS thumbnail_jobs (
-                        media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
-                        url TEXT NOT NULL,
-                        domain TEXT NOT NULL,
-                        priority INTEGER NOT NULL DEFAULT 2,
-                        status TEXT NOT NULL DEFAULT 'queued',
-                        attempt_count INTEGER NOT NULL DEFAULT 0,
-                        next_attempt_at TEXT NOT NULL,
-                        lease_owner TEXT,
-                        lease_expires_at TEXT,
-                        last_error TEXT,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS runtime_leases (
-                        name TEXT PRIMARY KEY,
-                        owner TEXT NOT NULL,
-                        expires_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS thumbnail_state (
-                        key TEXT PRIMARY KEY,
-                        value TEXT,
-                        updated_at TEXT NOT NULL
-                    )
-                    """
-                )
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_source ON media_items(source)")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_type ON media_items(media_type)")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_url ON media_items(original_url)")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_canonical_url ON media_items(canonical_url)")
-                conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_thumbnail_jobs_ready "
-                    "ON thumbnail_jobs(status, next_attempt_at, priority)"
-                )
-                conn.execute(
-                    """
-                    UPDATE media_items
-                    SET thumbnail_status='ready'
-                    WHERE id IN (SELECT media_id FROM thumbnails)
-                      AND (thumbnail_status IS NULL OR thumbnail_status='missing')
-                    """
-                )
-                conn.commit()
-            finally:
-                conn.close()
+            with closing(sqlite3.connect(self.db_path, timeout=30)) as conn:
+                if not self._schema_is_current(conn):
+                    self._enable_wal(conn)
+                    conn.execute("PRAGMA foreign_keys=ON")
+                    with conn:
+                        conn.execute("BEGIN IMMEDIATE")
+                        # A Web or Worker process may have upgraded the file
+                        # while this connection waited for the writer lock.
+                        if not self._schema_is_current(conn):
+                            self._migrate_schema(conn)
+                            conn.execute(f"PRAGMA user_version={_CACHE_SCHEMA_VERSION}")
             self._initialized = True
+
+    @staticmethod
+    def _schema_is_current(conn: sqlite3.Connection) -> bool:
+        return conn.execute("PRAGMA user_version").fetchone()[0] >= _CACHE_SCHEMA_VERSION
+
+    @staticmethod
+    def _enable_wal(conn: sqlite3.Connection) -> None:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                if conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal":
+                    return
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+                if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or time.monotonic() >= deadline:
+                    raise
+            # SQLite may return BUSY immediately during a journal-mode
+            # change even when the connection has a busy timeout.
+            if time.monotonic() >= deadline:
+                raise sqlite3.OperationalError("could not enable WAL for the thumbnail cache")
+            time.sleep(0.05)
+
+    def _migrate_schema(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS media_items (
+                id TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                original_url TEXT,
+                title TEXT,
+                media_type TEXT,
+                sub_type TEXT,
+                metadata TEXT,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS thumbnails (
+                media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
+                local_path TEXT NOT NULL,
+                fetched_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                source TEXT
+            )
+            """
+        )
+        self._add_column(conn, "media_items", "canonical_url TEXT")
+        self._add_column(conn, "media_items", "thumbnail_status TEXT NOT NULL DEFAULT 'missing'")
+        self._add_column(conn, "media_items", "last_error TEXT")
+        self._add_column(conn, "thumbnails", "source_url TEXT")
+        self._add_column(conn, "thumbnails", "width INTEGER")
+        self._add_column(conn, "thumbnails", "height INTEGER")
+        self._add_column(conn, "thumbnails", "content_type TEXT")
+        self._add_column(conn, "thumbnails", "expires_at TEXT")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS thumbnail_jobs (
+                media_id TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
+                url TEXT NOT NULL,
+                domain TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 2,
+                status TEXT NOT NULL DEFAULT 'queued',
+                attempt_count INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL,
+                lease_owner TEXT,
+                lease_expires_at TEXT,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS runtime_leases (
+                name TEXT PRIMARY KEY,
+                owner TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS thumbnail_state (
+                key TEXT PRIMARY KEY,
+                value TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_source ON media_items(source)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_type ON media_items(media_type)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_url ON media_items(original_url)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_media_items_canonical_url ON media_items(canonical_url)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_thumbnail_jobs_ready "
+            "ON thumbnail_jobs(status, next_attempt_at, priority)"
+        )
+        conn.execute(
+            """
+            UPDATE media_items
+            SET thumbnail_status='ready'
+            WHERE (thumbnail_status IS NULL OR thumbnail_status='missing')
+              AND EXISTS (SELECT 1 FROM thumbnails WHERE media_id=media_items.id)
+            """
+        )
 
     @staticmethod
     def thumbnail_route(media_id: str) -> str:
@@ -657,29 +687,71 @@ class ThumbnailStore:
             return True
 
 
-    def prune_bookmarks(self, retained_ids: Iterable[str], *, keep_paths: Iterable[str] = ()) -> dict:
+    def bookmark_media_ids(self, urls: Iterable[str]) -> set[str]:
+        """Find current and legacy thumbnail keys for retired bookmark URLs."""
+        ids = set()
+        with self.connect() as conn:
+            for url in urls:
+                legacy_id = compute_media_id("bookmark", url)
+                canonical_url = canonicalize_url(url)
+                ids.update(row["id"] for row in conn.execute("""
+                    SELECT id FROM media_items WHERE source='bookmark' AND canonical_url=?
+                    UNION SELECT id FROM media_items WHERE source='bookmark' AND id=?
+                """, (canonical_url, legacy_id)))
+        return ids
+
+    def prune_bookmarks(self, retained_ids: Iterable[str], *, keep_paths: Iterable[str] = (),
+                        candidates: Iterable[str] | None = None) -> dict:
         """Remove unreferenced bookmark rows/jobs and owned image files only."""
         keep = set(retained_ids)
         removed = []
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            rows = conn.execute("SELECT id FROM media_items WHERE source='bookmark'").fetchall()
+            root = Path(self.cache_dir).resolve()
+            if candidates is None:
+                rows = conn.execute("SELECT id FROM media_items WHERE source='bookmark'").fetchall()
+                files_to_check = list(root.iterdir())
+            else:
+                rows = conn.execute("""
+                    SELECT media.id FROM json_each(?) AS candidate
+                    CROSS JOIN media_items AS media ON media.id=candidate.value
+                    WHERE media.source='bookmark'
+                """, (json.dumps(sorted(set(candidates) - keep)),)).fetchall()
+                files_to_check = []
+                for row in rows:
+                    thumbnail = conn.execute("SELECT local_path FROM thumbnails WHERE media_id=?", (row['id'],)).fetchone()
+                    if thumbnail and thumbnail['local_path']:
+                        path = Path(thumbnail['local_path'])
+                        if path.parent.resolve() == root:
+                            files_to_check.append(path)
+                    files_to_check.append(root / (row['id'] + '.webp'))
             for row in rows:
                 if row['id'] not in keep:
                     conn.execute("DELETE FROM media_items WHERE id=?", (row['id'],))
                     removed.append(row['id'])
-            paths = {str(Path(r[0]).resolve()) for r in conn.execute("SELECT local_path FROM thumbnails") if r[0]}
-            paths.update(str(Path(p).resolve()) for p in keep_paths if p)
-            root = Path(self.cache_dir).resolve()
-            paths.update(str(root / (r[0]+'.webp')) for r in conn.execute('SELECT id FROM media_items'))
+            owned_files = {}
+            for path in dict.fromkeys(files_to_check):
+                if path.name.startswith('.') or path.suffix.lower() not in {'.webp','.jpg','.jpeg','.png','.gif','.avif'}:
+                    continue
+                if path.is_file():
+                    resolved = path.resolve()
+                    if root in resolved.parents:
+                        owned_files[path] = resolved
+            paths = set()
+            if owned_files:
+                paths.update(str(Path(r[0]).resolve()) for r in conn.execute("SELECT local_path FROM thumbnails") if r[0])
+                paths.update(str(Path(p).resolve()) for p in keep_paths if p)
+                if candidates is None:
+                    paths.update(str(root / (r[0]+'.webp')) for r in conn.execute('SELECT id FROM media_items'))
             files, freed, errors = 0, 0, []
             # Holding the cache writer lock also fences record_thumbnail(). A
             # newly generated in-flight image is handled by its rejected write.
-            for path in root.iterdir():
-                resolved = path.resolve()
-                if not path.is_file() or str(resolved) in paths or root not in resolved.parents:
+            for path, resolved in owned_files.items():
+                if str(resolved) in paths:
                     continue
-                if path.name.startswith('.') or path.suffix.lower() not in {'.webp','.jpg','.jpeg','.png','.gif','.avif'}:
+                if candidates is not None and resolved.parent == root and resolved.suffix == '.webp' and conn.execute(
+                    "SELECT 1 FROM media_items WHERE id=?", (resolved.stem,),
+                ).fetchone():
                     continue
                 try:
                     size = path.stat().st_size

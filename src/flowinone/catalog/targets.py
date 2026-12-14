@@ -28,7 +28,7 @@ class BrowseTarget:
     @classmethod
     def parse(cls, value: str) -> "BrowseTarget":
         kind, separator, reference = str(value).partition(":")
-        if not separator or kind not in {"collection", "tag", "person", "eagle_folder", "eagle_tree", "local_folder"} or not reference:
+        if not separator or kind not in {"collection", "tag", "person", "performer", "eagle_folder", "eagle_tree", "local_folder"} or not reference:
             raise ValueError("不支援的瀏覽入口。")
         if len(value) > 1000 or any(ord(char) < 32 for char in value):
             raise ValueError("瀏覽入口格式不正確。")
@@ -127,7 +127,7 @@ class BrowseTargetService:
                     "prefix": "EAGLE 資料夾"}
         table, column, prefix = (
             ("catalog_tags", "name", "標籤") if target.kind == "tag"
-            else ("people", "display_name", "人物")
+            else ("people", "display_name", "演員" if target.kind == "performer" else "人物")
         )
         with self.database.engine.connect() as conn:
             row = conn.execute(text(f"SELECT {column} AS label FROM {table} WHERE id=:id"),
@@ -135,7 +135,8 @@ class BrowseTargetService:
         if row is None:
             raise LookupError(value)
         from .aliases import AliasService
-        label=AliasService(self.database).mapping().canonical('tag' if target.kind=='tag' else 'people',row['label'] or '')
+        label = row['label'] if target.kind == 'performer' else AliasService(self.database).mapping().canonical(
+            'tag' if target.kind == 'tag' else 'people', row['label'] or '')
         return {"kind": target.kind, "target": target.key,
                 "label": label or "未命名人物", "prefix": prefix}
 
@@ -146,6 +147,9 @@ class BrowseTargetService:
             return collection_predicate(target.reference, sources=sources,
                                         eagle_allowed=eagle_allowed, archive=archive, database=self.database)
         params = {"target_id": target.reference}
+        if target.kind == "performer":
+            return ("""EXISTS (SELECT 1 FROM item_people ip WHERE ip.catalog_item_id=i.id
+                AND ip.person_id=:target_id AND ip.source='user')""", params)
         if target.kind in {'tag','person'}:
             from .aliases import AliasMap
             import json
@@ -215,11 +219,16 @@ class BrowseTargetService:
             ), {"item": item_id}).mappings()
             entries.extend(self.entry(BrowseTarget("tag", row["id"]), aliases.canonical('tag',row["name"]), sources, context=context) for row in tags)
             people = conn.execute(text(
-                "SELECT DISTINCT p.id,p.display_name FROM people p JOIN item_people ip "
-                "ON ip.person_id=p.id WHERE ip.catalog_item_id=:item ORDER BY p.display_name,p.id"
+                "SELECT p.id,p.display_name,MAX(ip.source='user') AS confirmed FROM people p "
+                "JOIN item_people ip ON ip.person_id=p.id WHERE ip.catalog_item_id=:item "
+                "GROUP BY p.id ORDER BY p.display_name,p.id"
             ), {"item": item_id}).mappings()
-            entries.extend(self.entry(BrowseTarget("person", row["id"]),
-                                      aliases.canonical('people',row["display_name"] or '') or "未命名人物", sources, context=context) for row in people)
+            for row in people:
+                name = row["display_name"]
+                exact = context and context.channel == "video" and row["confirmed"] and name
+                target = BrowseTarget("performer" if exact else "person", row["id"])
+                label = name if exact else aliases.canonical("people", name or "") or "未命名人物"
+                entries.append({**self.entry(target, label, sources, context=context), "kind": "person"})
             origins = list(conn.execute(text(
                 "SELECT metadata_json FROM catalog_origins WHERE catalog_item_id=:item "
                 "AND source_kind='eagle' AND stale=0"

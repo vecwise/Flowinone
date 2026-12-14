@@ -1,12 +1,16 @@
 """Persistent browser mode shared by browsing/search/recommendation entries."""
 from dataclasses import replace
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from flask import Blueprint, abort, jsonify, redirect, request, url_for
 
+from src.flowinone.catalog.channels import MEDIA_CHANNELS, MODE_CHANNELS
 from src.flowinone.catalog.modes import MODES, MODE_LABELS, normalize_mode
+from .browse_channels import channel_for_url, current_channel, media_scope_return, navigator_return
 
 COOKIE_NAME = 'flowinone_browse_mode'
+MEDIA_SCOPE_COOKIE = 'flowinone_media_scope'
+MEDIA_SCOPES = ('non-h', 'h')
 bp = Blueprint('browse_modes', __name__)
 
 
@@ -15,20 +19,49 @@ def mode_preference():
     return value if value in MODE_LABELS else ''
 
 
+def browse_mode_for(channel, mode='', *, allow_music=False):
+    if channel in MODE_CHANNELS:
+        return channel
+    if channel in MEDIA_CHANNELS:
+        if mode in MEDIA_SCOPES or (allow_music and mode == 'music'):
+            return mode
+        preferred = request.cookies.get(MEDIA_SCOPE_COOKIE, '')
+        if preferred in MEDIA_SCOPES:
+            return preferred
+        legacy = mode_preference()
+        return legacy if legacy in MEDIA_SCOPES else 'non-h'
+    return mode_preference() or mode or 'non-h'
+
+
 def current_mode():
     path_mode = (request.view_args or {}).get('mode') if request.endpoint in {'catalog.collection_home','catalog.collection_directory'} else ''
     if path_mode in MODE_LABELS:
         return path_mode
-    return mode_preference() or (request.args.get('mode') if request.args.get('mode') in MODE_LABELS else 'non-h')
+    channel = current_channel()
+    mode = request.args.get('mode', '')
+    if channel and request.args.get('return_to'):
+        original = navigator_return(request.args.to_dict(flat=False))
+        params = parse_qs(urlsplit(original or '').query)
+        mode = mode or params.get('mode', [''])[0]
+        original_channel = channel_for_url(original)
+        if not mode and original_channel in MODE_CHANNELS:
+            mode = original_channel
+    album_reader = channel == 'album' and request.args.get('album_reading') in ('1', 'true', 'yes')
+    return browse_mode_for(channel, mode if mode in MODE_LABELS else '', allow_music=album_reader
+                           or request.endpoint in {'catalog.album_page', 'catalog.video_watch'})
 
 
 def apply_mode_preference(query):
-    mode = mode_preference() or query.mode or 'non-h'
+    allow_music = query.album_reading or request.endpoint == 'catalog.album_page'
+    if query.channel in MEDIA_CHANNELS and query.mode == 'music' and not allow_music:
+        # Existing media links that explicitly select music open the same set in Music.
+        return replace(query, channel='music', cursor='')
+    mode = browse_mode_for(query.channel, query.mode, allow_music=allow_music)
     return replace(query, mode=mode, cursor='' if query.mode and query.mode != mode else query.cursor)
 
 
-def remember_mode(response, mode):
-    response.set_cookie(COOKIE_NAME, mode, max_age=365 * 24 * 60 * 60,
+def remember_mode(response, mode, *, cookie=COOKIE_NAME):
+    response.set_cookie(cookie, mode, max_age=365 * 24 * 60 * 60,
                         httponly=True, samesite='Lax', secure=request.is_secure)
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -42,19 +75,23 @@ def select_mode():
         abort(400, description=str(exc))
     from .ui_variants import is_ui_url
     value = request.form.get('return_to', '')
-    if not is_ui_url(value):
+    media_scope = request.form.get('scope') == 'media'
+    valid_return = is_ui_url(value)
+    channel = channel_for_url(value) if valid_return else ''
+    if media_scope:
+        if channel not in MEDIA_CHANNELS or mode not in MEDIA_SCOPES:
+            abort(400, description='影片與圖集的範圍可選 H 或 non-H。')
+        value = media_scope_return(value, channel)
+    if not valid_return:
         value = url_for('catalog.collection_home', mode=mode)
-    from .browse_channels import channel_for_url
-    channel = channel_for_url(value)
-    if channel and urlsplit(value).path != '/navigator/':
-        from .ui import safe_browse_return
-        from urllib.parse import parse_qs
-        original = parse_qs(urlsplit(value).query).get('return_to', [''])[0]
-        value = safe_browse_return(original) or url_for('catalog.navigator_page', channel=channel)
+    if channel and urlsplit(value).path.rstrip('/') != '/navigator':
+        value = navigator_return(parse_qs(urlsplit(value).query)) or url_for('catalog.navigator_page', channel=channel)
     target = urlsplit(value)
     if target.path.rstrip('/') == '/navigator':
-        pairs = [(key, value) for key, value in parse_qsl(target.query)
-                 if key not in {'mode', 'cursor', 'resume_scroll', 'context', 'return_to', 'view'}]
+        reset = {'mode', 'cursor', 'resume_scroll', 'context', 'return_to'}
+        if not media_scope:
+            reset.add('view')
+        pairs = [(key, value) for key, value in parse_qsl(target.query) if key not in reset]
         from src.flowinone.catalog.collections import get_collection
         target_key = dict(pairs).get('target', '')
         if target_key.startswith('collection:'):
@@ -69,7 +106,8 @@ def select_mode():
         destination = urlunsplit(('', '', target.path, urlencode(pairs), ''))
     else:
         destination = url_for('catalog.collection_home', mode=mode)
-    return remember_mode(redirect(destination, code=303), mode)
+    return remember_mode(redirect(destination, code=303), mode,
+                         cookie=MEDIA_SCOPE_COOKIE if media_scope else COOKIE_NAME)
 
 
 @bp.get('/api/browse-mode')
@@ -89,12 +127,19 @@ def register_browse_modes(app):
 
     @app.context_processor
     def mode_context():
-        return {'browse_mode': current_mode(), 'browse_modes': MODES,
-                'browse_mode_label': MODE_LABELS[current_mode()]}
+        mode = current_mode()
+        channel = current_channel()
+        return {'browse_mode': mode, 'browse_modes': MODES, 'browse_mode_label': MODE_LABELS[mode],
+                'scoped_browse_mode': bool(channel),
+                'media_scope_options': tuple((key, MODE_LABELS[key]) for key in MEDIA_SCOPES)
+                if channel in MEDIA_CHANNELS and mode in MEDIA_SCOPES else ()}
 
     @app.after_request
     def avoid_mode_stale_pages(response):
         if response.mimetype == 'text/html' or request.path.startswith('/api/catalog/'):
             response.headers['Cache-Control'] = 'no-store'
             response.vary.add('Cookie')
+        if request.endpoint in ('catalog.navigator_page', 'catalog.album_page', 'catalog.collection_home',
+                                'catalog.collection_directory'):
+            response.vary.add('X-Flowinone-Fragment')
         return response

@@ -43,7 +43,7 @@ def test_prepared_home_survives_new_process_and_invalidates(discovery_library, m
     other.engine.dispose()
 
 
-def test_only_worker_publishes_and_corrupt_cache_is_a_miss(discovery_library):
+def test_publication_is_explicit_and_corrupt_cache_is_a_miss(discovery_library):
     _,_,db,_=discovery_library
     store(db,'test',('revision',),{'count':3})
     assert load(db,'test',('revision',)) is None
@@ -62,6 +62,21 @@ def test_stopped_warmup_does_not_publish_partial_home(discovery_library):
     assert worker.warm_once() is False
     with db.engine.connect() as conn:
         assert conn.execute(text('SELECT COUNT(*) FROM home_discovery_cache')).scalar()==0
+
+
+def test_large_home_serves_shell_before_preparing_shelves(discovery_library, monkeypatch):
+    _, client, db, _ = discovery_library
+    monkeypatch.setattr(CatalogService, 'has_large_inventory', lambda self: True)
+    path = '/home/h/'
+    assert b'data-load-fragment="home-shelves"' in client.get(path).data
+    with db.engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM home_discovery_cache WHERE namespace='entries'")).scalar() == 0
+
+    response = client.get(path, headers={'X-Flowinone-Fragment': 'home-shelves'})
+    assert response.status_code == 200
+    assert b'data-browse-fragment="home-shelves"' in response.data
+    assert b'data-home-entry=' in response.data
+    assert b'data-load-fragment="home-shelves"' not in client.get(path).data
 
 
 def test_prepared_navigator_reuses_exact_counts_and_refreshes_after_sync(discovery_library, monkeypatch):

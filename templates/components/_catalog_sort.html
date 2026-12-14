@@ -4,14 +4,11 @@
     {% if query.target.startswith('collection:series-') %}<option value="series_order" {% if query.sort == 'series_order' %}selected{% endif %}>集數順序</option>{% endif %}
     {% if query.target.startswith('eagle_folder:') or query.sort == 'page_order' %}<option value="page_order" {% if query.sort == 'page_order' %}selected{% endif %}>頁碼／檔名順序</option>{% endif %}
     {% if query.q %}<option value="relevance" {% if query.sort == 'relevance' %}selected{% endif %}>搜尋相關度</option>{% endif %}
-    {% for key, label in [('recently_added','最近加入'),('personalized','符合偏好'),('website_views','網站觀看次數'),('title','標題'),('random','隨機探索')] %}
+    {% for key, label in [('recently_added','最近加入'),('website_views','原站觀看次數'),('recently_viewed','最近瀏覽'),('most_viewed','我的開啟次數'),('personalized','符合偏好'),('title','標題'),('random','隨機探索')] %}
     <option value="{{ key }}" {% if query.sort == key %}selected{% endif %}>{{ label }}</option>
     {% endfor %}
-    {% if query.sort in ['most_viewed','recently_viewed','favorites'] %}<option value="{{ query.sort }}" selected>{{ {'most_viewed':'我的開啟次數','recently_viewed':'最近瀏覽','favorites':'最愛優先'}.get(query.sort) }}</option>{% endif %}
+    {% if query.sort == 'favorites' %}<option value="favorites" selected>最愛優先</option>{% endif %}
   </select>
-  <button class="action-button" type="submit" name="reverse" value="{{ '0' if query.reverse else '1' }}" data-catalog-reverse aria-pressed="{{ 'true' if query.reverse else 'false' }}">反向排序</button>
-  {# Submit the reverse button's value before the applied value from sort_fields. #}
   {% for key, value in sort_fields %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
   <noscript><button class="action-button" type="submit">排序</button></noscript>
 </form>
-{% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}

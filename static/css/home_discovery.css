@@ -3,7 +3,8 @@
 .home-heading h1 { margin: 0; font-size: 1.75rem; letter-spacing: -.025em; }
 .home-heading h1 span { margin-left: 18px; font-weight: 600; }
 .home-heading p { margin: 6px 0 0; color: var(--fo-muted-text); }
-.home-search { display: flex; align-items: center; gap: 8px; flex: 0 0 330px; }
+.home-search-controls { display: flex; align-items: center; gap: 12px; flex: 0 1 440px; }
+.home-search { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .home-search input { min-width: 0; width: 100%; min-height: 38px; padding: 7px 12px; border: 1px solid var(--fo-border); border-radius: 7px; background: var(--fo-surface); color: var(--fo-text); }
 .home-search input::placeholder { color: var(--fo-muted-text); }
 .home-search button { flex-shrink: 0; min-width: 58px; white-space: nowrap; }

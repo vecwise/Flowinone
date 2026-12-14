@@ -249,8 +249,8 @@ def test_chrome_check_reads_configured_file(tmp_path, monkeypatch, capsys):
     assert "Chrome 書籤讀取成功（1 筆）" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize('management_status, expected', [(200, True), (500, False), (404, False), (302, False)])
-def test_web_ready_requires_a_rendered_management_page(monkeypatch, management_status, expected):
+@pytest.mark.parametrize('ready_status, expected', [(200, True), (503, False), (404, False), (302, False)])
+def test_web_ready_requires_the_readiness_endpoint(monkeypatch, ready_status, expected):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
 
@@ -259,10 +259,8 @@ def test_web_ready_requires_a_rendered_management_page(monkeypatch, management_s
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             requested_paths.append(self.path)
-            # Static files remain available even when the application is broken.
-            self.send_response(management_status if self.path == '/library/' else 200)
+            self.send_response(ready_status if self.path == '/readyz' else 200)
             self.end_headers()
-            self.wfile.write(b'rendered page or server error')
 
         def log_message(self, *_args):
             pass
@@ -275,7 +273,7 @@ def test_web_ready_requires_a_rendered_management_page(monkeypatch, management_s
     thread.start()
     try:
         assert Host.web_ready() is expected
-        assert requested_paths == ['/library/']
+        assert requested_paths == ['/readyz']
     finally:
         server.shutdown()
         server.server_close()

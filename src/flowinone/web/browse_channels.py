@@ -1,28 +1,49 @@
 """Page-local browse channels, including a detail's original Navigator context."""
 from urllib.parse import parse_qs, urlsplit
 
-from flask import request
-from src.flowinone.catalog.channels import CHANNEL_LABELS
+from flask import request, url_for
+from src.flowinone.catalog.channels import CHANNEL_LABELS, MEDIA_CHANNELS
+
+
+def navigator_return(args):
+    from .ui import safe_browse_return
+    return safe_browse_return(args.get('return_to', [''])[0])
 
 
 def channel_for_url(value):
     target = urlsplit(value or '')
     if target.scheme or target.netloc:
         return ''
-    if target.path.startswith('/watch/'):
-        return 'video'
-    if target.path.startswith('/albums/'):
-        return 'album'
     if target.path.startswith(('/image/', '/video/', '/EAGLE_image/', '/EAGLE_video/')) or (
             target.path.startswith('/resources/') and target.path != '/resources/'):
-        from .ui import safe_browse_return
-        original = parse_qs(target.query).get('return_to', [''])[0]
-        target = urlsplit(safe_browse_return(original) or '')
-    channels = parse_qs(target.query).get('channel', [])
-    if target.path == '/navigator/' and len(channels) == 1 and channels[0] in CHANNEL_LABELS:
+        target = urlsplit(navigator_return(parse_qs(target.query)) or '')
+    params = parse_qs(target.query)
+    if target.path.startswith(('/watch/', '/albums/')):
+        if params.get('mode') == ['music']:
+            return 'music'
+        return 'video' if target.path.startswith('/watch/') else 'album'
+    channels = params.get('channel', [])
+    if target.path in ('/navigator', '/navigator/') and len(channels) == 1 and channels[0] in CHANNEL_LABELS:
+        if (channels[0] in MEDIA_CHANNELS and params.get('mode') == ['music']
+                and params.get('album_reading', [''])[0] not in ('1', 'true', 'yes')):
+            return 'music'
         return channels[0]
     return ''
 
 
 def current_channel():
     return channel_for_url(request.full_path.rstrip('?'))
+
+
+def media_scope_return(value, channel):
+    """Change a media list in place, or return to its list from a specific work."""
+    target = urlsplit(value)
+    params = parse_qs(target.query)
+    if target.path.rstrip('/') != '/navigator' or params.get('album_reading', [''])[0] in ('1', 'true', 'yes'):
+        value = navigator_return(params)
+        target = urlsplit(value or '')
+        params = parse_qs(target.query)
+    if (target.path.rstrip('/') == '/navigator' and params.get('channel') == [channel]
+            and params.get('album_reading', [''])[0] not in ('1', 'true', 'yes')):
+        return value
+    return url_for('catalog.navigator_page', channel=channel)

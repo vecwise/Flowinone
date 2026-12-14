@@ -90,6 +90,14 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
     monkeypatch.setattr('src.flowinone.catalog.api.get_video_details', lambda *args: ({}, result))
     monkeypatch.setattr('src.flowinone.catalog.api.get_eagle_video_details', lambda *args: ({}, result))
 
+    def legacy_loader(key, *args):
+        metadata = {'name': 'Reference video'}
+        return metadata, {**metadata, 'relative_path': key, 'source_url': result.source_url,
+                          'mime_type': 'video/mp4'}
+
+    monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_video_details', legacy_loader)
+    monkeypatch.setattr('src.flowinone.web.media.get_video_details', legacy_loader)
+
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -283,7 +291,7 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
                 page.wait_for_function("document.querySelector('[data-controls-idle]')", timeout=3200)
             playwright.expect(controls).to_have_css('opacity', '1')
 
-            search = page.get_by_role('searchbox')
+            search = page.get_by_role('combobox', name='搜尋所選來源的影片')
             search.press('j')
             search.press('k')
             search.press('l')
@@ -315,6 +323,50 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
                 page.screenshot(path=str(Path(review) / f'video-favorite-{width}-{ui}.png'))
             page.reload()
             playwright.expect(favorite).to_have_attribute('aria-pressed', str(not initial).lower())
+
+            legacy_path = (f'/EAGLE_video/{source}-non-h-video/' if source == 'eagle'
+                           else f'/video/Watch/{source}-non-h-video.mp4')
+            back = quote(f'/navigator/?scope=all&source={source}&sort=random', safe='')
+            page.goto(f'{base}{legacy_path}?return_to={back}&ui={ui}')
+            playwright.expect(slider).to_be_enabled()
+            metadata = page.locator('.video-metadata')
+            playwright.expect(metadata).to_have_js_property('open', False)
+            metadata.locator(':scope > summary').press('Enter')
+            playwright.expect(metadata).to_have_js_property('open', True)
+            video.evaluate('v => {v.currentTime = 0}')
+            player.focus()
+            page.keyboard.press('l')
+            playwright.expect(playback_time).to_have_text('0:10 / 0:20')
+            page.keyboard.press('j')
+            playwright.expect(playback_time).to_have_text('0:00 / 0:20')
+            page.keyboard.press('k')
+            playwright.expect(pause).to_be_visible()
+            page.keyboard.press('k')
+            playwright.expect(player.get_by_role('button', name='播放', exact=True)).to_be_visible()
+
+            # A keyboard layout or IME can report a different character for J/K/L.
+            def localized_key(target, key, code, *, composing=False):
+                target.dispatch_event('keydown', {
+                    'key': key, 'code': code, 'isComposing': composing,
+                    'bubbles': True, 'cancelable': True,
+                })
+
+            localized_key(player, 'ㄠ', 'KeyL')
+            playwright.expect(playback_time).to_have_text('0:10 / 0:20')
+            localized_key(player, 'Process', 'KeyJ', composing=True)
+            playwright.expect(playback_time).to_have_text('0:00 / 0:20')
+            localized_key(player, 'Process', 'KeyK', composing=True)
+            playwright.expect(pause).to_be_visible()
+            localized_key(player, 'Process', 'KeyK', composing=True)
+            playwright.expect(player.get_by_role('button', name='播放', exact=True)).to_be_visible()
+
+            search = page.locator('#globalSearch')
+            search.focus()
+            position = video.evaluate('video => video.currentTime')
+            localized_key(search, 'ㄠ', 'KeyL')
+            localized_key(search, 'Process', 'KeyK', composing=True)
+            assert video.evaluate('video => video.paused')
+            assert video.evaluate('video => video.currentTime') == position
             browser.close()
     finally:
         server.shutdown()

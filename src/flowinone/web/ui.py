@@ -146,6 +146,10 @@ def render_catalog_browse(**context):
     return _render_catalog_surface('browse.html', context)
 
 
+def render_gallery_batch(**context):
+    return _render_catalog_surface('components/_gallery_batch.html', context)
+
+
 def render_album_detail(**context):
     return _render_catalog_surface('album_detail.html', context)
 
@@ -166,6 +170,11 @@ def _render_catalog_surface(template, context):
 def render_media_detail(**context):
     media, metadata = context["media"], context["metadata"]
     origin = context.pop("catalog_origin", None)
+    description = metadata.get("description")
+    if origin and origin[0] == "eagle" and context["media_kind"] == "video" and isinstance(description, str):
+        from src.flowinone.catalog.video_cast import split_cast_note
+
+        description, _ = split_cast_note(description)
     if origin:
         from .database import request_database
         from .browse_modes import current_mode
@@ -202,7 +211,7 @@ def render_media_detail(**context):
     return render_template("detail.html", detail={
         "kind": context["media_kind"], "title": metadata.get("name") or media.get("name"),
         "source_label": " · ".join(filter(None, (SOURCE_LABELS.get(origin[0]) if origin else None, ITEM_TYPE_LABELS[context["media_kind"]]))),
-        "description": metadata.get("description"), "tags": metadata.get("tags") or [],
+        "description": description, "tags": metadata.get("tags") or [],
         "parent_url": safe_browse_return(request.args.get("return_to")) or safe_browse_return(media.get("parent_url")) or url_for("local.index"),
         "thumbnail_url": media.get("thumbnail_route"), "source_url": media.get("source_url"),
         "mime_type": media.get("mime_type"), "download_url": media.get("download_url"),

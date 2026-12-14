@@ -45,7 +45,7 @@ def _build_image_entry(display_name, abs_path, rel_path, src):
     ext = os.path.splitext(display_name)[1].lstrip(".").lower()
     return MediaEntry(
         name=display_name,
-        thumbnail_route=_build_thumbnail_route(abs_path),
+        thumbnail_route=_build_thumbnail_route(abs_path, fallback_to_original=False),
         url=_build_image_url(rel_path, src),
         item_path=os.path.abspath(abs_path),
         media_type="image",

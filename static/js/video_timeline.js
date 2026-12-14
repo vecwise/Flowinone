@@ -214,18 +214,23 @@
   });
   const seekSteps = { arrowleft: -5, arrowright: 5, j: -10, l: 10 };
   const timelineSteps = { pagedown: -30, pageup: 30, home: -Infinity, end: Infinity };
+  const physicalShortcuts = { KeyJ: 'j', KeyK: 'k', KeyL: 'l' };
   document.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
     const { target } = event;
     if (!(target instanceof Element) || target.isContentEditable) return;
     if (!stage.contains(target) && target.closest('input, textarea, select, [role="textbox"]')) return;
+    // Input methods can replace the key label. Use the physical J/K/L keys outside text fields.
+    const physicalKey = physicalShortcuts[event.code];
+    if (event.isComposing && !physicalKey) return;
+    const label = event.key.toLowerCase();
+    const key = physicalKey && (event.isComposing || !/^[a-z]$/.test(label)) ? physicalKey : label;
     const onTimeline = target === slider;
-    if (onTimeline && event.key === 'Escape') {
+    if (onTimeline && key === 'escape') {
       keyboard = false;
       hide();
       return;
     }
-    const key = event.key.toLowerCase();
     if (key === 'k' || (key === ' ' && !event.shiftKey)) {
       showControls();
       if (key === ' ' && target.closest('button, summary, [role="button"]')) return;
