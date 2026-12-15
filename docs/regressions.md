@@ -16,6 +16,8 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 
 | 先前遇到的問題 | 回歸檢查 | 測試檔 |
 | --- | --- | --- |
+| Windows 執行 macOS 與 Linux 的 Chrome 書籤案例時，回傳路徑混用兩種分隔符號。 | Windows 與 Linux core 模擬三種系統的設定檔目錄，逐字比對帳戶書籤、本機書籤優先與僅有備份時的路徑。 | [test_chrome_bookmark_path.py](../tests/test_chrome_bookmark_path.py) |
+| 同系列候選按 Enter 搜尋時，測試偶爾讀到上一頁的「星海」。 | Linux desktop 在兩種桌面尺寸用鍵盤搜尋 Field Notes，等待網址帶入查詢，確認保留介面模式、只顯示符合的系列，再清除搜尋並確認「星海」恢復。 | [test_series_preview.py](../tests/test_series_preview.py) 的 test_series_preview_desktop |
 | 我的收藏切到單欄時，沒有縮圖的書籤只剩網域，標題消失。 | 兩種桌面尺寸點選單欄，驗證標題、原站、最愛、操作選單和資訊清單切換。另驗證單筆、批次重複與錯誤行、TXT、HTML 與合成 Chrome 書籤。 | [test_shell_desktop.py](../tests/test_shell_desktop.py) 的 bookmark_list 與 quick_add |
 | 影片和圖集從其他入口繼承模式，Music 書籤從 non-H 消失。 | 在 1280×900 與 1440×900 驗證入口預設、儲存目前檢視、換頁後再進入、拖曳排序及還原。以合成資料比對 hin、Music、Eagle 與升級前後的收藏和進度。 | [導覽列設定](../tests/test_navigation_settings.py)、[書籤分類](../tests/test_browse_modes.py)、[媒體入口](../tests/test_video_channel.py) |
 | 從 H 或 non-H 進入管理頁時，另一類 Eagle 資料會消失。 | 在兩種桌面尺寸從 H 首頁側欄及設定開啟 Eagle 管理，檢查兩類資料並列、舊網址不再篩選、設定沒有全域模式切換，並確認作品連結帶入自己的模式。 | [管理入口](../tests/test_reading_desktop.py)、[設定導覽](../tests/test_shell_desktop.py)、[來源與分頁](../tests/test_source_catalog_browse.py)、[圖集](../tests/test_eagle_albums.py) |

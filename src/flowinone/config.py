@@ -24,9 +24,9 @@ def _detect_chrome_bookmark_path() -> str:
         local_app_data = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local")
         profile = os.path.join(local_app_data, "Google", "Chrome", "User Data", "Default")
     elif system == "Linux":
-        profile = os.path.expanduser("~/.config/google-chrome/Default")
+        profile = os.path.join(os.path.expanduser("~"), ".config", "google-chrome", "Default")
     else:
-        profile = os.path.expanduser("~/Library/Application Support/Google/Chrome/Default")
+        profile = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Google", "Chrome", "Default")
     bookmarks = os.path.join(profile, "Bookmarks")
     account_bookmarks = os.path.join(profile, "AccountBookmarks")
     if not os.path.isfile(bookmarks) and os.path.isfile(account_bookmarks):

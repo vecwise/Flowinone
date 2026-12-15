@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import pytest
@@ -211,9 +211,11 @@ def test_series_preview_desktop(library, width, ui):
             page.keyboard.press('Tab')
             playwright.expect(page.get_by_role('button', name='搜尋', exact=True).last).to_be_focused()
             page.keyboard.press('Enter')
+            # Field Notes is already visible before the search navigation.
+            page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('q') == ['Field Notes'])
             playwright.expect(page.get_by_role('heading', name='Field Notes')).to_be_visible()
-            assert page.get_by_role('heading', name='星海').count() == 0
-            assert f'ui={ui}' in page.url
+            playwright.expect(page.get_by_role('heading', name='星海')).to_have_count(0)
+            assert parse_qs(urlsplit(page.url).query).get('ui') == [ui]
             page.get_by_role('link', name='清除搜尋').click()
             playwright.expect(page.get_by_role('heading', name='星海')).to_be_visible()
             browser.close()
