@@ -6,6 +6,8 @@
 
 ## Windows 控制台與 SSH
 
+SSH 的 Windows PowerShell 若只找到 `conda.bat`，執行 `conda activate py3.11` 可能回傳成功，原視窗卻仍使用其他 Python。Windows CI 的 [test_powershell_activation_without_profile](../tests/test_windows_control.py) 在沒有個人設定檔的 PowerShell 載入 Conda hook，重新啟用環境，檢查 `CONDA_PREFIX`、Python 路徑及 `win32com.client`。CI 無法驗證個人 SSH 登入設定。實機可執行 `conda init powershell` 後重新登入，在新視窗用 `Get-Command conda` 確認已載入 `Invoke-Conda`，再執行 `conda activate py3.11` 和 `python --version`。
+
 SSH 連線後執行 `flow.cmd all start` 時找不到 `win32com`。Windows CI 的 [test_all_start_uses_active_conda_when_path_is_shadowed](../tests/test_windows_control.py) 模擬 PATH 優先找到其他 Python，驗證啟動器使用已啟用的 Conda 環境，載入實際控制模組並依序呼叫模擬的 Eagle 和 Flowinone。實機需在原 SSH 視窗用 `cmd /d /c "set CONDA_PREFIX & where python"` 確認環境，CI 無法重現個人登入設定。
 
 Windows CI 執行 `tests/test_windows_control.py`，涵蓋不同目錄名稱與目前 Python、排程啟停順序、停止請求隔離、Eagle API 就緒與重複啟動、跨帳戶及工作階段拒絕操作、縮到系統匣、原生控制台狀態與按鈕事件。表單測試使用模擬後端，檢查視窗能放進 1280×900、1440×900。`tests/test_host_launcher.py` 另驗證 Windows Job Object 清理。

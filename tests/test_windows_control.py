@@ -132,6 +132,27 @@ def test_all_start_uses_active_conda_when_path_is_shadowed(tmp_path, monkeypatch
     assert result.stdout.splitlines() == ["eagle start", "flow start"]
 
 
+def test_powershell_activation_without_profile():
+    # The CI runner already activated Conda. Start a fresh shell and leave
+    # inherited environments before checking that activation changes this shell.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+(& $env:CONDA_EXE shell.powershell hook) | Out-String | Invoke-Expression
+while ([int]$env:CONDA_SHLVL -gt 0) {
+    $level = [int]$env:CONDA_SHLVL
+    conda deactivate
+    if ([int]$env:CONDA_SHLVL -ge $level) { throw 'Conda deactivate failed' }
+}
+conda activate py3.11
+if ($env:CONDA_PREFIX -ne $env:EXPECTED_PREFIX) { throw 'Conda prefix did not change' }
+if ((Get-Command python).Source -ne "$env:EXPECTED_PREFIX\python.exe") { throw 'Wrong Python' }
+python -c "import win32com.client"
+exit $LASTEXITCODE
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   env=dict(os.environ, EXPECTED_PREFIX=sys.prefix), check=True, timeout=60)
+
+
 @pytest.mark.parametrize("width", [1280, 1440])
 def test_windows_forms_status_and_click(tmp_path, width):
     panel = tmp_path / "flow_gui.ps1"
