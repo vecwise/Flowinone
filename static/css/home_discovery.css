@@ -83,3 +83,14 @@
 .collection-type-tabs a[aria-current] { background: var(--fo-primary-soft); font-weight: 650; }
 .collection-type-tabs > span { margin-left: auto; color: var(--fo-muted-text); font-size: .8rem; }
 @media (min-width:1100px) and (max-width:1320px) { .home-topic-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+#eagle-startup {
+  margin: 14px 0;
+  padding: 16px 20px;
+  border: 1px solid var(--fo-border);
+  background: var(--fo-surface);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+#eagle-startup .action-row { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+#eagle-startup [hidden] { display: none; }
+#eagle-startup progress { width: 100%; margin-top: 10px; }

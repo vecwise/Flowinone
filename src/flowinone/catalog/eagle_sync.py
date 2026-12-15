@@ -13,7 +13,7 @@ from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle
 from src.flowinone.identifiers import new_id, utc_now_text
 
 from .query import _json
-from .eagle_library import EagleLibraryService
+from .eagle_library import EagleLibraryService, snapshot_key
 from .albums import sync_albums
 from .classification import EAGLE_REFRESH_PREFIX, eagle_refresh_data, import_eagle_refresh
 from .video_cast import restore_cast, split_cast_note
@@ -454,7 +454,7 @@ class EagleSyncMixin:
         if get_eagle_catalog_folders(detailed=True) != (folder_library, folders):
             raise RuntimeError("Eagle folders changed during catalog sync; retry with the new snapshot")
         with self.database.write_transaction() as conn:
-            locked_source = get_eagle_catalog_source(force=True)
+            locked_source = get_eagle_catalog_source(force=True, include_folder_covers=True)
             library.require_source(locked_source, conn=conn)
             if self._eagle_source_tokens(locked_source) != (source_signature, source_snapshot):
                 raise RuntimeError("Eagle library changed before deletion reconciliation")
@@ -529,6 +529,13 @@ class EagleSyncMixin:
                     "version": EAGLE_SYNC_CURSOR_VERSION,
                 },
             )
+            conn.execute(text("""
+                INSERT INTO runtime_state(component,heartbeat_at,metadata_json)
+                VALUES('eagle_completed_snapshot',:now,:metadata)
+                ON CONFLICT(component) DO UPDATE SET
+                    heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json
+            """), {"now": completed_at, "metadata": json.dumps({
+                "key": snapshot_key(locked_source, cursor["total"])})})
             from .album_credit_review import refresh_after_eagle_sync
             refresh_after_eagle_sync(conn, source_signature, folders)
         return {

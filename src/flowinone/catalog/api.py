@@ -117,7 +117,9 @@ def api_bookmark_archive(item_id: str):
 
 @bp.get("/api/catalog/eagle/library")
 def api_eagle_library():
-    return validated_json(EagleLibraryService(_database()).status(), EagleLibraryStatusOutput)
+    service = EagleLibraryService(_database())
+    result = service.startup_status() if request.args.get("startup") else service.status()
+    return validated_json(result, EagleLibraryStatusOutput)
 
 
 @bp.post("/api/catalog/eagle/primary")
@@ -126,6 +128,7 @@ def api_eagle_primary():
     service = EagleLibraryService(_database())
     try:
         service.pin(payload.identity)
+        service.queue_sync()
         return validated_json(service.status(), EagleLibraryStatusOutput)
     except (EagleLibraryError, ExternalServiceError) as exc:
         return api_error(str(exc), 409)

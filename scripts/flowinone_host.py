@@ -222,6 +222,28 @@ def report_chrome_bookmarks() -> None:
         print(f"Chrome 書籤讀取成功（{count:,} 筆）。", flush=True)
 
 
+def report_eagle():
+    try:
+        from src.flowinone.catalog.eagle_library import EagleLibraryService
+        from src.flowinone.catalog.browse import CatalogService
+        from src.flowinone.resource_library.database import get_resource_database
+
+        db = get_resource_database(migrate=False)
+        info = EagleLibraryService(db).startup_status()
+        sync = CatalogService(db).sync_status().get("eagle", {})
+        if info["state"] == "unconfigured":
+            message = f"可連線，共 {info['total']:,} 筆素材。請在首頁確認主要庫。"
+        elif info["state"] == "active":
+            message = "主要庫已連線，Worker 將檢查同步進度。"
+        elif info["state"] == "different":
+            message = "目前不是主要庫，已暫停同步。"
+        else:
+            message = "無法連線，其他來源仍可使用。"
+        print(f"Eagle {message}（索引狀態：{sync.get('status', '尚未同步')}）", flush=True)
+    except Exception as error:
+        print(f"Eagle 檢查未完成：{error}，其他來源仍可使用。", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Flowinone 終端機啟動入口")
     parser.add_argument("--no-browser", action="store_true")
@@ -252,6 +274,7 @@ def main() -> int:
                 raise RuntimeError("Flowinone 已在另一個終端機執行，請回到該視窗使用。") from None
             preflight()
             report_chrome_bookmarks()
+            threading.Thread(target=report_eagle, daemon=True).start()
             host.run(open_browser=not args.no_browser)
     except (Exception, KeyboardInterrupt) as error:
         print(f"操作未完成：{error}\n記錄位置：{host.runtime}", file=sys.stderr)

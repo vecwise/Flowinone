@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import sys
 import time
@@ -27,7 +28,7 @@ from src.flowinone.paths import item_database_path
 from src.flowinone.resource_library.canonical import hash_text
 from src.flowinone.resource_library.database import ResourceDatabase
 from src.flowinone.resource_library.jobs import JobQueue
-from src.flowinone.identifiers import utc_now_text
+from src.flowinone.identifiers import new_id, utc_now_text
 
 from .local_events import MacLocalEvents
 
@@ -220,9 +221,11 @@ class CatalogSourceWatcher:
                     ON CONFLICT(component) DO UPDATE SET
                         heartbeat_at=excluded.heartbeat_at,
                         metadata_json=excluded.metadata_json
-                    WHERE :editing_settings OR
+                    WHERE :editing_settings OR (
                         (CASE WHEN json_valid(runtime_state.metadata_json)
                          THEN json_extract(runtime_state.metadata_json,'$.updated_at') END) IS :updated_at
+                        AND (CASE WHEN json_valid(runtime_state.metadata_json)
+                             THEN json_extract(runtime_state.metadata_json,'$.revision') END) IS :revision)
                     """
                 ),
                 {
@@ -230,6 +233,7 @@ class CatalogSourceWatcher:
                     "now": timestamp,
                     "editing_settings": editing_settings,
                     "updated_at": state.get("updated_at"),
+                    "revision": state.get("revision"),
                     "metadata": json.dumps({k:v for k,v in state.items() if k!='_auto_mirror' and not(k=='enabled' and state.get('_auto_mirror'))}, ensure_ascii=False, sort_keys=True),
                 },
             )
@@ -252,6 +256,8 @@ class CatalogSourceWatcher:
         state['_auto_mirror'] = False
         state["enabled"] = bool(enabled)
         state["updated_at"] = datetime.now(timezone.utc).isoformat()
+        # Two Windows settings writes can share the same clock tick.
+        state["revision"] = new_id()
         self._store_state(state, now=state["updated_at"], editing_settings=True)
         return self.status()
 
@@ -261,6 +267,7 @@ class CatalogSourceWatcher:
         with self.database.engine.connect() as conn:
             return bool(conn.exec_driver_sql("""
                 SELECT 1 FROM catalog_sync_state WHERE source_kind='eagle' AND source_signature<>''
+                AND NOT EXISTS (SELECT 1 FROM runtime_state WHERE component='eagle_primary_library')
             """).scalar())
 
     def _queue_source(self, source: str, signature: str, local_delta: dict | None = None) -> dict[str, Any]:
@@ -473,7 +480,11 @@ class CatalogSourceWatcher:
             if previous.get("state") == "changed":
                 remaining = self.debounce_seconds - self._seconds_since(previous.get("changed_at"), now)
                 if remaining <= 0:
-                    job = self._queue_source(source, signature, previous.pop("local_delta", None))
+                    if source == "eagle" and library.primary():
+                        # Startup and the opt-in watcher can see the same change.
+                        job = library.queue_sync()
+                    else:
+                        job = self._queue_source(source, signature, previous.pop("local_delta", None))
                     previous.update(
                         state="queued", job_id=job["id"], queued_at=now_text, job_status=job.get("status"),
                     )
@@ -526,6 +537,8 @@ class CatalogSourceWatcher:
         }
 
     def run_forever(self) -> None:
+        from .eagle_library import EagleLibraryService
+        startup_pending = True
         local_events = self._local_events
         next_poll = time.monotonic()
         try:
@@ -534,6 +547,11 @@ class CatalogSourceWatcher:
                 poll = now >= next_poll
                 local_due = local_events and (local_events.changed or now >= self._local_due)
                 if poll or local_due:
+                    if poll and startup_pending:
+                        try:
+                            startup_pending = not EagleLibraryService(self.database).check_startup()
+                        except Exception:
+                            logging.getLogger(__name__).exception("Eagle startup check will retry")
                     try:
                         self._observe(local_only=not poll)
                     except Exception:  # pragma: no cover - transient database/queue failures

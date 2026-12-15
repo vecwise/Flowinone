@@ -16,6 +16,7 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 
 | 先前遇到的問題 | 回歸檢查 | 測試檔 |
 | --- | --- | --- |
+| Windows 雙擊啟動後只有書籤，Eagle 可連線但沒有索引。 | Linux desktop 用兩種桌面尺寸從首頁確認模擬庫，檢查排隊、同步完成、圖集與圖片、影片。Windows、macOS 和 Linux 測試首次排程、切庫、斷線、重啟去重及中斷後接續。實機需在 Eagle 開啟預期的庫，核對首頁名稱與路徑後確認，完成後點「瀏覽 Eagle」抽查內容。CI 沒有使用者的 Eagle 應用程式與私人素材。 | [test_eagle_startup.py](../tests/test_eagle_startup.py)、[test_host_launcher.py](../tests/test_host_launcher.py) |
 | Windows 執行 macOS 與 Linux 的 Chrome 書籤案例時，回傳路徑混用兩種分隔符號。 | Windows 與 Linux core 模擬三種系統的設定檔目錄，逐字比對帳戶書籤、本機書籤優先與僅有備份時的路徑。 | [test_chrome_bookmark_path.py](../tests/test_chrome_bookmark_path.py) |
 | 同系列候選按 Enter 搜尋時，測試偶爾讀到上一頁的「星海」。 | Linux desktop 在兩種桌面尺寸用鍵盤搜尋 Field Notes，等待網址帶入查詢，確認保留介面模式、只顯示符合的系列，再清除搜尋並確認「星海」恢復。 | [test_series_preview.py](../tests/test_series_preview.py) 的 test_series_preview_desktop |
 | 我的收藏切到單欄時，沒有縮圖的書籤只剩網域，標題消失。 | 兩種桌面尺寸點選單欄，驗證標題、原站、最愛、操作選單和資訊清單切換。另驗證單筆、批次重複與錯誤行、TXT、HTML 與合成 Chrome 書籤。 | [test_shell_desktop.py](../tests/test_shell_desktop.py) 的 bookmark_list 與 quick_add |

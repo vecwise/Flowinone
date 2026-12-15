@@ -42,12 +42,16 @@ jobs:
             suite: macOS
             selection: >-
               tests/test_host_launcher.py tests/test_catalog_source_watch.py
+              tests/test_eagle_startup.py::test_pin_and_restart
+              tests/test_eagle_startup.py::test_restart_during_sync
               tests/test_cover_thumbnails.py::test_external_folder_links_reach_native_files_and_posters
               tests/test_video_playback.py
           - os: windows-latest
             suite: Windows
             selection: >-
               tests/test_host_launcher.py
+              tests/test_eagle_startup.py::test_pin_and_restart
+              tests/test_eagle_startup.py::test_restart_during_sync
               tests/test_chrome_bookmark_path.py
               tests/test_cover_thumbnails.py::test_external_folder_links_reach_native_files_and_posters
               tests/test_video_playback.py

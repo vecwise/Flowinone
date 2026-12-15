@@ -11,14 +11,22 @@ import json
 from flask import g, has_request_context
 from sqlalchemy import text
 
+from src.file_handler.models import ExternalServiceError
 from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle_catalog_source, get_eagle_catalog_folders, _extract_folder_ids
 from src.flowinone.resource_library.database import backup_database
+from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.identifiers import utc_now_text
 
 from .classification import EAGLE_REFRESH_NOTE_PREFIX, EAGLE_REFRESH_PREFIX
 from .fts import CatalogSearchIndex
 
 COMPONENT = "eagle_primary_library"
+
+
+def snapshot_key(source, total):
+    """Compare only a successfully committed observation, never a queued one."""
+    data = [source["identity"], source.get("version"), source.get("folder_covers"), total]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 class EagleLibraryError(ValueError):
@@ -44,6 +52,54 @@ class EagleLibraryService:
             "SELECT metadata_json FROM runtime_state WHERE component=:component"
         ), {"component": COMPONENT}).scalar()
         return json.loads(raw) if raw else None
+
+    def queue_sync(self):
+        queue = JobQueue(self.database)
+        for job in queue.list_active("catalog_sync"):
+            if "eagle" in job["payload"].get("sources", []):
+                return job
+        return queue.queue("catalog_sync", resource_id=None, priority=15, force=True,
+                           payload={"sources": ["eagle"], "full_rescan": False})
+
+    def check_startup(self):
+        """Retry an unavailable primary on the next poll. Never choose a library."""
+        primary = self.primary()
+        if not primary:
+            return True
+        try:
+            source = get_eagle_catalog_source(force=True, include_folder_covers=True)
+            if source_signature(source) != primary["signature"]:
+                return False
+            total = get_eagle_catalog_page(offset=0, limit=1).total
+        except (ExternalServiceError, EagleLibraryError):
+            return False
+        with self.database.engine.connect() as conn:
+            match = conn.execute(text("""
+                SELECT 1 FROM catalog_sync_state s JOIN runtime_state r
+                    ON r.component='eagle_completed_snapshot'
+                WHERE s.source_kind='eagle' AND s.status='complete'
+                    AND s.source_signature=:library AND s.cursor_json IS NULL
+                    AND json_extract(r.metadata_json,'$.key')=:key
+                    AND (:total=0 OR EXISTS (
+                        SELECT 1 FROM catalog_origins WHERE source_kind='eagle' AND stale=0))
+            """), {"library": primary["signature"], "total": total,
+                   "key": snapshot_key(source, total)}).scalar()
+        if not match or not source.get("version"):
+            self.queue_sync()
+        return True
+
+    def startup_status(self):
+        result = self.status()
+        if result["state"] == "unconfigured":
+            try:
+                result["total"] = get_eagle_catalog_page(offset=0, limit=1).total
+            except Exception:
+                result.update(state="unavailable", current=None)
+        if result["current"]:
+            from .modes import DEFAULT_EAGLE_POLICY, ModeService
+            result["mode"] = ModeService(self.database).library_modes().get(
+                source_signature(result["current"]), DEFAULT_EAGLE_POLICY)
+        return result
 
     def pin(self, expected_identity):
         source = get_eagle_catalog_source(force=True)
