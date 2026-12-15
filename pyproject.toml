@@ -25,7 +25,8 @@ dependencies = [
     "pypdf>=4",
     "PyMuPDF>=1.24",
     "markdownify>=0.13",
-    "yt-dlp"
+    "yt-dlp",
+    "pywin32; sys_platform == 'win32'"
 ]
 
 [project.optional-dependencies]

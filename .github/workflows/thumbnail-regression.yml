@@ -47,6 +47,7 @@ jobs:
           - os: windows-latest
             suite: Windows
             selection: >-
+              tests/test_host_launcher.py
               tests/test_chrome_bookmark_path.py
               tests/test_cover_thumbnails.py::test_external_folder_links_reach_native_files_and_posters
               tests/test_video_playback.py

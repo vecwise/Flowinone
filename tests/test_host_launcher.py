@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import selectors
 import signal
+import subprocess
 import sys
 import time
 
@@ -19,7 +20,7 @@ from scripts import flowinone_host
 from scripts.flowinone_host import Host, preflight, report_chrome_bookmarks
 
 
-pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS launcher")
+pytestmark = pytest.mark.skipif(sys.platform not in ("darwin", "win32"), reason="desktop launcher")
 
 
 @pytest.fixture
@@ -75,6 +76,39 @@ def test_exited_worker_stops_web_even_with_zero_exit_code(host, monkeypatch):
         host.run(open_browser=False)
     assert all(process.poll() is not None for process in started)
     assert host.processes == {}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows Job Objects")
+def test_windows_host_exit_reaps_both_services(tmp_path):
+    import win32api
+    import win32con
+    import win32event
+
+    # A closed terminal can end the supervisor without running Host.stop().
+    script = """
+import sys, time
+from pathlib import Path
+from scripts.flowinone_host import Host
+host = Host(Path(sys.argv[1]))
+host.command = lambda name: [sys.executable, '-c', 'import time; time.sleep(30)']
+for name in ('web', 'worker'):
+    host.load(name)
+    print(host.processes[name].pid, flush=True)
+time.sleep(30)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        cwd=flowinone_host.ROOT, stdout=subprocess.PIPE, text=True,
+    ) as supervisor:
+        try:
+            services = [
+                win32api.OpenProcess(win32con.SYNCHRONIZE, False, int(supervisor.stdout.readline()))
+                for _ in range(2)
+            ]
+            assert win32event.WaitForMultipleObjects(services, False, 0) == win32event.WAIT_TIMEOUT
+        finally:
+            supervisor.kill()
+        assert win32event.WaitForMultipleObjects(services, True, 5000) == win32event.WAIT_OBJECT_0
 
 
 def _read_until(fd, expected, timeout=10):
@@ -161,6 +195,7 @@ def _terminal_supervisor(tmp_path):
                 pass
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires a POSIX terminal")
 @pytest.mark.parametrize("shutdown", ["close-terminal", "ctrl-c", "terminate"])
 def test_terminal_shutdown_reaps_both_services(tmp_path, shutdown):
     with _terminal_supervisor(tmp_path) as (pid, master, children):
@@ -173,6 +208,7 @@ def test_terminal_shutdown_reaps_both_services(tmp_path, shutdown):
             os.kill(pid, signal.SIGTERM)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires POSIX process groups")
 @pytest.mark.parametrize("stubborn_leader", [False, True])
 def test_shutdown_also_kills_stubborn_service_subprocesses(host, tmp_path, monkeypatch, stubborn_leader):
     descendant_file = tmp_path / "descendant.pid"

@@ -17,6 +17,19 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "http://127.0.0.1:5894"
+WINDOWS = sys.platform == "win32"
+
+
+def windows_job():
+    import win32job
+
+    # Windows can end the console without running Python's finally blocks.
+    # Only the supervisor owns this handle. Closing it kills the service trees.
+    job = win32job.CreateJobObject(None, "")
+    info = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+    info["BasicLimitInformation"]["LimitFlags"] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, info)
+    return job
 
 
 class Host:
@@ -25,6 +38,7 @@ class Host:
         self.runtime = self.root / ".flowinone_local" / "host"
         self.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.processes: dict[str, subprocess.Popen] = {}
+        self.job = None
         self.stop_event = threading.Event()
         self.stop_signal: int | None = None
 
@@ -34,9 +48,12 @@ class Host:
             self.stop_signal = signum
             self.stop_event.set()
 
+        signals = [signal.SIGINT, signal.SIGTERM]
+        if not WINDOWS:
+            signals.append(signal.SIGHUP)
         previous = {
             signum: signal.signal(signum, request_stop)
-            for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+            for signum in signals
         }
         try:
             yield
@@ -52,6 +69,8 @@ class Host:
         return [sys.executable, "-u", *arguments]
 
     def load(self, component: str) -> None:
+        if WINDOWS and self.job is None:
+            self.job = windows_job()
         environment = dict(os.environ, FLOWINONE_DEBUG="0", FLOWINONE_HEADLESS="1")
         with (self.runtime / f"{component}.log").open("ab", buffering=0) as log:
             self.processes[component] = subprocess.Popen(
@@ -63,8 +82,17 @@ class Host:
                 stderr=subprocess.STDOUT,
                 # Keep Terminal's session and privacy attribution. Separate
                 # process groups let us also stop each service's subprocesses.
-                process_group=0,
+                process_group=None if WINDOWS else 0,
             )
+            if WINDOWS:
+                import win32job
+
+                process = self.processes[component]
+                try:
+                    win32job.AssignProcessToJobObject(self.job, int(process._handle))
+                except Exception:
+                    process.kill()
+                    raise
 
     @staticmethod
     def port_busy() -> bool:
@@ -123,12 +151,15 @@ class Host:
                 print("請保持這個終端機視窗開啟；關閉視窗或按 Ctrl+C 會停止所有服務。", flush=True)
                 print(f"記錄位置：{self.runtime}", flush=True)
                 if open_browser:
-                    subprocess.run(["/usr/bin/open", URL], check=False)
+                    if WINDOWS:
+                        os.startfile(URL)
+                    else:
+                        subprocess.run(["/usr/bin/open", URL], check=False)
                 while not self.stop_event.wait(0.25):
                     self.check_processes()
             finally:
                 self.stop()
-                if self.stop_signal != signal.SIGHUP:
+                if WINDOWS or self.stop_signal != signal.SIGHUP:
                     print("Flowinone 已停止（Web + Worker）。", flush=True)
 
     @staticmethod
@@ -139,6 +170,14 @@ class Host:
             pass
 
     def stop(self) -> None:
+        if WINDOWS:
+            if self.job is not None:
+                self.job.Close()
+                self.job = None
+            for process in self.processes.values():
+                process.wait(timeout=5)
+            self.processes.clear()
+            return
         # Only groups created by this invocation are touched; no saved PIDs or
         # process-name matching. Terminate both before waiting on either one.
         processes = list(self.processes.values())
@@ -187,13 +226,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Flowinone 終端機啟動入口")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
-    if sys.platform != "darwin":
-        print("此快捷入口適用 macOS；其他平台請使用 README 的手動啟動指令。")
+    if sys.platform not in ("darwin", "win32"):
+        print("此快捷入口適用 macOS 和 Windows；其他平台請使用 README 的手動啟動指令。")
         return 1
     if not sys.stdin.isatty():
-        print("請在終端機執行，或雙擊「啟動 Flowinone.command」。", file=sys.stderr)
+        print("請在終端機執行，或雙擊對應平台的 Flowinone 啟動檔。", file=sys.stderr)
         return 1
-    import fcntl
 
     os.chdir(ROOT)
     host = Host()
@@ -201,8 +239,16 @@ def main() -> int:
         # Hold the lock until the terminal's entire service set has stopped.
         with (host.runtime / "control.lock").open("a") as lock:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                if WINDOWS:
+                    import msvcrt
+
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, PermissionError):
                 raise RuntimeError("Flowinone 已在另一個終端機執行，請回到該視窗使用。") from None
             preflight()
             report_chrome_bookmarks()
