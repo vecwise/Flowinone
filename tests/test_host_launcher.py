@@ -34,12 +34,17 @@ def host(tmp_path, monkeypatch):
     return instance
 
 
-def test_occupied_port_leaves_other_services_alone(host, monkeypatch):
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_occupied_port_leaves_other_services_alone(host, monkeypatch, platform):
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(host, "port_busy", lambda: True)
     monkeypatch.setattr(host, "load", lambda _: pytest.fail("must not start"))
-    with pytest.raises(RuntimeError, match="5894"):
+    with pytest.raises(RuntimeError, match="5894") as error:
         host.run(open_browser=False)
     assert host.processes == {}
+    if platform == "darwin":
+        assert "lsof -nP -iTCP:5894 -sTCP:LISTEN" in str(error.value)
+        assert "SSH" in str(error.value)
 
 
 def test_failed_worker_start_reaps_web(host, monkeypatch):

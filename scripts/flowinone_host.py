@@ -122,6 +122,14 @@ class Host:
 
     def run(self, *, open_browser: bool = True, control=None) -> None:
         if self.port_busy():
+            if sys.platform == "darwin":
+                raise RuntimeError(
+                    "這台 Mac 的 5894 埠已被使用。請在終端機執行 "
+                    "lsof -nP -iTCP:5894 -sTCP:LISTEN 查看占用程序。\n"
+                    "若是 ssh，停止遠端服務後 SSH 轉發仍會占用本機埠。"
+                    "請結束該轉發，或改用本機 15894 轉發到遠端 5894。"
+                    "若是本機 Flowinone，請回到原終端機使用或按 Ctrl+C 停止。"
+                )
             raise RuntimeError(
                 "5894 埠已被使用；若 Flowinone 已在另一個終端機執行，"
                 "請回到該視窗使用，或先關閉該視窗再啟動。"

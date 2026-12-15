@@ -229,7 +229,9 @@ Windows 入口使用目前環境的 `python`。從檔案總管雙擊時，使用
 
 使用 Python 3.11 以上，在專案根目錄執行 `python -m pip install -e .` 更新依賴（含 pywin32、psutil）。先完成資料庫升級及素材路徑設定。專案資料夾可自由命名。從已啟用環境的終端機執行 `.\flow.cmd gui`，或雙擊 [Flowinone 控制台.cmd](Flowinone%20控制台.cmd)。關閉控制台不會停止背景服務。
 
-從 Mac 執行 `ssh -L 5894:127.0.0.1:5894 user@host`，登入 Windows 後進入專案資料夾，選好 Python 環境再執行下列指令。在 Mac 開啟 `http://127.0.0.1:5894`。中斷 SSH 會關閉通道，背景服務繼續運作，重新連線即可存取。
+從 Mac 執行 `ssh -L 127.0.0.1:15894:127.0.0.1:5894 user@host`，登入 Windows 後進入專案資料夾，選好 Python 環境再執行下列指令。在 Mac 用 `http://127.0.0.1:15894` 存取 Windows，保留 `http://127.0.0.1:5894` 給 Mac 本機服務。中斷 SSH 會關閉通道，Windows 背景服務繼續運作。
+
+Windows 的 `flow.cmd stop` 不會關閉 Mac 上的 SSH 轉發。若 Mac 啟動時顯示 5894 已被使用，執行 `lsof -nP -iTCP:5894 -sTCP:LISTEN`。若占用者是舊的 SSH 轉發，請在原 SSH 視窗輸入 `exit` 結束連線，再用上方指令重連。只新增另一條轉發仍會保留舊的監聽埠。
 
 | PowerShell 或 CMD 指令 | 用途 |
 |---|---|
@@ -242,7 +244,9 @@ Windows 入口使用目前環境的 `python`。從檔案總管雙擊時，使用
 
 排程以帳戶和專案路徑區分。每次啟動會比對目前的 Python 路徑，必要時更新排程。排程使用 Windows 登入環境，SSH 臨時設定的環境變數不會自動帶入。移動專案前，先停止背景程序，再依 `setup` 顯示的名稱前綴從工作排程器移除舊排程。
 
-預設需保留自己的 Windows 桌面登入。切換使用者時請勿登出。共用同一帳戶的人會看見 Eagle 視窗。若其他帳戶或程式占用 41595，控制台會拒絕操作 Eagle。關閉只會發出正常關窗要求，若縮到系統匣或跳出確認視窗，請到桌面手動結束。
+預設需保留自己的 Windows 桌面登入。切換使用者時請勿登出。共用同一帳戶的人會看見 Eagle 視窗。若其他帳戶或程式占用 41595，控制台會拒絕操作 Eagle。
+
+若 `all stop` 顯示「Flowinone 已停止」和「Eagle 仍在執行」，Web 與 Worker 已停止。控制台只會要求正常關窗，不會強制終止 Eagle。請等背景工作完成，在 Windows 系統匣右鍵點選 Eagle，選「關閉 Eagle」，處理確認視窗後用 `.\flow.cmd status` 檢查。只想停止 Web 和 Worker 時，使用 `.\flow.cmd stop`。
 
 若需在登出後執行 Web 和 Worker，可在具備排程權限的終端機執行 `.\flow.cmd setup --s4u`，再重新啟動背景服務。此模式需要 Windows 允許批次登入，只適用本機檔案，無法使用網路磁碟或加密檔案。Eagle 仍需桌面登入。執行 `.\flow.cmd setup` 可還原預設模式。
 

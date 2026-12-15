@@ -29,6 +29,12 @@ PREFIX = f"Flowinone-{KEY}-"
 STATE = RUNTIME / f"{KEY}.json"
 ACTIONS = ("host", "open", "close")
 S4U, INTERACTIVE = 2, 3
+EAGLE_STILL_RUNNING = 20
+EAGLE_EXIT_HINT = (
+    "Eagle 仍在執行，未強制終止。請等背景工作完成，"
+    "在 Windows 系統匣右鍵點選 Eagle，選「關閉 Eagle」，並處理確認視窗。"
+    "可用 flow.cmd status 確認狀態。"
+)
 
 
 class Control:
@@ -116,8 +122,10 @@ def launch(action, ready):
     while time.monotonic() < deadline:
         if ready():
             return
-        if task.State not in (2, 4) and task.LastTaskResult:
-            raise RuntimeError(f"{action} 排程失敗 ({task.LastTaskResult})，請查看 flow.cmd logs。")
+        if task.State not in (2, 4) and (result := task.LastTaskResult):
+            if action == "close" and result == EAGLE_STILL_RUNNING:
+                raise RuntimeError(EAGLE_EXIT_HINT)
+            raise RuntimeError(f"{action} 排程失敗 ({result})，請查看 flow.cmd logs。")
         time.sleep(.5)
     raise RuntimeError(f"{action} 等候逾時，請查看 flow.cmd logs。")
 
@@ -219,7 +227,7 @@ def desktop_action(action):
     if action == "open":
         if not owned:
             subprocess.Popen([str(eagle_path())])
-        return
+        return 0
 
     def close_window(hwnd, _):
         pid = win32process.GetWindowThreadProcessId(hwnd)[1]
@@ -230,9 +238,12 @@ def desktop_action(action):
     win32gui.EnumWindows(close_window, None)
     for _ in range(20):
         if not eagle_processes(session):
-            return
+            return 0
         time.sleep(.5)
-    raise RuntimeError("Eagle 仍在執行，請檢查系統匣或待確認的對話框。未強制終止。")
+    if not eagle_processes(session):
+        return 0
+    print(EAGLE_EXIT_HINT)
+    return EAGLE_STILL_RUNNING
 
 
 def eagle(action):
@@ -263,8 +274,7 @@ def scheduled(action):
                     return host.main(control)
                 finally:
                     control.cleanup()
-            desktop_action(action)
-            return 0
+            return desktop_action(action)
         except Exception as error:
             print(error)
             return 1

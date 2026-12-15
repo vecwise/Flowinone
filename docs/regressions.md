@@ -6,6 +6,8 @@
 
 ## Windows 控制台與 SSH
 
+Windows 停止後 Mac 本機啟動仍提示 5894 被占用。macOS 與 Windows CI 的 `tests/test_host_launcher.py::test_occupied_port_leaves_other_services_alone` 模擬本機埠已占用，確認不啟動第二組服務，Mac 顯示 lsof 與 SSH 轉發提示。實機需兩台電腦與 SSH 登入權限。讓 Mac 轉發本機 5894 至 Windows 5894，執行遠端 `flow.cmd stop` 後保持 SSH 連線，在 Mac 啟動本機服務並確認提示。用 `lsof -nP -iTCP:5894 -sTCP:LISTEN` 確認 ssh 仍在監聽，結束原轉發並改用本機 15894 重連，確認本機服務可在 5894 啟動。
+
 SSH 的 Windows PowerShell 若只找到 `conda.bat`，執行 `conda activate py3.11` 可能回傳成功，原視窗卻仍使用其他 Python。Windows CI 的 [test_powershell_activation_without_profile](../tests/test_windows_control.py) 在沒有個人設定檔的 PowerShell 載入 Conda hook，重新啟用環境，檢查 `CONDA_PREFIX`、Python 路徑及 `win32com.client`。CI 無法驗證個人 SSH 登入設定。實機可執行 `conda init powershell` 後重新登入，在新視窗用 `Get-Command conda` 確認已載入 `Invoke-Conda`，再執行 `conda activate py3.11` 和 `python --version`。
 
 SSH 連線後執行 `flow.cmd all start` 時找不到 `win32com`。Windows CI 的 [test_all_start_uses_active_conda_when_path_is_shadowed](../tests/test_windows_control.py) 模擬 PATH 優先找到其他 Python，驗證啟動器使用已啟用的 Conda 環境，載入實際控制模組並依序呼叫模擬的 Eagle 和 Flowinone。實機需在原 SSH 視窗用 `cmd /d /c "set CONDA_PREFIX & where python"` 確認環境，CI 無法重現個人登入設定。
@@ -15,7 +17,10 @@ Windows CI 執行 `tests/test_windows_control.py`，涵蓋不同目錄名稱與�
 以下測試需要登入中的 Windows 桌面或實體裝置，CI 無法提供相同的互動式帳戶。
 
 1. 執行 `python scripts/check_windows_control.py`。它會在臨時目錄建立獨立排程和測試 HTTP 服務，驗證重複啟動、重新啟動、停止，結束時清掉測試排程。
-2. 在兩種桌面尺寸以滑鼠和鍵盤操作控制台。在測試帳戶和空白 Eagle 庫執行 `all start`，確認 API、Web、Worker 就緒。關閉控制台、中斷 SSH、重新連線，確認狀態仍正常。執行 `all stop`，若 Eagle 設定關窗後留在系統匣，應回報失敗並保留程序。
+2. 在兩種桌面尺寸以滑鼠和鍵盤操作控制台。在測試帳戶和空白 Eagle 庫執行 `all start`，確認 API、Web、Worker 就緒。關閉控制台、中斷 SSH、重新連線，確認狀態仍正常。執行 `all stop`，若 Eagle 留在系統匣，應回報失敗並保留程序。依提示從系統匣選「關閉 Eagle」，再用 `status` 確認兩者已停止。實際系統匣選單與確認視窗需要安裝 Eagle 的互動桌面。
+
+   Windows CI 的 `tests/test_windows_control.py::test_tray_process_is_not_reported_as_stopped` 模擬可見視窗關閉後程序仍在及原本已隱藏兩種情況。執行 `all stop` 後，應顯示 Flowinone 已停止與 Eagle 的退出指引，避免只顯示「close 排程失敗 (1)」。
+
 3. 切換到第二個 Windows 帳戶並保留原桌面登入，確認只操作原帳戶的 Eagle。若第二個帳戶占用 41595，應拒絕操作。共用原帳戶時，確認 Eagle 視窗在該桌面可見。
 4. 在允許批次登入的測試機使用 `setup --s4u`。登出桌面後以 SSH 啟停 Web 與 Worker，確認 Eagle 提示需登入。測試結束後以 `setup` 還原。
 

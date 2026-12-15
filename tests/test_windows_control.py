@@ -82,20 +82,36 @@ def test_eagle_start_waits_for_api_and_does_not_duplicate(ctl, monkeypatch, tmp_
     assert commands == [[str(executable)]]
 
 
-def test_tray_process_is_not_reported_as_stopped(ctl, monkeypatch):
+@pytest.mark.parametrize("visible", [True, False])
+def test_tray_process_is_not_reported_as_stopped(ctl, monkeypatch, capsys, visible):
     messages = []
     monkeypatch.setattr(ctl, "desktop_session", lambda: 2)
     monkeypatch.setattr(ctl.win32ts, "ProcessIdToSessionId", lambda _: 2)
     monkeypatch.setattr(ctl, "eagle_processes", lambda _: {42})
     monkeypatch.setattr(ctl.win32gui, "EnumWindows", lambda fn, arg: [fn(n, arg) for n in (42, 43)])
     monkeypatch.setattr(ctl.win32process, "GetWindowThreadProcessId", lambda n: (1, n))
-    monkeypatch.setattr(ctl.win32gui, "IsWindowVisible", lambda _: True)
+    monkeypatch.setattr(ctl.win32gui, "IsWindowVisible", lambda _: visible)
     monkeypatch.setattr(ctl.win32gui, "GetWindowText", lambda _: "Eagle")
     monkeypatch.setattr(ctl.win32gui, "PostMessage", lambda *args: messages.append(args))
     monkeypatch.setattr(ctl.time, "sleep", lambda _: None)
-    with pytest.raises(RuntimeError, match="系統匣"):
-        ctl.desktop_action("close")
-    assert messages == [(42, ctl.win32con.WM_CLOSE, 0, 0)]
+    task = SimpleNamespace(State=3)
+
+    def run(_):
+        task.LastTaskResult = ctl.scheduled("close")
+        return True
+
+    task.Run = run
+    monkeypatch.setattr(ctl, "scheduler", lambda: (None, None))
+    monkeypatch.setattr(ctl, "tasks", lambda _: {})
+    monkeypatch.setattr(ctl, "register", lambda action, *_: task if action == "close" else pytest.fail())
+    monkeypatch.setattr(ctl.host.Host, "port_busy", lambda: False)
+    monkeypatch.setattr(sys, "argv", ["flow.cmd", "all", "stop"])
+    with pytest.raises(RuntimeError, match="Eagle 仍在執行.*系統匣.*關閉 Eagle"):
+        ctl.main()
+    output = capsys.readouterr().out
+    assert "Flowinone 已停止" in output
+    assert "Eagle 已停止" not in output
+    assert messages == ([(42, ctl.win32con.WM_CLOSE, 0, 0)] if visible else [])
 
 
 def test_cmd_uses_callers_python_in_renamed_checkout(tmp_path):
