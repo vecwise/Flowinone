@@ -4,6 +4,12 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## Eagle 啟用監看前更換圖集封面
+
+主要庫已固定時，首次監看曾把尚未同步的新封面當成基準，無版本號的資源庫也會漏掉變更。Linux core 在 [test_album_covers.py](../tests/test_album_covers.py) 執行 `test_eagle_watcher_updates_the_automatic_cover_without_a_library_version`，驗證開啟監看後更新封面、保留手動封面、改回舊封面與移除封面。`test_first_cover_observation_uses_completed_sync` 另驗證封面沒變時不排程、監看前的變更會排程、沿用已排程的啟動同步，以及等待期間已同步完成時不重複排程。
+
+CI 使用合成 Eagle 回應。實機確認時，先同步主要庫並關閉來源監看，在 Eagle 更換資料夾封面後啟用監看，等待輪詢及同步完成，確認圖集封面更新、工作佇列沒有重複同步。若曾手動指定封面，清除手動設定後才會看到新自動封面。
+
 ## 大型 Eagle 資源庫開啟圖集緩慢
 
 透過 SSH 使用 Windows 上的 Flowinone 時，開啟一本圖集曾等待約 8 秒。Linux performance 工作執行 [test_open_album_in_large_library](../tests/test_album_performance.py)，用同一本 100 張圖片、1 部影片的圖集，加入 5 萬筆無關資料前後比較圖片集合與 SQLite 指令量。測試另開啟圖集六次，檢查 HTML、成員及來源查詢範圍，避免重查 ID、列舉所有資料夾、統計書籤或同步推斷作品網址。用 `conda run -n py3.11 python -m pytest -qs tests/test_album_performance.py` 可查看首次與後五次回應時間。CI 以查詢工作量判定，避免主機速度影響結果。

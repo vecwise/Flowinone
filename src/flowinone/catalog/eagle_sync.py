@@ -13,7 +13,7 @@ from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle
 from src.flowinone.identifiers import new_id, utc_now_text
 
 from .query import _json
-from .eagle_library import EagleLibraryService, snapshot_key
+from .eagle_library import EagleLibraryService, cover_signature, snapshot_key
 from .albums import sync_albums
 from .classification import EAGLE_REFRESH_PREFIX, eagle_refresh_data, import_eagle_refresh
 from .video_cast import restore_cast, split_cast_note
@@ -535,7 +535,8 @@ class EagleSyncMixin:
                 ON CONFLICT(component) DO UPDATE SET
                     heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json
             """), {"now": completed_at, "metadata": json.dumps({
-                "key": snapshot_key(locked_source, cursor["total"])})})
+                "key": snapshot_key(locked_source, cursor["total"]),
+                "cover_signature": cover_signature(locked_source)})})
             from .album_credit_review import refresh_after_eagle_sync
             refresh_after_eagle_sync(conn, source_signature, folders)
         return {

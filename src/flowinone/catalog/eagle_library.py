@@ -14,6 +14,7 @@ from sqlalchemy import text
 from src.file_handler.models import ExternalServiceError
 from src.file_handler.eagle_integration import get_eagle_catalog_page, get_eagle_catalog_source, get_eagle_catalog_folders, _extract_folder_ids
 from src.flowinone.resource_library.database import backup_database
+from src.flowinone.resource_library.canonical import hash_text
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.identifiers import utc_now_text
 
@@ -21,6 +22,17 @@ from .classification import EAGLE_REFRESH_NOTE_PREFIX, EAGLE_REFRESH_PREFIX
 from .fts import CatalogSearchIndex
 
 COMPONENT = "eagle_primary_library"
+COVER_SIGNATURE_PREFIX = "eagle-covers:"
+
+
+def cover_signature(source):
+    """Use the same fingerprint for committed syncs and watcher observations."""
+    identity = str(source.get("identity") or "")
+    covers = source.get("folder_covers")
+    if not identity or covers is None:
+        return None
+    data = [identity, str(source.get("version") or ""), covers]
+    return COVER_SIGNATURE_PREFIX + hash_text(json.dumps(data, sort_keys=True, ensure_ascii=False))
 
 
 def snapshot_key(source, total):
@@ -53,13 +65,15 @@ class EagleLibraryService:
         ), {"component": COMPONENT}).scalar()
         return json.loads(raw) if raw else None
 
-    def queue_sync(self):
+    def queue_sync(self, *, watcher_signature=None):
         queue = JobQueue(self.database)
         for job in queue.list_active("catalog_sync"):
             if "eagle" in job["payload"].get("sources", []):
                 return job
-        return queue.queue("catalog_sync", resource_id=None, priority=15, force=True,
-                           payload={"sources": ["eagle"], "full_rescan": False})
+        payload = {"sources": ["eagle"], "full_rescan": False}
+        if watcher_signature:
+            payload.update(trigger="source_watcher", source_signature=watcher_signature)
+        return queue.queue("catalog_sync", resource_id=None, priority=15, force=True, payload=payload)
 
     def check_startup(self):
         """Retry an unavailable primary on the next poll. Never choose a library."""

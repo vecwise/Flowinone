@@ -13,6 +13,7 @@ from werkzeug.serving import make_server
 
 from src.file_handler.paths import DEFAULT_THUMBNAIL_ROUTE, _build_thumbnail_route
 from src.flowinone.catalog.albums import set_album_cover
+from src.flowinone.catalog.eagle_library import EagleLibraryService
 from src.flowinone.catalog.reading import ReadingService
 from src.flowinone.catalog.watch import CatalogSourceWatcher, _eagle_signature
 from src.flowinone.resource_library.jobs import JobQueue
@@ -123,6 +124,39 @@ def test_eagle_album_cover_uses_an_available_file_from_the_library(albums, tmp_p
     sync_cover(reference)
     items[:] = [item for item in items if item['id'] != 'page-4']
     sync_cover(fallback)
+
+
+@pytest.mark.parametrize('change', ['unchanged', 'before_enable', 'startup_pending', 'startup_completed'])
+def test_first_cover_observation_uses_completed_sync(albums, monkeypatch, change):
+    _, _, db, sync, _, source, folders, *_ = albums
+    source['folder_covers'] = {'work': 'page-1'}
+    folders['work']['cover_id'] = 'page-1'
+    monkeypatch.setattr('src.flowinone.catalog.watch.get_eagle_catalog_source', lambda **_: dict(source))
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+    queue = JobQueue(db)
+    watcher = CatalogSourceWatcher(db, signatures={'eagle': _eagle_signature}, debounce_seconds=0)
+    if change != 'unchanged':
+        source['folder_covers']['work'] = folders['work']['cover_id'] = 'page-2'
+    if change.startswith('startup'):
+        assert EagleLibraryService(db).check_startup()
+        startup, = queue.list_active('catalog_sync')
+    watcher.set_enabled(True)
+    if change == 'startup_completed':
+        watcher.debounce_seconds = 60
+        assert watcher.process_once()['sources']['eagle']['state'] == 'changed'
+        assert ResourceWorker(db).run_until_idle(max_jobs=1) == 1
+        assert queue.get(startup['id'])['status'] == 'complete'
+        watcher.debounce_seconds = 0
+    state = watcher.process_once()['sources']['eagle']
+    if change in ('unchanged', 'startup_completed'):
+        assert state['state'] == 'watching'
+        assert not queue.list_active('catalog_sync')
+    else:
+        assert state['state'] == 'queued'
+        job, = queue.list_active('catalog_sync')
+        assert job['id'] == state['job_id']
+        if change == 'startup_pending':
+            assert job['id'] == startup['id']
 
 
 def test_eagle_watcher_updates_the_automatic_cover_without_a_library_version(albums, tmp_path, monkeypatch):

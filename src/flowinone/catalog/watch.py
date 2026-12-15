@@ -30,12 +30,12 @@ from src.flowinone.resource_library.database import ResourceDatabase
 from src.flowinone.resource_library.jobs import JobQueue
 from src.flowinone.identifiers import new_id, utc_now_text
 
+from .eagle_library import COVER_SIGNATURE_PREFIX, cover_signature
 from .local_events import MacLocalEvents
 
 
 CATALOG_SOURCE_WATCH_COMPONENT = "catalog_source_watcher"
 CATALOG_SOURCE_WATCH_SOURCES = ("local", "eagle", "bookmarks", "resources")
-_EAGLE_COVER_SIGNATURE_PREFIX = "eagle-covers:"
 DEFAULT_POLL_INTERVAL_SECONDS = 30
 DEFAULT_DEBOUNCE_SECONDS = 8
 DEFAULT_LOCAL_MAX_DIRECTORIES = 20_000
@@ -113,11 +113,7 @@ def _eagle_signature() -> str | None:
     version = str(source.get("version") or "")
     if not identity:
         return None
-    covers = source.get("folder_covers")
-    if covers is None:
-        return f"{identity}:{version}" if version else None
-    snapshot = json.dumps([identity, version, covers], sort_keys=True, ensure_ascii=False)
-    return _EAGLE_COVER_SIGNATURE_PREFIX + hash_text(snapshot)
+    return cover_signature(source) or (f"{identity}:{version}" if version else None)
 
 
 def _resource_signature(database: ResourceDatabase) -> str:
@@ -261,14 +257,15 @@ class CatalogSourceWatcher:
         self._store_state(state, now=state["updated_at"], editing_settings=True)
         return self.status()
 
-    def _needs_initial_eagle_sync(self, signature: str) -> bool:
-        if not signature.startswith(_EAGLE_COVER_SIGNATURE_PREFIX):
-            return False
+    def _indexed_eagle_covers(self) -> str | None:
+        """None for a new catalog, empty for an older index needing reconciliation."""
         with self.database.engine.connect() as conn:
-            return bool(conn.exec_driver_sql("""
-                SELECT 1 FROM catalog_sync_state WHERE source_kind='eagle' AND source_signature<>''
-                AND NOT EXISTS (SELECT 1 FROM runtime_state WHERE component='eagle_primary_library')
-            """).scalar())
+            return conn.exec_driver_sql("""
+                SELECT COALESCE(json_extract(r.metadata_json,'$.cover_signature'), '')
+                FROM catalog_sync_state s
+                LEFT JOIN runtime_state r ON r.component='eagle_completed_snapshot'
+                WHERE s.source_kind='eagle' AND s.source_signature<>''
+            """).scalar()
 
     def _queue_source(self, source: str, signature: str, local_delta: dict | None = None) -> dict[str, Any]:
         payload = {
@@ -294,7 +291,7 @@ class CatalogSourceWatcher:
             ],
             priority=15,
             # Eagle can return to an already synchronized set of folder covers.
-            force=source == "eagle" and signature.startswith(_EAGLE_COVER_SIGNATURE_PREFIX),
+            force=source == "eagle" and signature.startswith(COVER_SIGNATURE_PREFIX),
         )
 
     def process_once(self, *, local_only: bool = False) -> dict[str, Any]:
@@ -449,9 +446,15 @@ class CatalogSourceWatcher:
                 )
                 previous["state"] = "changed" if pending else "watching"
                 previous.pop('error', None)
-            # Reconcile an existing Eagle index if no observation was recorded
-            # before the watcher started (for example without a library version).
-            if not previous.get("signature") and not (source == "eagle" and self._needs_initial_eagle_sync(signature)):
+            # Covers can change before the first poll. Startup may also finish
+            # indexing that change while the watcher waits for it to settle.
+            establish_baseline = not previous.get("signature")
+            if (source == "eagle" and signature.startswith(COVER_SIGNATURE_PREFIX)
+                    and (establish_baseline or previous.get("state") == "changed")):
+                indexed = self._indexed_eagle_covers()
+                if indexed is not None:
+                    establish_baseline = indexed == signature
+            if establish_baseline:
                 sources[source] = {
                     "signature": signature,
                     "state": "watching",
@@ -482,7 +485,7 @@ class CatalogSourceWatcher:
                 if remaining <= 0:
                     if source == "eagle" and library.primary():
                         # Startup and the opt-in watcher can see the same change.
-                        job = library.queue_sync()
+                        job = library.queue_sync(watcher_signature=signature)
                     else:
                         job = self._queue_source(source, signature, previous.pop("local_delta", None))
                     previous.update(
