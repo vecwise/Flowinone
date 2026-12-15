@@ -94,5 +94,5 @@ $timer.Add_Tick({
 })
 $form.Add_Shown({ Invoke-FlowCommand 'status' })
 $timer.Start()
-try { [void]$form.ShowDialog() }
+try { [Windows.Forms.Application]::Run($form) }
 finally { $timer.Dispose(); $form.Dispose() }

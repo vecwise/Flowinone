@@ -36,7 +36,9 @@ Windows CI 執行 `tests/test_windows_control.py`，涵蓋不同目錄名稱與�
    Windows CI 的 `tests/test_windows_control.py::test_tray_process_is_not_reported_as_stopped` 模擬可見視窗關閉後程序仍在及原本已隱藏兩種情況。執行 `all stop` 後，應顯示 Flowinone 已停止與 Eagle 的退出指引，避免只顯示「close 排程失敗 (1)」。
 
 3. 切換到第二個 Windows 帳戶並保留原桌面登入，確認只操作原帳戶的 Eagle。若第二個帳戶占用 41595，應拒絕操作。共用原帳戶時，確認 Eagle 視窗在該桌面可見。
-4. 在允許批次登入的測試機使用 `setup --s4u`。登出桌面後以 SSH 啟停 Web 與 Worker，確認 Eagle 提示需登入。測試結束後以 `setup` 還原。
+4. SSH 執行 `all start` 曾因找不到本人桌面而失敗。Windows push 和 pull request 工作流程執行 [test_windows_control.py](../tests/test_windows_control.py) 的 `test_ssh_all_without_own_desktop`，模擬無桌面與只有其他帳戶桌面，驗證啟動、狀態及重複啟動。`test_rebind_interactive_task_when_ssh_needs_s4u` 驗證舊排程切換登入模式。`test_background_stop_after_reconnect`、`test_background_supervisor_closes_hidden_eagle`、`test_force_restart_only_own_background_tree` 驗證停止訊號、隱藏視窗、常駐回報與強制重啟的程序歸屬。
+
+   CI 沒有已設定的 Eagle 和 SSH 帳戶。實機使用允許批次登入的測試帳戶、空白本機 Eagle 庫和隔離資料庫。重開機後不登入該帳戶的桌面，從 SSH 執行 `all start`，中斷後重連，以 `status` 確認相同 Eagle PID、API、Web、Worker 均正常。重複啟動不得新增實例。執行 `all stop`，若 Eagle 常駐應回傳非零並保留程序。僅在測試庫閒置時驗證 `all restart --force` 和 `all stop --force`，確認 41595 和 5894 均釋放。另測只有其他帳戶登入桌面的情況。
 
 ## 發布前隱私檢查
 

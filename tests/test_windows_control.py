@@ -19,6 +19,7 @@ def ctl(monkeypatch, tmp_path):
     module = importlib.import_module("flow_control")
     monkeypatch.setattr(module, "RUNTIME", tmp_path)
     monkeypatch.setattr(module, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(module, "EAGLE_STATE", tmp_path / "eagle.json")
     return module
 
 
@@ -29,6 +30,117 @@ def test_all_restart_order(ctl, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["flow.cmd", "all", "restart"])
     assert ctl.main() == 0
     assert calls == [("flow", "stop"), ("eagle", "stop"), ("eagle", "start"), ("flow", "start")]
+
+
+@pytest.mark.parametrize("other_desktop", [False, True])
+def test_ssh_all_without_own_desktop(ctl, monkeypatch, other_desktop, capsys):
+    explorer = SimpleNamespace(info={"name": "explorer.exe"}, username=lambda: "other")
+    monkeypatch.setattr(ctl.psutil, "process_iter", lambda _: [explorer] if other_desktop else [])
+    monkeypatch.setattr(ctl, "scheduler", lambda: (None, None))
+    monkeypatch.setattr(ctl, "tasks", lambda _: {})
+    monkeypatch.setattr(ctl.host.Host, "port_busy", lambda: False)
+    monkeypatch.setattr(ctl.host.Host, "web_ready", lambda: True)
+    calls = []
+    owned = set()
+    monkeypatch.setattr(ctl, "eagle_processes", lambda session: owned if session == 0 else set())
+    monkeypatch.setattr(ctl, "eagle_ready", lambda: bool(owned))
+    monkeypatch.setattr(ctl, "running", lambda state=None:
+                        {"worker": os.getpid()} if state is None and "host" in calls else None)
+
+    def register(action, s4u, existing):
+        assert s4u
+        def run(_):
+            calls.append(action)
+            if action == "open":
+                owned.add(42)
+            return True
+        return SimpleNamespace(Run=run)
+
+    monkeypatch.setattr(ctl, "register", register)
+    for verb in ("start", "status", "start"):
+        monkeypatch.setattr(sys, "argv", ["flow.cmd", "all", verb])
+        assert ctl.main() == 0
+    assert calls == ["open", "host"]
+    assert "API 已連線" in capsys.readouterr().out
+
+
+def test_rebind_interactive_task_when_ssh_needs_s4u(ctl, monkeypatch):
+    action = SimpleNamespace()
+    definition = SimpleNamespace(Settings=SimpleNamespace(), Actions=SimpleNamespace(create=None))
+    definition.Actions.Create = lambda _: action
+    registrations = []
+    folder = SimpleNamespace(RegisterTaskDefinition=lambda *args: registrations.append(args))
+    monkeypatch.setattr(ctl, "scheduler", lambda: (SimpleNamespace(NewTask=lambda _: definition), folder))
+    existing = SimpleNamespace(Definition=SimpleNamespace(
+        Actions=SimpleNamespace(Item=lambda _: action),
+        Principal=SimpleNamespace(LogonType=ctl.INTERACTIVE)))
+    ctl.register("open", True, existing)
+    assert len(registrations) == 1
+    assert registrations[0][-1] == ctl.S4U
+    existing.Definition.Principal.LogonType = ctl.S4U
+    assert ctl.register("open", True, existing) is existing
+
+
+@pytest.mark.parametrize("tray", [True, False])
+def test_background_stop_after_reconnect(ctl, monkeypatch, capsys, tray):
+    control = ctl.Control(ctl.EAGLE_STATE)
+    control.publish({"eagle": SimpleNamespace(pid=42)})
+    monkeypatch.setattr(ctl, "desktop_session", lambda: pytest.fail("must use existing background task"))
+    monkeypatch.setattr(ctl, "eagle_processes",
+                        lambda session: {42} if tray or not control.stop_requested() else set())
+    monkeypatch.setattr(ctl.time, "sleep", lambda _: None)
+    monkeypatch.setattr(ctl.psutil.Process, "wait", lambda *_: None)
+    monkeypatch.setattr(ctl.psutil.Process, "kill", lambda *_: pytest.fail("implicit kill"))
+    monkeypatch.setattr(sys, "argv", ["flow.cmd", "all", "stop"])
+    monkeypatch.setattr(ctl.host.Host, "port_busy", lambda: False)
+    if tray:
+        with pytest.raises(RuntimeError, match="eagle stop --force"):
+            ctl.main()
+    else:
+        assert ctl.main() == 0
+    assert control.stop_requested()
+    assert ("Eagle 已停止" in capsys.readouterr().out) is not tray
+
+
+def test_background_supervisor_closes_hidden_eagle(ctl, monkeypatch):
+    process = SimpleNamespace(pid=42, returncode=0)
+    sent = []
+    def poll():
+        if sent:
+            return 0
+        (ctl.RUNTIME / ctl.running(ctl.EAGLE_STATE)["token"]).touch()
+        return None
+    process.poll = poll
+    monkeypatch.setattr(ctl.win32ts, "ProcessIdToSessionId", lambda _: 0)
+    monkeypatch.setattr(ctl, "eagle_path", lambda: Path("Eagle.exe"))
+    monkeypatch.setattr(ctl.subprocess, "Popen", lambda args: process)
+    monkeypatch.setattr(ctl, "eagle_processes", lambda _: {42} if ctl.EAGLE_STATE.exists() else set())
+    monkeypatch.setattr(ctl, "request_close", lambda owned, background: sent.append((owned, background)))
+    assert ctl.desktop_action("open") == 0
+    assert sent == [({42}, True)]
+    assert not ctl.EAGLE_STATE.exists()
+
+
+@pytest.mark.parametrize("unrelated", [True, False])
+def test_force_restart_only_own_background_tree(ctl, monkeypatch, unrelated):
+    data = {"pid": 100, "eagle": 42}
+    owned = {42, 43} if unrelated else {42}
+    calls = []
+    monkeypatch.setattr(ctl, "running", lambda _: data if owned else None)
+    monkeypatch.setattr(ctl, "eagle_processes", lambda _: owned.copy())
+    monkeypatch.setattr(ctl, "desktop_session", lambda: 0)
+    monkeypatch.setattr(ctl, "launch", lambda action, ready: calls.append(action))
+    monkeypatch.setattr(ctl.psutil, "Process", lambda pid: SimpleNamespace(
+        pid=pid, ppid=lambda: 100, children=lambda recursive: [], wait=lambda _: None,
+        kill=lambda: (calls.append(pid), owned.remove(pid))))
+    monkeypatch.setattr(sys, "argv", ["flow.cmd", "eagle", "restart", "--force"])
+    if unrelated:
+        with pytest.raises(RuntimeError, match="拒絕強制終止"):
+            ctl.main()
+        assert not calls
+    else:
+        assert ctl.main() == 0
+        assert calls == [42, "open"]
 
 
 def test_stop_token_is_scoped_to_current_host(ctl):

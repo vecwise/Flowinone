@@ -27,41 +27,46 @@ USER = psutil.Process().username()
 KEY = hashlib.sha256(f"{USER}|{ROOT}".casefold().encode()).hexdigest()[:16]
 PREFIX = f"Flowinone-{KEY}-"
 STATE = RUNTIME / f"{KEY}.json"
+EAGLE_STATE = RUNTIME / f"{KEY}-eagle.json"
 ACTIONS = ("host", "open", "close")
 S4U, INTERACTIVE = 2, 3
 EAGLE_STILL_RUNNING = 20
 EAGLE_EXIT_HINT = (
     "Eagle 仍在執行，未強制終止。請等背景工作完成，"
     "在 Windows 系統匣右鍵點選 Eagle，選「關閉 Eagle」，並處理確認視窗。"
-    "可用 flow.cmd status 確認狀態。"
+)
+BACKGROUND_EXIT_HINT = (
+    "背景 Eagle 仍在執行，未強制終止。確認無寫入後可用 flow.cmd eagle stop --force"
+    "（可能遺失資料）。"
 )
 
 
 class Control:
     """A stop request belongs to exactly one supervisor lifetime."""
-    def __init__(self):
+    def __init__(self, state=None):
+        self.state = state or STATE
         self.token = uuid.uuid4().hex
 
     def publish(self, processes):
         process = psutil.Process()
         data = dict(token=self.token, pid=process.pid, created=process.create_time(),
                     **{name: child.pid for name, child in processes.items()})
-        temp = STATE.with_suffix(".tmp")
+        temp = self.state.with_suffix(".tmp")
         temp.write_text(json.dumps(data), encoding="utf8")
-        temp.replace(STATE)
+        temp.replace(self.state)
 
     def stop_requested(self):
         return (RUNTIME / self.token).exists()
 
     def cleanup(self):
-        if STATE.exists() and json.loads(STATE.read_text())["token"] == self.token:
-            STATE.unlink(missing_ok=True)
+        if self.state.exists() and json.loads(self.state.read_text())["token"] == self.token:
+            self.state.unlink(missing_ok=True)
         (RUNTIME / self.token).unlink(missing_ok=True)
 
 
-def running():
+def running(state=None):
     try:
-        data = json.loads(STATE.read_text())
+        data = json.loads((state or STATE).read_text())
         process = psutil.Process(data["pid"])
         if process.create_time() == data["created"] and process.username() == USER:
             return data
@@ -95,11 +100,12 @@ def register(action, s4u=False, existing=None):
     command.WorkingDirectory = str(ROOT)
     command.Arguments = subprocess.list2cmdline(
         ["-X", "utf8", str(Path(__file__).resolve()), "_" + action])
-    mode = S4U if action == "host" and s4u else INTERACTIVE
+    mode = S4U if s4u else INTERACTIVE
     if existing:
         saved = existing.Definition.Actions.Item(1)
-        if (saved.Path, saved.WorkingDirectory, saved.Arguments) == (
-                command.Path, command.WorkingDirectory, command.Arguments):
+        if (saved.Path, saved.WorkingDirectory, saved.Arguments,
+                existing.Definition.Principal.LogonType) == (
+                command.Path, command.WorkingDirectory, command.Arguments, mode):
             return existing
     return folder.RegisterTaskDefinition(PREFIX + action, definition, 6, USER, None, mode)
 
@@ -110,14 +116,12 @@ def mode_of(registered):
 
 def launch(action, ready):
     registered = tasks(scheduler()[1])
-    s4u = mode_of(registered)
-    if action != "host" or not s4u:
-        desktop_session()
+    s4u = (action == "host" and mode_of(registered)) or desktop_session() == 0
     # Rebind if the caller switched Python environments.
     task = register(action, s4u, registered.get(action))
     instance = task.Run("")
     if not instance:
-        raise RuntimeError("無法啟動排程，請確認 Windows 桌面已登入。")
+        raise RuntimeError("無法啟動排程，請檢查工作排程器及批次登入權限。")
     deadline = time.monotonic() + 50
     while time.monotonic() < deadline:
         if ready():
@@ -160,9 +164,9 @@ def desktop_session():
                 sessions.add(win32ts.ProcessIdToSessionId(process.pid))
         except (psutil.AccessDenied, psutil.NoSuchProcess):
             continue
-    if len(sessions) != 1:
-        raise RuntimeError("請確認目前帳戶已登入唯一的 Windows 桌面。")
-    return sessions.pop()
+    if len(sessions) > 1:
+        raise RuntimeError("目前帳戶有多個 Windows 桌面，無法唯一判定 Eagle 工作階段。")
+    return sessions.pop() if sessions else 0
 
 
 def eagle_path():
@@ -220,37 +224,90 @@ def eagle_ready():
 
 
 def desktop_action(action):
-    session = desktop_session()
-    if session != win32ts.ProcessIdToSessionId(os.getpid()):
+    session = win32ts.ProcessIdToSessionId(os.getpid())
+    if session and session != desktop_session():
         raise RuntimeError("Eagle 排程與桌面工作階段不同。")
     owned = eagle_processes(session)
     if action == "open":
         if not owned:
+            if not session:
+                return supervise_eagle()
             subprocess.Popen([str(eagle_path())])
         return 0
 
+    request_close(owned)
+    return wait_for_exit(session)
+
+
+def request_close(owned, background=False):
     def close_window(hwnd, _):
         pid = win32process.GetWindowThreadProcessId(hwnd)[1]
-        if pid in owned and win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd):
+        if pid in owned and (background or win32gui.IsWindowVisible(hwnd)) and win32gui.GetWindowText(hwnd):
             win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
         return True
 
     win32gui.EnumWindows(close_window, None)
+
+
+def supervise_eagle():
+    # Each S4U task gets a private window station, even within session zero.
+    control = Control(EAGLE_STATE)
+    process = subprocess.Popen([str(eagle_path()), "--disable-gpu"])
+    try:
+        control.publish({"eagle": process})
+        while process.poll() is None:
+            if control.stop_requested():
+                (RUNTIME / control.token).unlink(missing_ok=True)
+                if process.pid in eagle_processes(0):
+                    request_close({process.pid}, background=True)
+            time.sleep(.25)
+        return process.returncode
+    finally:
+        control.cleanup()
+
+
+def wait_for_exit(session):
     for _ in range(20):
         if not eagle_processes(session):
             return 0
         time.sleep(.5)
     if not eagle_processes(session):
         return 0
-    print(EAGLE_EXIT_HINT)
     return EAGLE_STILL_RUNNING
 
 
-def eagle(action):
-    session = desktop_session()
+def force_stop(session, owned, data):
+    # Keep the original Process objects so psutil can detect PID reuse.
+    if not session and not data:
+        raise RuntimeError("找不到背景 Eagle 的控制排程，拒絕強制終止。")
+    targets = [psutil.Process(pid) for pid in owned]
+    if data:
+        root = psutil.Process(data["eagle"])
+        tree = {root.pid, *(child.pid for child in root.children(recursive=True))}
+        if root.ppid() != data["pid"] or not owned <= tree or running(EAGLE_STATE) != data:
+            raise RuntimeError("背景 Eagle 程序不屬於此排程，拒絕強制終止。")
+    if eagle_processes(session) != owned:
+        raise RuntimeError("Eagle 程序已變更，請重新確認狀態。")
+    print("正在強制終止 Eagle，未儲存的資料可能遺失。")
+    for process in targets:
+        try:
+            process.kill()
+        except psutil.NoSuchProcess:
+            pass
+    if wait_for_exit(session):
+        raise RuntimeError("強制停止後 Eagle 仍在執行。")
+
+
+def eagle(action, force=False):
+    data = running(EAGLE_STATE)
+    session = 0 if data else desktop_session()
     owned = eagle_processes(session)
+    if data and owned and data["eagle"] not in owned:
+        raise RuntimeError("背景 Eagle 程序已變更，未操作。")
     if action == "status":
-        print("Eagle", "執行中" if owned else "已停止",
+        pids = str(data["eagle"]) if data else ",".join(map(str, sorted(owned)))
+        print("Eagle", "桌面" if session else "背景",
+              "執行中 PID " + pids if owned else "已停止",
               "API 已連線" if owned and eagle_ready() else "API 未連線")
     elif action == "start":
         if not (owned and eagle_ready()):
@@ -258,7 +315,21 @@ def eagle(action):
         print("Eagle API 已就緒")
     else:
         if owned:
-            launch("close", lambda: not eagle_processes(session))
+            if force:
+                force_stop(session, owned, data)
+            elif data:
+                (RUNTIME / data["token"]).touch()
+                if wait_for_exit(session):
+                    raise RuntimeError(BACKGROUND_EXIT_HINT)
+            elif not session:
+                raise RuntimeError("找不到背景 Eagle 的控制排程，未停止。")
+            else:
+                launch("close", lambda: not eagle_processes(session))
+            if data:
+                try:
+                    psutil.Process(data["pid"]).wait(5)
+                except psutil.NoSuchProcess:
+                    pass
         print("Eagle 已停止")
 
 
@@ -289,7 +360,7 @@ def show_status():
         print("Flowinone", "5894 已占用（前景或其他程序）" if host.Host.port_busy() else "已停止")
     registered = tasks(scheduler()[1])
     print("排程", ", ".join(sorted(registered)) or "尚未建立",
-          "S4U" if mode_of(registered) else "桌面登入模式")
+          "Host S4U" if mode_of(registered) else "Host 自動")
     try:
         eagle("status")
     except RuntimeError as error:
@@ -316,7 +387,10 @@ def main():
                                  "setup", "logs", "gui"])
     parser.add_argument("action", nargs="?", choices=["start", "stop", "restart", "status"])
     parser.add_argument("--s4u", action="store_true", help="setup 時允許背景服務在登出後執行")
+    parser.add_argument("--force", action="store_true", help="強制終止 Eagle，可能遺失資料")
     args = parser.parse_args()
+    if args.force and (args.target not in ("eagle", "all") or args.action not in ("stop", "restart")):
+        parser.error("--force 只適用於 eagle 或 all 的 stop、restart")
     if args.s4u and args.target != "setup":
         parser.error("--s4u 只適用於 setup")
     if args.action and args.target not in ("eagle", "all"):
@@ -326,8 +400,8 @@ def main():
                                 "Bypass", "-File", str(ROOT / "scripts/flow_gui.ps1"), sys.executable])
     if args.target == "setup":
         for action in ACTIONS:
-            register(action, args.s4u)
-        print("已設定排程", PREFIX, "S4U" if args.s4u else "桌面登入模式", sys.executable)
+            register(action, args.s4u and action == "host")
+        print("已設定排程", PREFIX, "Host S4U" if args.s4u else "自動模式", sys.executable)
     elif args.target == "logs":
         logs()
     elif args.target == "eagle" and args.action in (None, "status"):
@@ -339,7 +413,10 @@ def main():
         services = {"all": [eagle, flow], "eagle": [eagle]}.get(args.target, [flow])
         if verb in ("stop", "restart"):
             for service in reversed(services):
-                service("stop")
+                if service is eagle and args.force:
+                    eagle("stop", force=True)
+                else:
+                    service("stop")
         if verb in ("start", "restart"):
             for service in services:
                 service("start")

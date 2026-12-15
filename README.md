@@ -238,17 +238,17 @@ Windows 的 `flow.cmd stop` 不會關閉 Mac 上的 SSH 轉發。若 Mac 啟動�
 | `.\flow.cmd setup` | 建立或重設此帳戶及專案的三個隨需排程。啟動時也會自動建立所需排程 |
 | `.\flow.cmd status` | 查看 Web、Worker、排程模式、Eagle 及 API |
 | `.\flow.cmd start`、`stop`、`restart` | 管理背景 Web 和 Worker。前景啟動的服務請在原終端按 Ctrl+C |
-| `.\flow.cmd eagle start`、`stop`、`restart`、`status` | 管理目前 Windows 帳戶桌面的 Eagle |
+| `.\flow.cmd eagle start`、`stop`、`restart`、`status` | 管理目前 Windows 帳戶的 Eagle，顯示背景或桌面模式、PID 和 API 連線狀態 |
 | `.\flow.cmd all start`、`stop`、`restart` | 先啟動 Eagle，等 API 就緒後啟動 Flowinone。停止時順序相反，也會關閉原本手動開啟的 Eagle |
 | `.\flow.cmd logs` | 顯示控制台、Web 和 Worker 近期紀錄 |
 
 排程以帳戶和專案路徑區分。每次啟動會比對目前的 Python 路徑，必要時更新排程。排程使用 Windows 登入環境，SSH 臨時設定的環境變數不會自動帶入。移動專案前，先停止背景程序，再依 `setup` 顯示的名稱前綴從工作排程器移除舊排程。
 
-預設需保留自己的 Windows 桌面登入。切換使用者時請勿登出。共用同一帳戶的人會看見 Eagle 視窗。若其他帳戶或程式占用 41595，控制台會拒絕操作 Eagle。
+透過 SSH 登入後執行 `conda activate py3.11` 和 `.\flow.cmd all start`。目前帳戶沒有登入桌面時，控制器自動改用 Windows S4U 排程，在背景啟動 Eagle、Web 與 Worker。可中斷 SSH，重新連線後執行 `.\flow.cmd status`。背景 Eagle 沒有可見視窗，即使稍後登入桌面，控制器仍會管理原來的背景實例。若啟動時已有自己的桌面，Eagle 會在該桌面開啟。若其他帳戶、工作階段或程式占用 41595，控制器會拒絕操作。
 
-若 `all stop` 顯示「Flowinone 已停止」和「Eagle 仍在執行」，Web 與 Worker 已停止。控制台只會要求正常關窗，不會強制終止 Eagle。請等背景工作完成，在 Windows 系統匣右鍵點選 Eagle，選「關閉 Eagle」，處理確認視窗後用 `.\flow.cmd status` 檢查。只想停止 Web 和 Worker 時，使用 `.\flow.cmd stop`。
+先用 `.\flow.cmd all stop` 正常停止。Eagle 可能在關窗後繼續常駐。若顯示「Eagle 仍在執行」，指令會以失敗碼結束，Web 與 Worker 已停止。桌面模式可在系統匣選「關閉 Eagle」。背景模式下，確認匯入、同步及寫入都完成後，可執行 `.\flow.cmd eagle stop --force`。也可用 `.\flow.cmd all stop --force` 或 `.\flow.cmd all restart --force`。**指定 `--force` 會直接終止 Eagle，可能遺失未儲存的資料。** 只想停止 Web 和 Worker 時使用 `.\flow.cmd stop`。
 
-若需在登出後執行 Web 和 Worker，可在具備排程權限的終端機執行 `.\flow.cmd setup --s4u`，再重新啟動背景服務。此模式需要 Windows 允許批次登入，只適用本機檔案，無法使用網路磁碟或加密檔案。Eagle 仍需桌面登入。執行 `.\flow.cmd setup` 可還原預設模式。
+S4U 需要排程權限和批次登入權限，只適用本機檔案，無法使用網路磁碟或加密檔案。請先完成 Eagle 首次設定並選好本機收藏庫，背景模式無法處理互動提示。Web 與 Worker 使用過 S4U 後會沿用此模式，也可用 `.\flow.cmd setup --s4u` 預先指定。停止服務後執行 `.\flow.cmd setup` 可重設為自動選擇。
 
 若 `worker.log` 出現 Chrome 書籤的 `Operation not permitted`，代表背景程序讀取被拒。縮圖 Worker 會保留既有佇列工作、每 60 秒重試書籤讀取，不會因此讓整組服務退出；讀取成功前不會更新書籤掃描時間。
 
