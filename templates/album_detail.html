@@ -30,11 +30,19 @@
       {% endif %}
       {% from 'components/_favorite_button.html' import favorite_button with context %}
       {{ favorite_button(album_detail.item) }}
-      {% if album_detail.original_page %}
-      <a class="action-button media-origin" data-ui-fixed href="{{ album_detail.original_page }}"
-         target="_blank" rel="noopener noreferrer" title="{{ album_detail.original_page }}">
+      {% set infer_original = defer_related and not album_detail.external and not album_detail.original_page %}
+      {% if infer_original %}
+      <template data-album-original="{{ url_for('catalog.album_original', item_id=album_detail.item.id, mode=query.mode) }}">
+      {% endif %}
+      {% if album_detail.original_page or infer_original %}
+      <a class="action-button media-origin" data-ui-fixed href="{{ album_detail.original_page or '' }}"
+         target="_blank" rel="noopener noreferrer" title="{{ album_detail.original_page or '' }}">
         開啟原站<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
       </a>
+      {% endif %}
+      {% if infer_original %}
+      </template>
+      <noscript><a href="{{ request.path }}?{{ (request.query_string.decode() ~ '&' if request.query_string else '') }}related=1">查詢原站</a></noscript>
       {% endif %}
     </div>
     {% if album_single_page and can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
@@ -97,7 +105,7 @@
   </section>
 </main>
 <script src="{{ url_for('static', filename='js/recommendation_activity.js') }}" defer></script>
-{% if album_detail.metadata %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
+{% if album_detail.metadata or infer_original %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
 {% if not album_detail.external %}
 {% if album_single_page %}<script>
   if (location.hash === {{ ('#item-' ~ album_single_page.item_id)|tojson }} && new URLSearchParams(location.search).has('resume_page')) {

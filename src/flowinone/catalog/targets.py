@@ -66,6 +66,17 @@ class BrowseTargetService:
                 "SELECT source_signature FROM catalog_sync_state WHERE source_kind='eagle'"
             )).scalar() or "legacy"
 
+    def album_id(self, target):
+        from .albums import album_source_key
+
+        if has_request_context() and getattr(g, 'album_target', None) == (str(self.database.path), target.key):
+            return g.album_item_id
+        with self.database.engine.connect() as conn:
+            return conn.execute(text("""
+                SELECT catalog_item_id FROM catalog_origins
+                WHERE source_kind='eagle' AND source_key=:key AND stale=0
+            """), {'key': album_source_key(target.library, target.reference)}).scalar()
+
     def _folder_names(self) -> dict[str, str]:
         library = self.eagle_library()
         cache = g.setdefault("catalog_folder_names", {}) if has_request_context() else {}
@@ -100,7 +111,7 @@ class BrowseTargetService:
         return {"kind": target.kind, "target": target.key, "label": label,
                 "url": url_for("catalog.navigator_page") + "?" + urlencode(pairs)}
 
-    def describe(self, value: str) -> dict:
+    def describe(self, value: str, *, album_title=None) -> dict:
         target = BrowseTarget.parse(value)
         if target.kind == 'face_group':
             return {'kind': target.kind, 'target': target.key, 'label': '同一位主角候選', 'prefix': '同群相簿'}
@@ -127,7 +138,7 @@ class BrowseTargetService:
                 return {'kind':target.kind,'target':target.key,'label':folders.get(target.reference, {}).get('name',target.reference),
                         'prefix':'Eagle 資料夾（含子層）'}
             return {"kind": target.kind, "target": target.key,
-                    "label": self._folder_names().get(target.reference, target.reference),
+                    "label": album_title or self._folder_names().get(target.reference, target.reference),
                     "prefix": "EAGLE 資料夾"}
         table, column, prefix = (
             ("catalog_tags", "name", "標籤") if target.kind == "tag"
@@ -144,7 +155,7 @@ class BrowseTargetService:
         return {"kind": target.kind, "target": target.key,
                 "label": label or "未命名人物", "prefix": prefix}
 
-    def predicate(self, value: str, *, sources, eagle_allowed: bool, archive="active", include_albums=False) -> tuple[str, dict]:
+    def predicate(self, value: str, *, sources, eagle_allowed: bool, archive="active", include_albums=False, album_reading=False) -> tuple[str, dict]:
         target = BrowseTarget.parse(value)
         if target.kind == 'collection':
             from .collections import collection_predicate
@@ -195,6 +206,17 @@ class BrowseTargetService:
                     "WHERE bp.catalog_item_id=i.id AND bp.person_id=:target_id)", params)
         if not eagle_allowed or "eagle" not in sources or target.library != self.eagle_library():
             return "0=1", {}
+        if album_reading and target.kind == 'eagle_folder':
+            # Only synchronized image folders have an album. Keep the general
+            # folder predicate for unprojected targets and tree browsing.
+            album_id = self.album_id(target)
+            if album_id:
+                # SQLite can otherwise scan the entire browse_mode index for
+                # i.id IN (...). Rowids let it seek within that index as well.
+                return ("""i.rowid IN (SELECT member.rowid FROM catalog_album_members m
+                    CROSS JOIN catalog_items member ON member.id=m.member_id WHERE m.album_id=:target_album)
+                    AND EXISTS (SELECT 1 FROM catalog_origins bo WHERE bo.catalog_item_id=i.id
+                                AND bo.source_kind='eagle' AND bo.stale=0)""", {'target_album': album_id})
         if target.kind == 'eagle_tree':
             import json
             from .folders import eagle_folders, descendants

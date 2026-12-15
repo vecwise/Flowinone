@@ -594,7 +594,10 @@ def _navigator_redirect(service, query, album, classification_error):
     g.album_item_id = album['id'] if album else None
     g.album_reader_url = None
     try:
-        g.navigator_target = BrowseTargetService(_database()).describe(query.target) if query.target else None
+        if album and query.album_reading:
+            g.album_target = (str(service.database.path), query.target)
+        g.navigator_target = BrowseTargetService(service.database).describe(
+            query.target, album_title=album['title'] if album else None) if query.target else None
     except ValueError as exc:
         abort(400, description=str(exc))
     except LookupError:
@@ -910,7 +913,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
         service, query, effective_query, payload, active_sources,
     ) if include_stats else ([], [], '')
     folder_children = []
-    if not video_browse:
+    if not video_browse and not album:
         with on_demand():
             folder_children = service.folder_children(query.folder, archive=query.archive, context=query if query.channel else None)
     filters = _navigator_filter_context(query, collection, view, video_browse, mixed_browse, album)

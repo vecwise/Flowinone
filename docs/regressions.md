@@ -4,6 +4,14 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 大型 Eagle 資源庫開啟圖集緩慢
+
+透過 SSH 使用 Windows 上的 Flowinone 時，開啟一本圖集曾等待約 8 秒。Linux performance 工作執行 [test_open_album_in_large_library](../tests/test_album_performance.py)，用同一本 100 張圖片、1 部影片的圖集，加入 5 萬筆無關資料前後比較圖片集合與 SQLite 指令量。測試另開啟圖集六次，檢查 HTML、成員及來源查詢範圍，避免重查 ID、列舉所有資料夾、統計書籤或同步推斷作品網址。用 `conda run -n py3.11 python -m pytest -qs tests/test_album_performance.py` 可查看首次與後五次回應時間。CI 以查詢工作量判定，避免主機速度影響結果。
+
+Linux desktop 工作執行 [test_large_album_original_link_loads_after_gallery](../tests/test_reading_desktop.py)，在 1280×900 和 1440×900 暫停原站 API，確認縮圖先顯示，放行後連結指向正確作品。[test_eagle_albums.py](../tests/test_eagle_albums.py) 另驗證圖集網格的圖片和影片、逐頁順序、重新同步及來源限制。
+
+CI 無法重現個人資料庫、背景同步與 SSH 通道。實機複測時，在同一 Windows 主機、相同資料快照和同步狀態下分別啟動前後版本。透過同一 SSH 通道開啟同一本圖集，在瀏覽器網路面板分別記錄首次與後五次 HTML 等待時間、原站 API 時間及縮圖可操作時間，另測連續切換不同圖集。
+
 ## Windows 控制台與 SSH
 
 Windows 停止後 Mac 本機啟動仍提示 5894 被占用。macOS 與 Windows CI 的 `tests/test_host_launcher.py::test_occupied_port_leaves_other_services_alone` 模擬本機埠已占用，確認不啟動第二組服務，Mac 顯示 lsof 與 SSH 轉發提示。實機需兩台電腦與 SSH 登入權限。讓 Mac 轉發本機 5894 至 Windows 5894，執行遠端 `flow.cmd stop` 後保持 SSH 連線，在 Mac 啟動本機服務並確認提示。用 `lsof -nP -iTCP:5894 -sTCP:LISTEN` 確認 ssh 仍在監聽，結束原轉發並改用本機 15894 重連，確認本機服務可在 5894 啟動。

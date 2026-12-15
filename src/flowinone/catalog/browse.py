@@ -471,7 +471,7 @@ class CatalogService(BrowseHistoryMixin):
         if query.target:
             condition, target_params = BrowseTargetService(self.database).predicate(
                 query.target, sources=query.sources, eagle_allowed=eagle_allowed, archive=query.archive,
-                include_albums=query.channel == 'album' and not query.album_reading,
+                include_albums=query.channel == 'album' and not query.album_reading, album_reading=query.album_reading,
             )
             conditions.append(condition)
             params.update(target_params)

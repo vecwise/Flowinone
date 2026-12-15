@@ -47,12 +47,15 @@ SITE_DOMAIN_SQL = 'flowinone_site_domain(i.original_url)'
 
 # Attribute a folder album without an original URL only when all its active
 # members point to the same website. An empty member domain breaks consensus.
-EAGLE_ALBUM_SITE_DOMAINS_SQL = f'''
+def album_site_domains_sql(*, single=False):
+    # Restrict the input before materialization for a detail request.
+    restriction = 'AND membership.album_id=:album_id' if single else ''
+    return f'''
     WITH member_domains AS MATERIALIZED (
         SELECT membership.album_id, flowinone_site_domain(member.original_url) AS domain
         FROM catalog_items i JOIN catalog_album_members membership ON membership.album_id=i.id
         JOIN catalog_items member ON member.id=membership.member_id AND member.is_deleted=0
-        WHERE i.item_type='album' AND i.is_deleted=0 AND {SITE_DOMAIN_SQL}=''
+        WHERE i.item_type='album' AND i.is_deleted=0 AND {SITE_DOMAIN_SQL}='' {restriction}
         AND EXISTS (SELECT 1 FROM catalog_origins album_origin
                     WHERE album_origin.catalog_item_id=i.id AND album_origin.source_kind='eagle'
                     AND album_origin.stale=0)
@@ -60,6 +63,9 @@ EAGLE_ALBUM_SITE_DOMAINS_SQL = f'''
                     WHERE member_origin.catalog_item_id=member.id AND member_origin.source_kind='eagle'
                     AND member_origin.stale=0)
     )
-    SELECT album_id, MIN(domain) FROM member_domains
+    SELECT album_id, MIN(domain) AS domain FROM member_domains
     GROUP BY album_id HAVING MIN(domain)<>'' AND MIN(domain)=MAX(domain)
-'''
+    '''
+
+
+EAGLE_ALBUM_SITE_DOMAINS_SQL = album_site_domains_sql()

@@ -5,7 +5,7 @@ import time
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import text
-from .albums import album_content_query, album_detail_link, album_page_path, album_source_key
+from .albums import album_content_query, album_detail_link, album_page_path
 from .browse import CatalogService
 from .folders import local_root
 from . import home_cache
@@ -76,7 +76,7 @@ class ReadingService:
         target=BrowseTarget.parse(query.target)
         if target.library!=BrowseTargetService(self.database).eagle_library():
             return None
-        return self.for_origin('eagle',album_source_key(target.library,target.reference))
+        return BrowseTargetService(self.database).album_id(target)
 
     def album_query(self,item_id,query):
         if not self.visible(item_id, CatalogQuery.create(mode=query.mode, sources=query.sources)):

@@ -1,6 +1,29 @@
 (() => {
   'use strict';
 
+  const original = document.querySelector('template[data-album-original]');
+  if (original) {
+    const link = original.content.querySelector('a');
+    fetch(original.dataset.albumOriginal)
+      .then(response => {
+        if (!response.ok) throw new Error('Album source unavailable');
+        return response.json();
+      })
+      .then(({url}) => {
+        if (!url || !/^https?:\/\//i.test(url)) return;
+        link.href = link.title = url;
+        original.replaceWith(link);
+      })
+      .catch(() => {
+        const fallback = new URL(location.href);
+        fallback.searchParams.set('related', '1');
+        link.textContent = '重新查詢原站';
+        link.removeAttribute('target');
+        link.href = fallback.href;
+        original.replaceWith(link);
+      });
+  }
+
   const panel = document.querySelector('.album-info');
   if (!panel) return;
 

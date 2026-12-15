@@ -865,3 +865,36 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
     finally:
         server.shutdown()
         thread.join()
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
+def test_large_album_original_link_loads_after_gallery(albums, monkeypatch, width, ui):
+    app, _, db, _, _, _, _, _, _, _ = albums
+    _, _, _, _, _, book, pages = book_data(albums)
+    gallery = 'https://publisher.test/album/7'
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_origins SET original_url=:url WHERE catalog_item_id=:id"),
+                     {'url': gallery, 'id': pages[0]['id']})
+    monkeypatch.setattr(CatalogService, 'has_large_inventory', lambda self: True)
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            pending = []
+            page.route('**/albums/*/original?*', lambda route: pending.append(route))
+            url = f'http://127.0.0.1:{server.server_port}/albums/{book}/?mode=non-h&source=eagle&ui={ui}'
+            with page.expect_request('**/albums/*/original?*', timeout=5000):
+                assert page.goto(url, wait_until='domcontentloaded').ok
+            expect(page.locator('.gallery-card-media').first).to_be_visible()
+            link = page.locator('.album-heading .media-origin')
+            expect(link).to_have_count(0)
+            pending.pop().continue_()
+            expect(link).to_have_attribute('href', gallery)
+            expect(link).to_have_attribute('target', '_blank')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()

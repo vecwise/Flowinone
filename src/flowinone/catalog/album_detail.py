@@ -19,7 +19,7 @@ from .query_params import query_pairs
 from .recommendation_tag_roles import translation_credit
 from .recommendation_tags import ALBUM_RANKING, ALBUM_TAGS_ONLY, BASELINE, WEIGHTED_TAGS, album_tag_matches
 from .series import series_navigation
-from .site_domains import site_domain_from_url
+from .site_domains import album_site_domains_sql, site_domain_from_url
 from .targets import BrowseTarget, BrowseTargetService
 
 EDITABLE_FIELDS = ('people', 'topics')
@@ -244,7 +244,7 @@ def _annotation_page(description):
     return None
 
 
-def _album_original(service, item):
+def _album_original(service, item, *, infer=True):
     if url := _page_url(item.get('original_url')):
         return url
     for origin in item.get('origins', ()):
@@ -252,6 +252,8 @@ def _album_original(service, item):
             return url
     if url := _annotation_page(item.get('description')):
         return url
+    if not infer:
+        return None
     # A folder often stores its source on the downloaded pages. Never turn
     # a shared host or an arbitrary first cover into a link to the whole work.
     with service.database.engine.connect() as conn:
@@ -259,9 +261,9 @@ def _album_original(service, item):
             SELECT DISTINCT COALESCE(NULLIF(o.original_url,''), i.original_url) AS url,
                    n.raw_description AS note
             FROM catalog_album_members m
-            JOIN catalog_items i ON i.id=m.member_id AND i.item_type='image'
+            CROSS JOIN catalog_items i ON i.id=m.member_id AND i.item_type='image'
                 AND i.is_deleted=0 AND i.availability='available'
-            JOIN catalog_origins o ON o.catalog_item_id=i.id AND o.source_kind='eagle' AND o.stale=0
+            CROSS JOIN catalog_origins o ON o.catalog_item_id=i.id AND o.source_kind='eagle' AND o.stale=0
             LEFT JOIN catalog_metadata_inputs n ON n.catalog_item_id=i.id AND n.source='eagle:'||o.source_key
             WHERE m.album_id=:album
         """), {'album': item['id']})
@@ -274,11 +276,12 @@ def _album_original(service, item):
         return source
 
 
-def _site_domain(service, item, scope):
+def _site_domain(service, item):
     domain = site_domain_from_url(item.get('original_url'))
-    if not domain and item['item_type'] == 'album':
-        domain = service.eagle_album_site_domains(
-            scope, eagle_allowed=service._eagle_allowed()).get(item['id'], '')
+    if not domain and item['item_type'] == 'album' and service._eagle_allowed():
+        with service.database.engine.connect() as conn:
+            row = conn.execute(text(album_site_domains_sql(single=True)), {'album_id': item['id']}).first()
+            domain = row.domain if row else ''
     return domain
 
 
@@ -306,7 +309,7 @@ def _related(service, item, scope, back, domain, next_book, series, *, ranking=A
 def related_context(service, item, query, back, next_book, *, ranking=ALBUM_RANKING):
     scope = replace(search_scope(query), archive=query.archive)
     series = series_navigation(service, item['id'], scope) if not next_book else None
-    return _related(service, item, scope, back or _browse_url(scope), _site_domain(service, item, scope), next_book, series,
+    return _related(service, item, scope, back or _browse_url(scope), _site_domain(service, item), next_book, series,
                     ranking=ranking)
 
 
@@ -314,7 +317,7 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
     search = search_scope(query)
     scope = replace(search, archive=query.archive)
     back = back or _browse_url(scope)
-    domain = _site_domain(service, item, scope)
+    domain = _site_domain(service, item)
     eagle_paths = []
     eagle_folder_url = None
     if item.get('is_eagle_album'):
@@ -330,7 +333,7 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
         links = bookmark_media_links(service, item['id'], query.mode, return_to=back)
     metadata = _metadata(item, search, domain) + _face_group_metadata(service, item, scope)
     return {'item': item, 'metadata': metadata, 'search_url': _browse_url(search),
-            'original_page': _album_original(service, item) if not external else None,
+            'original_page': _album_original(service, item, infer=not defer_related) if not external else None,
             'topic_collections': topic_cards(service, item['id'], query),
             'back': back, 'external': external, 'eagle_paths': eagle_paths, 'eagle_folder_url': eagle_folder_url,
             'bookmark_media_links': links,
