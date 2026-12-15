@@ -1,4 +1,4 @@
-"""Run Web and Worker for exactly the lifetime of their foreground terminal."""
+"""Supervise Web and Worker together in a terminal or Windows scheduled task."""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ class Host:
             if code is not None:
                 raise RuntimeError(f"{name} 已退出（結束碼 {code}），請查看記錄。")
 
-    def run(self, *, open_browser: bool = True) -> None:
+    def run(self, *, open_browser: bool = True, control=None) -> None:
         if self.port_busy():
             raise RuntimeError(
                 "5894 埠已被使用；若 Flowinone 已在另一個終端機執行，"
@@ -148,7 +148,10 @@ class Host:
                 if self.stop_event.is_set():
                     return
                 print(f"Flowinone 已啟動（Web + Worker）：{URL}", flush=True)
-                print("請保持這個終端機視窗開啟；關閉視窗或按 Ctrl+C 會停止所有服務。", flush=True)
+                if control:
+                    control.publish(self.processes)
+                else:
+                    print("請保持這個終端機視窗開啟；關閉視窗或按 Ctrl+C 會停止所有服務。", flush=True)
                 print(f"記錄位置：{self.runtime}", flush=True)
                 if open_browser:
                     if WINDOWS:
@@ -157,6 +160,8 @@ class Host:
                         subprocess.run(["/usr/bin/open", URL], check=False)
                 while not self.stop_event.wait(0.25):
                     self.check_processes()
+                    if control and control.stop_requested():
+                        break
             finally:
                 self.stop()
                 if WINDOWS or self.stop_signal != signal.SIGHUP:
@@ -244,14 +249,14 @@ def report_eagle():
         print(f"Eagle 檢查未完成：{error}，其他來源仍可使用。", flush=True)
 
 
-def main() -> int:
+def main(control=None) -> int:
     parser = argparse.ArgumentParser(description="Flowinone 終端機啟動入口")
     parser.add_argument("--no-browser", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(["--no-browser"] if control else None)
     if sys.platform not in ("darwin", "win32"):
         print("此快捷入口適用 macOS 和 Windows；其他平台請使用 README 的手動啟動指令。")
         return 1
-    if not sys.stdin.isatty():
+    if not control and not sys.stdin.isatty():
         print("請在終端機執行，或雙擊對應平台的 Flowinone 啟動檔。", file=sys.stderr)
         return 1
 
@@ -275,7 +280,7 @@ def main() -> int:
             preflight()
             report_chrome_bookmarks()
             threading.Thread(target=report_eagle, daemon=True).start()
-            host.run(open_browser=not args.no_browser)
+            host.run(open_browser=not args.no_browser, control=control)
     except (Exception, KeyboardInterrupt) as error:
         print(f"操作未完成：{error}\n記錄位置：{host.runtime}", file=sys.stderr)
         return 1

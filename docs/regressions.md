@@ -4,6 +4,17 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## Windows 控制台與 SSH
+
+Windows CI 執行 `tests/test_windows_control.py`，涵蓋不同目錄名稱與目前 Python、排程啟停順序、停止請求隔離、Eagle API 就緒與重複啟動、跨帳戶及工作階段拒絕操作、縮到系統匣、原生控制台狀態與按鈕事件。表單測試使用模擬後端，檢查視窗能放進 1280×900、1440×900。`tests/test_host_launcher.py` 另驗證 Windows Job Object 清理。
+
+以下測試需要登入中的 Windows 桌面或實體裝置，CI 無法提供相同的互動式帳戶。
+
+1. 執行 `python scripts/check_windows_control.py`。它會在臨時目錄建立獨立排程和測試 HTTP 服務，驗證重複啟動、重新啟動、停止，結束時清掉測試排程。
+2. 在兩種桌面尺寸以滑鼠和鍵盤操作控制台。在測試帳戶和空白 Eagle 庫執行 `all start`，確認 API、Web、Worker 就緒。關閉控制台、中斷 SSH、重新連線，確認狀態仍正常。執行 `all stop`，若 Eagle 設定關窗後留在系統匣，應回報失敗並保留程序。
+3. 切換到第二個 Windows 帳戶並保留原桌面登入，確認只操作原帳戶的 Eagle。若第二個帳戶占用 41595，應拒絕操作。共用原帳戶時，確認 Eagle 視窗在該桌面可見。
+4. 在允許批次登入的測試機使用 `setup --s4u`。登出桌面後以 SSH 啟停 Web 與 Worker，確認 Eagle 提示需登入。測試結束後以 `setup` 還原。
+
 ## 發布前隱私檢查
 
 Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda run -n py3.11 python scripts/check_privacy.py`。本機提交後、推送前可先執行相同指令。掃描範圍為 HEAD 可達的提交與檔案，包含先前提交後刪除的版本，排除未提交檔案及其他本機分支。CI 在資料已傳送到 GitHub 後才執行。

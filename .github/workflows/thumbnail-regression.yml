@@ -49,7 +49,7 @@ jobs:
           - os: windows-latest
             suite: Windows
             selection: >-
-              tests/test_host_launcher.py
+              tests/test_host_launcher.py tests/test_windows_control.py
               tests/test_eagle_startup.py::test_pin_and_restart
               tests/test_eagle_startup.py::test_restart_during_sync
               tests/test_chrome_bookmark_path.py

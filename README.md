@@ -217,13 +217,34 @@ conda run -n py3.11 flask --app run catalog-metrics-import
 
 **使用期間請保持這個終端機視窗開啟；關閉視窗或按 `Ctrl+C`，Web 和 Worker 會一起停止。** 關閉瀏覽器不會停止服務。重複啟動會提示回到原本的終端機，不會建立第二組服務。
 
-快捷入口啟用既有 Conda `py3.11`，直接在終端機執行；服務隨這個終端機結束，不會安裝背景服務，也不要求額外授予 Python 完整磁碟存取權。素材路徑未設定或失效時，啟動入口會先開啟資料夾選擇視窗，選好後儲存供下次使用。首次安裝依賴與資料庫升級仍依上方步驟完成。預設關閉 debug/reloader。
+Windows 入口使用目前環境的 `python`。從檔案總管雙擊時，使用檔案總管 PATH 找到的 Python。macOS 快捷入口仍使用 Conda `py3.11`。素材路徑未設定或失效時，前景入口會先開啟資料夾選擇視窗，選好後儲存供下次使用。首次安裝依賴與資料庫升級仍依上方步驟完成。預設關閉 debug/reloader。
 
 若原本用下方手動方式啟動，請先在兩個終端機按 `Ctrl+C`，再改用快捷入口。5894 埠被其他程序佔用時會提示，不會直接殺掉該程序。任何一個服務意外退出時，啟動入口會停止另一個服務並顯示錯誤。
 
 啟動與停止狀態會直接顯示在這個終端機，詳細記錄位於 `.flowinone_local/host/web.log`、`worker.log`。若要從已開啟的終端機執行同一個入口，可執行 `./啟動\ Flowinone.command`。
 
 更新 Python 路由或共用模板後，請重新啟動既有 Web 程序；預設未啟用 reloader，舊程序不會載入新路由。更新後須在實際使用的 `http://127.0.0.1:5894` 點右上角的齒輪，確認總覽、篩選與詳情能正常使用。啟動入口以 `/readyz` 檢查服務和資料庫，頁面與操作流程另以瀏覽器驗證。
+
+### Windows 背景控制台與 SSH
+
+使用 Python 3.11 以上，在專案根目錄執行 `python -m pip install -e .` 更新依賴（含 pywin32、psutil）。先完成資料庫升級及素材路徑設定。專案資料夾可自由命名。從已啟用環境的終端機執行 `.\flow.cmd gui`，或雙擊 [Flowinone 控制台.cmd](Flowinone%20控制台.cmd)。關閉控制台不會停止背景服務。
+
+從 Mac 執行 `ssh -L 5894:127.0.0.1:5894 user@host`，登入 Windows 後進入專案資料夾，選好 Python 環境再執行下列指令。在 Mac 開啟 `http://127.0.0.1:5894`。中斷 SSH 會關閉通道，背景服務繼續運作，重新連線即可存取。
+
+| PowerShell 或 CMD 指令 | 用途 |
+|---|---|
+| `.\flow.cmd setup` | 建立或重設此帳戶及專案的三個隨需排程。啟動時也會自動建立所需排程 |
+| `.\flow.cmd status` | 查看 Web、Worker、排程模式、Eagle 及 API |
+| `.\flow.cmd start`、`stop`、`restart` | 管理背景 Web 和 Worker。前景啟動的服務請在原終端按 Ctrl+C |
+| `.\flow.cmd eagle start`、`stop`、`restart`、`status` | 管理目前 Windows 帳戶桌面的 Eagle |
+| `.\flow.cmd all start`、`stop`、`restart` | 先啟動 Eagle，等 API 就緒後啟動 Flowinone。停止時順序相反，也會關閉原本手動開啟的 Eagle |
+| `.\flow.cmd logs` | 顯示控制台、Web 和 Worker 近期紀錄 |
+
+排程以帳戶和專案路徑區分。每次啟動會比對目前的 Python 路徑，必要時更新排程。排程使用 Windows 登入環境，SSH 臨時設定的環境變數不會自動帶入。移動專案前，先停止背景程序，再依 `setup` 顯示的名稱前綴從工作排程器移除舊排程。
+
+預設需保留自己的 Windows 桌面登入。切換使用者時請勿登出。共用同一帳戶的人會看見 Eagle 視窗。若其他帳戶或程式占用 41595，控制台會拒絕操作 Eagle。關閉只會發出正常關窗要求，若縮到系統匣或跳出確認視窗，請到桌面手動結束。
+
+若需在登出後執行 Web 和 Worker，可在具備排程權限的終端機執行 `.\flow.cmd setup --s4u`，再重新啟動背景服務。此模式需要 Windows 允許批次登入，只適用本機檔案，無法使用網路磁碟或加密檔案。Eagle 仍需桌面登入。執行 `.\flow.cmd setup` 可還原預設模式。
 
 若 `worker.log` 出現 Chrome 書籤的 `Operation not permitted`，代表背景程序讀取被拒。縮圖 Worker 會保留既有佇列工作、每 60 秒重試書籤讀取，不會因此讓整組服務退出；讀取成功前不會更新書籤掃描時間。
 
