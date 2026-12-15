@@ -1,5 +1,6 @@
 """Offline Windows launcher and control panel contracts."""
 import importlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -107,6 +108,28 @@ def test_cmd_uses_callers_python_in_renamed_checkout(tmp_path):
             "import sys; print(sys.executable); print(sys.argv[1])", encoding="utf8")
         result = subprocess.check_output(["cmd", "/c", cmd, "--no-browser"], cwd=root, text=True)
         assert result.splitlines() == [sys.executable, "--no-browser"]
+
+
+def test_all_start_uses_active_conda_when_path_is_shadowed(tmp_path, monkeypatch):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    shutil.copy(ROOT / "flow.cmd", tmp_path)
+    shutil.copy(ROOT / "scripts/flow_control.py", scripts / "controller.py")
+    shutil.copy(ROOT / "scripts/flowinone_host.py", scripts)
+    (scripts / "flow_control.py").write_text(
+        "import controller as ctl\n"
+        "ctl.eagle = lambda action: print('eagle', action)\n"
+        "ctl.flow = lambda action: print('flow', action)\n"
+        "raise SystemExit(ctl.main())\n", encoding="utf8")
+    shadow = tmp_path / "other"
+    shadow.mkdir()
+    (shadow / "python.cmd").write_text("@exit /b 77\n", encoding="ascii")
+    monkeypatch.setenv("PATH", str(shadow), prepend=os.pathsep)
+    monkeypatch.setenv("CONDA_PREFIX", str(Path(sys.executable).parent))
+    result = subprocess.run(["cmd", "/d", "/c", "flow.cmd", "all", "start"],
+                            cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["eagle start", "flow start"]
 
 
 @pytest.mark.parametrize("width", [1280, 1440])

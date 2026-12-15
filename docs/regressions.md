@@ -6,6 +6,8 @@
 
 ## Windows 控制台與 SSH
 
+SSH 連線後執行 `flow.cmd all start` 時找不到 `win32com`。Windows CI 的 [test_all_start_uses_active_conda_when_path_is_shadowed](../tests/test_windows_control.py) 模擬 PATH 優先找到其他 Python，驗證啟動器使用已啟用的 Conda 環境，載入實際控制模組並依序呼叫模擬的 Eagle 和 Flowinone。實機需在原 SSH 視窗用 `cmd /d /c "set CONDA_PREFIX & where python"` 確認環境，CI 無法重現個人登入設定。
+
 Windows CI 執行 `tests/test_windows_control.py`，涵蓋不同目錄名稱與目前 Python、排程啟停順序、停止請求隔離、Eagle API 就緒與重複啟動、跨帳戶及工作階段拒絕操作、縮到系統匣、原生控制台狀態與按鈕事件。表單測試使用模擬後端，檢查視窗能放進 1280×900、1440×900。`tests/test_host_launcher.py` 另驗證 Windows Job Object 清理。
 
 以下測試需要登入中的 Windows 桌面或實體裝置，CI 無法提供相同的互動式帳戶。
