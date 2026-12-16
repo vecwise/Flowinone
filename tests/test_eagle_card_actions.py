@@ -58,7 +58,7 @@ def test_trash_checks_scope_confirmation_and_sync_failure(library, monkeypatch):
     url = '/EAGLE_folder/work/'
     soup = BeautifulSoup(client.get(url).data, 'html.parser')
     book_id = album(catalog)['id']
-    original = client.get(f'/albums/{book_id}/original?mode=non-h')
+    original = client.get(f'/albums/{book_id}/original?mode=general')
     assert original.get_json() == {'url': target['original_url']}
     ticket = soup.select_one('#item-page-1 [data-trash-ticket]')['data-trash-ticket']
     csrf = soup.select_one('[data-trash-dialog] [name=csrf_token]')['value']
@@ -109,7 +109,7 @@ def test_eagle_card_actions_desktop(library, width, ui):
             page.context.grant_permissions(['clipboard-write', 'clipboard-read'])
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
-            page.goto(f'{base}/albums/{book["id"]}/?mode=non-h&source=eagle&ui={ui}')
+            page.goto(f'{base}/albums/{book["id"]}/?mode=general&source=eagle&ui={ui}')
             expect(page.locator('[data-trash-ticket]')).to_have_count(0)
             card = page.locator('.gallery-card').first
 
@@ -136,7 +136,7 @@ def test_eagle_card_actions_desktop(library, width, ui):
             expect(dialog).not_to_contain_text('正在尋找')
             expect(dialog).not_to_contain_text('無法取得')
             page.keyboard.press('Escape')
-            page.goto(f'{base}/EAGLE_folder/work/?mode=non-h&ui={ui}')
+            page.goto(f'{base}/EAGLE_folder/work/?mode=general&ui={ui}')
             card = page.locator('#item-page-1')
             actions = menu()
             expect(actions).not_to_contain_text('Fixture notes')

@@ -353,7 +353,7 @@ def test_random_sort_redirect_retains_one_time_top_position_and_stable_seed(medi
     assert 'resume_scroll' not in parse_qs(urlsplit(next_url).query)
 
 
-@pytest.mark.parametrize('mode', ['non-h', 'h'])
+@pytest.mark.parametrize('mode', ['general', 'nsfw'])
 def test_mixed_collection_tabs_keep_search_sources_and_mode(media_app, mode):
     app, _ = media_app
     client = app.test_client()
@@ -404,7 +404,7 @@ def test_mixed_collection_desktop(media_app, width, columns, ui):
                 tab.press('Enter')
                 expect(tab).to_have_attribute('aria-current', 'page')
                 expect(search).to_have_value('Reference')
-                expect(page.locator('body')).to_have_attribute('data-browse-mode', 'non-h')
+                expect(page.locator('body')).to_have_attribute('data-browse-mode', 'general')
                 expect(page.locator('[data-source-shortcut][aria-pressed=true]')).to_have_attribute('value', 'local')
                 expect(grid).to_have_attribute('data-gallery-view', 'masonry')
                 assert grid.evaluate('el => getComputedStyle(el).gridTemplateColumns.split(" ").length') == columns

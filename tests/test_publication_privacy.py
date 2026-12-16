@@ -33,6 +33,12 @@ def test_private_home_paths(home):
     assert content_issue(home.encode()) == "absolute user path"
 
 
+@pytest.mark.parametrize("mode", ["H", "non-H", "NSFW", "General"])
+def test_library_description_stays_private(mode):
+    subject = "使用者"
+    assert content_issue(f"{subject}已確認目前示範主要庫歸 {mode}".encode()) == "personal library description"
+
+
 def test_check_sees_deleted_objects_and_redacts_logs(tmp_path):
     def git(*args):
         subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=sample@example.test",
@@ -53,7 +59,7 @@ def test_check_sees_deleted_objects_and_redacts_logs(tmp_path):
     git("mv", ".env.example", ".env")
     (tmp_path / "confidential.bin").write_bytes(b"SQLite format 3\0" + bytes(32))
     subject = "使用者"
-    description = f"{subject}已確認目前示範主要庫歸 H"
+    description = f"{subject}已確認目前示範主要庫歸 NSFW"
     (tmp_path / "README.md").write_text(description, encoding="utf-8")
     git("add", "-f", ".")
     git("commit", "-qm", "Import /Us" + "ers/confidential/Documents/demo")

@@ -33,14 +33,14 @@ def library(tmp_path, monkeypatch):
             ('tag', 'resources', 'Practice reference', ['watercolors'], '', ''),
             ('folder', 'bookmarks', 'Practice notes', [], 'Learning / Sketch / Notes', ''),
             ('local-folder', 'local', 'Quiet practice', [], '', 'sketch/session/one.mp4'),
-            ('h', 'eagle', '水彩 H', ['h'], '', ''),
+            ('nsfw', 'eagle', '水彩 NSFW', ['nsfw'], '', ''),
             ('music', 'bookmarks', '寫生 music', ['music'], 'Music', ''),
             ('other', 'resources', 'Resume unrelated', [], '', ''),
         ]:
             ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                 title=title, item_type='web_page', tags=[(tag, source) for tag in tags], source_path=path,
                 original_url='https://example.test/' + key, detail_uri='https://example.test/' + key,
-                thumbnail_ref='/static/collection_non_h.svg', metadata={'folder_path':folder})
+                thumbnail_ref='/static/collection_general.svg', metadata={'folder_path':folder})
     return app, app.test_client(), db, ids
 
 
@@ -80,8 +80,8 @@ def form_payload(soup):
 def test_union_membership_sources_modes_paging_and_live_updates(library):
     _app, client, db, ids = library
     smart, catalog = SmartCollectionService(db), CatalogService(db)
-    entry = smart.save('水彩', 'non-h', '閱讀與練習', watercolor_rules())
-    query = CatalogQuery.create(mode='non-h', target='collection:' + entry.key, sort='title', limit=2)
+    entry = smart.save('水彩', 'general', '閱讀與練習', watercolor_rules())
+    query = CatalogQuery.create(mode='general', target='collection:' + entry.key, sort='title', limit=2)
     expected = {ids[key] for key in ('text','tag','folder','local-folder','music')}
     found = []
     while True:
@@ -95,10 +95,10 @@ def test_union_membership_sources_modes_paging_and_live_updates(library):
     assert catalog.matching_ids(CatalogQuery.create(target='collection:' + entry.key), list(ids.values())) == expected
     related = client.get(f'/api/catalog/items/{ids["tag"]}/related', query_string={'target':'collection:'+entry.key}).json['items']
     assert {item['id'] for item in related} <= expected
-    assert catalog.list(CatalogQuery.create(target='collection:' + entry.key, mode='h'))['items'] == []
+    assert catalog.list(CatalogQuery.create(target='collection:' + entry.key, mode='nsfw'))['items'] == []
     home = page(client, '/home/?source=bookmarks')
     card = home.select_one(f'[data-collection="{entry.key}"]')
-    assert '2 筆網頁／其他' in card.text and card.select_one('img')['src'] in {'/static/collection_non_h.svg'}
+    assert '2 筆網頁／其他' in card.text and card.select_one('img')['src'] in {'/static/collection_general.svg'}
     with db.write_transaction() as conn:
         new = CatalogSyncService(db)._upsert(conn, identity_key='new', source_kind='resources', source_key='new',
             item_type='web_page', title='每天調色的練習', original_url='https://example.test/new')
@@ -115,12 +115,12 @@ def test_intersection_and_captured_filters_share_catalog_semantics(library):
     smart, catalog = SmartCollectionService(db), CatalogService(db)
     ClassificationService(db).update(ids['tag'], {}, tags=['practice'])
     rules = {**empty_rules(), 'keywords':['Practice'], 'tags':['watercolors','practice'], 'tag_mode':'all', 'match':'all'}
-    entry = smart.save('交集', 'non-h', '', rules)
+    entry = smart.save('交集', 'general', '', rules)
     assert [item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + entry.key))['items']] == [ids['tag']]
     query = CatalogQuery.create(q='Practice', sources=['resources'], media='page', favorite=True, sort='random', seed=55, cursor='stale')
     captured = smart.from_query(query)
     assert not {'cursor','sort','seed','mode','target'} & captured['filters'].keys()
-    saved = smart.save('篩選', 'non-h', '', captured)
+    saved = smart.save('篩選', 'general', '', captured)
     assert catalog.list(CatalogQuery.create(target='collection:' + saved.key))['items'] == []
     catalog.record_event(ids['tag'], 'favorite', value=True)
     assert [item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + saved.key))['items']] == [ids['tag']]
@@ -129,7 +129,7 @@ def test_intersection_and_captured_filters_share_catalog_semantics(library):
     with db.engine.connect() as conn:
         tag_id = conn.execute(text("SELECT id FROM catalog_tags WHERE normalized_name='watercolors'")).scalar()
     tagged = CatalogQuery.create(target='tag:' + tag_id, tags=['practice','other'], tag_mode='any')
-    scoped = smart.save('帶入範圍', 'non-h', '', smart.from_query(tagged))
+    scoped = smart.save('帶入範圍', 'general', '', smart.from_query(tagged))
     assert {item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + scoped.key))['items']} == {ids['tag']}
 
 
@@ -143,12 +143,12 @@ def test_validation_cannot_make_nested_or_unsafe_sets(library):
                   {**empty_rules(), 'keywords':['水彩'], 'filters':{'sources':[]}},
                   {**empty_rules(), 'keywords':['水彩'], 'filters':{'duration_min':float('nan')}}]:
         with pytest.raises(ValueError):
-            smart.save('Invalid', 'non-h', '', rules)
-    entry = smart.save('<script>literal</script>', 'non-h', '', {**empty_rules(), 'tags':["x'); DROP TABLE catalog_items; --"]})
+            smart.save('Invalid', 'general', '', rules)
+    entry = smart.save('<script>literal</script>', 'general', '', {**empty_rules(), 'tags':["x'); DROP TABLE catalog_items; --"]})
     assert CatalogService(db).list(CatalogQuery.create(target='collection:' + entry.key))['total_estimate'] == 0
     assert CatalogService(db).count() == 7
     with pytest.raises(ValueError, match='同名'):
-        smart.save(entry.label, 'non-h', '', {**empty_rules(), 'keywords':['水彩']})
+        smart.save(entry.label, 'general', '', {**empty_rules(), 'keywords':['水彩']})
 
 
 def test_eagle_folder_rules_fail_closed_after_library_switch_and_state_changes(library, monkeypatch):
@@ -160,7 +160,7 @@ def test_eagle_folder_rules_fail_closed_after_library_switch_and_state_changes(l
         conn.execute(text("INSERT INTO catalog_sync_state(source_kind,source_signature,status,item_count,synced_at) VALUES('eagle',:sig,'complete',1,'now')"), {'sig':signature})
         item = CatalogSyncService(db)._upsert(conn, identity_key='nested', source_kind='eagle', source_key='nested',
             item_type='image',title='Nested practice',metadata={'folders':['child']})
-    entry = SmartCollectionService(db).save('資料夾', 'h', '',
+    entry = SmartCollectionService(db).save('資料夾', 'nsfw', '',
         {**empty_rules(),'folders':['eagle_tree:'+signature+':root']})
     query, catalog = CatalogQuery.create(target='collection:'+entry.key), CatalogService(db)
     assert [row['id'] for row in catalog.list(query)['items']] == [item]
@@ -237,7 +237,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             errors=[]
             page.on('pageerror', lambda error: errors.append(str(error)))
             base=f'http://127.0.0.1:{server.server_port}'
-            page.goto(base+'/home/non-h/?ui='+ui, wait_until='networkidle')
+            page.goto(base+'/home/general/?ui='+ui, wait_until='networkidle')
             page.get_by_role('link', name='建立 Collection', exact=True).click()
             page.locator('#collection-label').fill('水彩')
             page.locator('#collection-description').fill('閱讀、調色與寫生練習')
@@ -263,7 +263,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             page.locator('#collection-keywords').fill(original_keywords)
             page.get_by_role('button', name='儲存 Collection', exact=True).click()
             page.wait_for_load_state('networkidle')
-            assert page.get_by_role('status').filter(has_text='已儲存到 non-H 首頁').is_visible()
+            assert page.get_by_role('status').filter(has_text='已儲存到 General 首頁').is_visible()
             entry=SmartCollectionService(db).list()[0]
             page.goto(base+'/library/collections/?ui='+ui, wait_until='networkidle')
             if capture:
@@ -293,7 +293,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             page.locator('#collection-mode').select_option('music')
             page.get_by_role('button', name='儲存 Collection', exact=True).click()
             page.wait_for_load_state('networkidle')
-            page.goto(base+'/home/non-h/?ui='+ui, wait_until='networkidle')
+            page.goto(base+'/home/general/?ui='+ui, wait_until='networkidle')
             assert page.locator(f'[data-collection="{entry.key}"]').count() == 0
             page.goto(base+'/home/music/?ui='+ui, wait_until='networkidle')
             assert '1 筆網頁／其他' in page.locator(f'[data-collection="{entry.key}"]').inner_text()
@@ -318,7 +318,7 @@ def test_slow_smart_collection_form_submits_once_and_preserves_action(library, u
     playwright = pytest.importorskip('playwright.sync_api')
     app, _client, db, _ids = library
     smart = SmartCollectionService(db)
-    entry = smart.save('慢回應驗收', 'non-h', '', {**empty_rules(), 'keywords':['Practice']}) if action == 'delete' else None
+    entry = smart.save('慢回應驗收', 'general', '', {**empty_rules(), 'keywords':['Practice']}) if action == 'delete' else None
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -412,12 +412,12 @@ def test_saved_search_capture_shares_filters_without_losing_browse_options(libra
     _app, _client, db, ids = library
     catalog, smart = CatalogService(db), SmartCollectionService(db)
     ClassificationService(db).update(ids['tag'], {
-        'browse_mode': ['non-H'], 'country': ['日本'], 'censorship': ['無碼'],
+        'browse_mode': ['General'], 'country': ['日本'], 'censorship': ['無碼'],
     })
     catalog.record_event(ids['tag'], 'favorite')
     query = CatalogQuery.create(q='Practice', sources=['resources'], tags=['watercolors'],
         attribute=['country=日本', 'censorship=無碼'], attribute_scope='effective',
-        favorite=True, unviewed=True, mode='non-h', media='page',
+        favorite=True, unviewed=True, mode='general', media='page',
         sort='random', seed=123, reverse=True, limit=1, cursor='discard')
     saved = catalog.save_search('常用條件', query.public_dict(), pinned=False)
     restored = CatalogQuery.create(**saved['query'])
@@ -439,7 +439,7 @@ def test_saved_search_capture_shares_filters_without_losing_browse_options(libra
 def test_existing_saved_queries_and_collection_rows_survive_reads_and_updates(library):
     _app, _client, db, _ids = library
     catalog, smart = CatalogService(db), SmartCollectionService(db)
-    collection = smart.save('既有集合', 'non-h', '保留說明', watercolor_rules())
+    collection = smart.save('既有集合', 'general', '保留說明', watercolor_rules())
     # Legacy saved searches accept Collection targets and tolerant old values;
     # Collection editing retains its stricter no-recursion/finite-range rules.
     legacy = {'q': 'Practice', 'target': 'collection:' + collection.key, 'sources': ['resources'],

@@ -105,7 +105,7 @@ def test_career_feedback_is_editable_and_scoped_to_search(career_recommendations
     endpoint = '/api/catalog/career-recommendation-feedback'
     payload = {'token': card['career_feedback_token'], 'feedback': 'helpful'}
     assert client.post(endpoint, json={**payload, 'token': 'bad-token'}).status_code == 400
-    assert client.post(endpoint + '?mode=h', json=payload).status_code == 409
+    assert client.post(endpoint + '?mode=nsfw', json=payload).status_code == 409
     assert client.post(endpoint, json=payload).status_code == 204
     assert client.post(endpoint, json={**payload, 'feedback': 'irrelevant'}).status_code == 204
     assert related(client, anchor)[1]['career_feedback'] == 'irrelevant'

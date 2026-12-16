@@ -142,8 +142,8 @@ test('inventory pages preserve appearance while batch and API destinations stay 
 test('smart collection navigation follows appearance changes without decorating delete actions', () => {
   const {api} = setup();
   for (const path of ['/library/collections/', '/library/collections/new/', '/library/collections/custom-one/edit/',
-    '/home/', '/home/non-h/', '/home/h/', '/home/music/', '/collections/custom-one/',
-    '/home/collections/', '/home/h/collections/', '/library/collections/home/',
+    '/home/', '/home/general/', '/home/nsfw/', '/home/music/', '/collections/custom-one/',
+    '/home/non-h/', '/home/h/collections/', '/home/collections/', '/home/nsfw/collections/', '/library/collections/home/',
     '/library/collections/custom-one/home/']) {
     const target = new URL(api.withUI(path + '?ui=baseline#rules', 'workbench', 'http://localhost'), 'http://localhost');
     assert.equal(target.searchParams.get('ui'), 'workbench', path);
@@ -155,12 +155,12 @@ test('smart collection navigation follows appearance changes without decorating 
 
 test('preference management tabs and nested return follow the legacy parameter', () => {
   const {window, root, api} = setup('http://localhost/library/preferences/?profile_mode=music&page=2&ui=baseline#feedback');
-  const tab = element('A', {href: '/library/preferences/?profile_mode=h&page=2&ui=baseline#feedback'});
+  const tab = element('A', {href: '/library/preferences/?profile_mode=nsfw&page=2&ui=baseline#feedback'});
   root.links.push(tab);
   api.controller.apply('workbench');
   const target = new URL(tab.getAttribute('href'), window.location.href);
   assert.equal(target.searchParams.get('ui'), 'workbench');
-  assert.equal(target.searchParams.get('profile_mode'), 'h');
+  assert.equal(target.searchParams.get('profile_mode'), 'nsfw');
   assert.equal(target.searchParams.get('page'), '2');
   assert.equal(target.hash, '#feedback');
   const settings = new URL('/library/', window.location.href);

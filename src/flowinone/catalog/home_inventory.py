@@ -29,7 +29,7 @@ def readonly_database(path):
         database.engine.dispose()
 
 
-def inventory(database, *, mode='h', sources=('eagle',)):
+def inventory(database, *, mode='nsfw', sources=('eagle',)):
     catalog = CatalogService(database)
     query = CatalogQuery.create(mode=mode, sources=sources)
     membership, params = catalog.membership_query(query)

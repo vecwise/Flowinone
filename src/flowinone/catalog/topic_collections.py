@@ -61,7 +61,7 @@ def _family(title):
 
 
 def _entry(row):
-    return Collection(row.id, row.label, 'h', row.description, (), '', 'collection_h.svg')
+    return Collection(row.id, row.label, 'nsfw', row.description, (), '', 'collection_nsfw.svg')
 
 
 def _revision(conn):
@@ -71,7 +71,7 @@ def _revision(conn):
 
 
 def _matches(catalog, conn):
-    sql, params = catalog.membership_query(CatalogQuery.create(mode='h'))
+    sql, params = catalog.membership_query(CatalogQuery.create(mode='nsfw'))
     rows = {row.id: row for row in conn.execute(text(f"""WITH scoped AS MATERIALIZED ({sql})
         SELECT i.id,i.media_category,i.title,i.original_url,i.content_fingerprint
         FROM scoped s CROSS JOIN catalog_items i ON i.id=s.id

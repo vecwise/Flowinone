@@ -11,18 +11,18 @@ def mode_settings():
     service = ModeService(_database())
     error, rules = None, service.rules()
     library = BrowseTargetService(_database()).eagle_library()
-    library_mode = service.library_modes().get(library, 'h')
+    library_mode = service.library_modes().get(library, 'nsfw')
     folders = service.folders()
     if request.method == 'POST':
         rules = {mode: {kind: request.form.get(f'{mode}_{kind}', '').splitlines()
-                        for kind in ('tags', 'folders', 'domains')} for mode in ('h', 'music')}
+                        for kind in ('tags', 'folders', 'domains')} for mode in ('nsfw', 'music')}
         try:
             if request.form.get('action') == 'library':
                 service.set_library_mode(request.form.get('library_signature'), request.form.get('library_mode', ''))
             else:
-                if 'bookmark_h' in request.form:
+                if 'bookmark_nsfw' in request.form:
                     rules['music'] = service.rules()['music']
-                    folders = {k: request.form.get('bookmark_'+k, '').strip() for k in ('h','music')}
+                    folders = {k: request.form.get('bookmark_'+k, '').strip() for k in ('nsfw','music')}
                 service.save_rules(rules, folders)
         except ValueError as exc:
             error = str(exc)

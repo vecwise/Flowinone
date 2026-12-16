@@ -12,6 +12,7 @@ from sqlalchemy import text
 from .browse import CatalogService
 from .classification import own_fields, describe_many
 from .collections import Collection
+from .mode_compat import HASH_MODES
 from .modes import normalize_mode
 from .home_modes import HOME_MODES
 from .query import CatalogQuery, _json
@@ -23,7 +24,7 @@ _LOCK = RLock()
 MIN_WORKS = 3
 MIN_IMAGES = 12
 MAX_CANDIDATES = 80
-_NOISE = {'h','non-h','music','成人','adult','nsfw','18+','有碼','無碼','有码','无码','uncensored',
+_NOISE = {'h','non-h','general','music','成人','adult','nsfw','18+','有碼','無碼','有码','无码','uncensored',
           'censored','image','images','video','videos','jpg','jpeg','png','webp','gif','mp4','webm',
           '圖片','影片','圖集','收藏','全部','大量雜未整理','已上傳kurogi備份'}
 
@@ -44,8 +45,8 @@ class Candidate:
 
 def candidate(mode, label, kind, reason, rules, ids):
     rules = {**empty_rules(), **rules}
-    digest = sha256(json.dumps([mode,rules], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
-    cover = 'collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg'
+    digest = sha256(json.dumps([HASH_MODES.get(mode, mode), rules], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:24]
+    cover = 'collection_' + mode + '.svg'
     entry = Collection('auto-' + mode + '-' + digest, label[:80], mode, reason, (), '', cover, rules)
     return Candidate(entry, kind, reason, frozenset(ids))
 
@@ -90,7 +91,7 @@ class CollectionCandidateService:
             return values
 
     def get(self, key):
-        match = re.fullmatch(r'auto-(non-h|h|music)-[0-9a-f]{24}', key)
+        match = re.fullmatch(r'auto-(general|nsfw|music)-[0-9a-f]{24}', key)
         if not match:
             raise LookupError('這個主題目前無法使用。')
         entry = next((c.collection for c in self.list(match[1]) if c.collection.key == key), None)

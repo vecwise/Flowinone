@@ -44,7 +44,7 @@ def test_manual_album_cover_survives_sync_and_falls_back_after_member_removal(al
     cover = reading.for_origin('eagle', 'page-2')
     other = reading.for_origin('eagle', 'child-page')
     video = reading.for_origin('eagle', 'video')
-    detail = f'/albums/{book}/?source=eagle&mode=non-h'
+    detail = f'/albums/{book}/?source=eagle&mode=general'
     soup = BeautifulSoup(client.get(detail).data, 'html.parser')
     form = soup.select_one(f'[data-album-cover-form="{cover}"]')
     token = form.select_one('[name=csrf_token]')['value']
@@ -56,7 +56,7 @@ def test_manual_album_cover_survives_sync_and_falls_back_after_member_removal(al
 
     def assert_cover(page, manual=None, reference=None):
         item = catalog.get(book)
-        listed = BeautifulSoup(client.get('/navigator/?channel=album&source=eagle&mode=non-h').data,
+        listed = BeautifulSoup(client.get('/navigator/?channel=album&source=eagle&mode=general').data,
                                'html.parser').select_one(f'#item-{book} .gallery-card-media img')
         expected = reference or f'{DEFAULT_THUMBNAIL_ROUTE}?page={page}'
         assert item['thumbnail_ref'] == expected
@@ -232,7 +232,7 @@ def test_album_cover_menu_preserves_reading_position(albums, tmp_path, monkeypat
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    listing = f'http://127.0.0.1:{server.server_port}/navigator/?channel=album&source=eagle&mode=non-h&ui={ui}'
+    listing = f'http://127.0.0.1:{server.server_port}/navigator/?channel=album&source=eagle&mode=general&ui={ui}'
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome', headless=True)

@@ -1,6 +1,6 @@
 {% set managing = management is defined %}
 <nav class="app-nav{% if collection %} collection-nav{% endif %}" aria-label="主要導覽">
-  {% set home_mode_param = browse_mode if browse_mode != 'non-h' else none %}
+  {% set home_mode_param = browse_mode if browse_mode != 'general' else none %}
   <button class="shell-icon" type="button" id="sidebar-toggle" aria-controls="app-sidebar" aria-expanded="false" aria-label="切換側欄" title="切換側欄 (⌘ / Ctrl + B)">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
   </button>

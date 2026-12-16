@@ -731,7 +731,7 @@ class CatalogService(BrowseHistoryMixin):
         if query.sort == 'personalized':
             from dataclasses import replace
             from .preferences import load_profile
-            query = replace(query, mode=query.mode or 'non-h')
+            query = replace(query, mode=query.mode or 'general')
             with self.database.engine.connect() as conn:
                 profile = load_profile(conn, query.mode)
         if candidate_ids is not None and not candidate_ids:
@@ -902,7 +902,7 @@ class CatalogService(BrowseHistoryMixin):
         if query.sort == 'personalized':
             from .preferences import load_profile
             with self.database.engine.connect() as conn:
-                profile = load_profile(conn, query.mode or 'non-h')
+                profile = load_profile(conn, query.mode or 'general')
         order, direction, secondary, id_direction = self._ordering(query, rank, params, profile, eagle_allowed)
         secondary_order = f', ({secondary}) {direction}' if secondary else ''
         sql = f"""{prefix} SELECT i.id, i.item_type, i.media_category, {match_select} i.title FROM catalog_items i {' '.join(joins)}

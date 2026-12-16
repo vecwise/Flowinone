@@ -1,4 +1,4 @@
-"""Persist H/non-H classification and support legacy Music folder queries."""
+"""Persist NSFW/General classification and support legacy Music folder queries."""
 from copy import deepcopy
 from functools import lru_cache
 import json
@@ -9,18 +9,19 @@ from flask import g, has_request_context
 from sqlalchemy import text
 
 from src.flowinone.identifiers import utc_now_text
+from .mode_compat import LEGACY_MODES, HASH_MODES
 
-MODES = (('non-h', 'non-H'), ('h', 'H'), ('music', 'music'))
+MODES = (('general', 'General'), ('nsfw', 'NSFW'), ('music', 'music'))
 MODE_LABELS = dict(MODES)
 RULES_COMPONENT = 'browse_mode_rules'
 DEFAULT_RULES = {
-    'h': {'tags': ['h', 'mode:h', 'nsfw', 'adult', '成人', '18+', '有碼', '無碼', '有码', '无码', 'uncensored', 'censored'],
+    'nsfw': {'tags': ['h', 'mode:h', 'mode:nsfw', 'nsfw', 'adult', '成人', '18+', '有碼', '無碼', '有码', '无码', 'uncensored', 'censored'],
           'folders': ['h', 'nsfw', 'adult', '成人', '18+'], 'domains': []},
     'music': {'tags': ['music', 'mode:music', '音樂', '音乐'],
               'folders': ['music', '音樂', '音乐'], 'domains': ['music.youtube.com', 'open.spotify.com', 'music.apple.com', 'soundcloud.com', 'bandcamp.com']},
 }
-DEFAULT_EAGLE_POLICY = 'h'
-DEFAULT_FOLDERS = {'h': 'hin', 'music': 'music'}
+DEFAULT_EAGLE_POLICY = 'nsfw'
+DEFAULT_FOLDERS = {'nsfw': 'hin', 'music': 'music'}
 
 
 def folder_pattern(name):
@@ -51,7 +52,7 @@ def mode_hostname(value):
 def normalize_mode(value):
     value = str(value or '').strip().lower()
     if value not in MODE_LABELS:
-        raise ValueError('請選擇 music、H 或 non-H。')
+        raise ValueError('請選擇 music、NSFW 或 General。')
     return value
 
 
@@ -71,11 +72,14 @@ class ModeService:
     def _load_rules(cls, conn):
         raw = conn.execute(text('SELECT metadata_json FROM runtime_state WHERE component=:key'),
                            {'key': RULES_COMPONENT}).scalar()
-        return cls.validate_rules(json.loads(raw)) if raw else deepcopy(DEFAULT_RULES)
+        rules = json.loads(raw) if raw else deepcopy(DEFAULT_RULES)
+        if 'h' in rules:
+            rules['nsfw'] = rules.pop('h')
+        return cls.validate_rules(rules)
 
     @staticmethod
     def validate_rules(rules):
-        if not isinstance(rules, dict) or set(rules) != {'h', 'music'}:
+        if not isinstance(rules, dict) or set(rules) != {'nsfw', 'music'}:
             raise ValueError('模式規則格式不正確。')
         cleaned = {}
         for mode, group in rules.items():
@@ -96,7 +100,10 @@ class ModeService:
     @staticmethod
     def _folders(conn):
         raw = conn.exec_driver_sql("SELECT metadata_json FROM runtime_state WHERE component='navigator_folders'").scalar()
-        return json.loads(raw) if raw else DEFAULT_FOLDERS.copy()
+        folders = json.loads(raw) if raw else DEFAULT_FOLDERS.copy()
+        if 'h' in folders:
+            folders['nsfw'] = folders.pop('h')
+        return folders
 
     def folders(self):
         with self.database.engine.connect() as conn:
@@ -127,7 +134,7 @@ class ModeService:
         if not re.fullmatch('[a-z_]+', alias):
             raise ValueError('Invalid SQL alias')
         if mode == 'music':
-            return (f"({alias}.browse_mode='non-h' AND {bookmark_membership(alias)})",
+            return (f"({alias}.browse_mode='general' AND {bookmark_membership(alias)})",
                     {'bookmark_group': folder_pattern(self.folders()['music'])})
         return f'{alias}.browse_mode=:stored_browse_mode', {'stored_browse_mode': normalize_mode(mode)}
 
@@ -135,7 +142,7 @@ class ModeService:
         with self.database.engine.connect() as conn:
             value = conn.execute(text('SELECT browse_mode FROM catalog_items WHERE id=:id'),
                                  {'id': item_id}).scalar()
-        return MODE_LABELS.get(value, 'non-H')
+        return MODE_LABELS.get(value, 'General')
 
     def library_modes(self):
         with self.database.engine.connect() as conn:
@@ -167,6 +174,11 @@ class ModeService:
         if not backfill and not conn.exec_driver_sql('SELECT 1 FROM catalog_browse_mode_dirty LIMIT 1').scalar():
             return False
         expression, params = cls.expression(conn)
+        # Migrations 0030, 0045 and 0046 call this code before 0047 changes the CHECK.
+        if conn.exec_driver_sql("SELECT dflt_value FROM pragma_table_info('catalog_items') "
+                                "WHERE name='browse_mode'").scalar() == "'non-h'":
+            params.update(general_mode='non-h', nsfw_mode='h')
+            params['eagle_policy'] = HASH_MODES.get(params['eagle_policy'])
         scope = '' if backfill else 'WHERE i.id IN (SELECT item_id FROM catalog_browse_mode_dirty)'
         conn.execute(text(f'''WITH resolved AS MATERIALIZED (
             SELECT i.id, ({expression}) AS mode FROM catalog_items i {scope}
@@ -183,47 +195,51 @@ class ModeService:
         from src.flowinone.bookmarks.auto_tags import AUTO_TAG_SOURCE
 
         alias = 'i'
-        rules, params = cls._load_rules(conn), {'bookmark_h_folder': folder_pattern(cls._folders(conn)['h'])}
+        rules = cls._load_rules(conn)
+        params = {'general_mode': 'general', 'nsfw_mode': 'nsfw',
+                  'bookmark_nsfw_folder': folder_pattern(cls._folders(conn)['nsfw'])}
         folders = cls.eagle_folders(conn)
-        group = rules['h']
-        params['mode_h_tags'] = json.dumps(group['tags'], ensure_ascii=False)
-        params['mode_h_domains'] = json.dumps(group['domains'])
-        params['mode_h_folder'] = (r'(?i)(?:^|[/\\])\s*(?:' + '|'.join(re.escape(v) for v in group['folders'])
+        group = rules['nsfw']
+        params['mode_nsfw_tags'] = json.dumps(group['tags'], ensure_ascii=False)
+        params['mode_nsfw_domains'] = json.dumps(group['domains'])
+        params['mode_nsfw_folder'] = (r'(?i)(?:^|[/\\])\s*(?:' + '|'.join(re.escape(v) for v in group['folders'])
                                    + r')\s*(?:[/\\]|$)') if group['folders'] else r'(?!)'
-        h_tags = f"""EXISTS(SELECT 1 FROM catalog_item_tags mt JOIN catalog_tags mtag ON mtag.id=mt.tag_id
+        nsfw_tags = f"""EXISTS(SELECT 1 FROM catalog_item_tags mt JOIN catalog_tags mtag ON mtag.id=mt.tag_id
             WHERE mt.catalog_item_id=i.id AND mt.source!='{AUTO_TAG_SOURCE}'
-            AND mtag.normalized_name IN (SELECT value FROM json_each(:mode_h_tags)))"""
-        params['mode_h_eagle_folders'] = json.dumps(cls.eagle_folder_ids(folders, rules['h']['folders']))
-        h_origins = f'''EXISTS(SELECT 1 FROM catalog_origins mo WHERE mo.catalog_item_id={alias}.id AND mo.stale=0 AND (
+            AND mtag.normalized_name IN (SELECT value FROM json_each(:mode_nsfw_tags)))"""
+        params['mode_nsfw_eagle_folders'] = json.dumps(cls.eagle_folder_ids(folders, rules['nsfw']['folders']))
+        nsfw_origins = f'''EXISTS(SELECT 1 FROM catalog_origins mo WHERE mo.catalog_item_id={alias}.id AND mo.stale=0 AND (
                 (COALESCE(mo.source_path,'') || '/' || CASE WHEN json_valid(mo.metadata_json)
-                    THEN COALESCE(json_extract(mo.metadata_json,'$.folder_path'),'') ELSE '' END) REGEXP :mode_h_folder
-                OR flowinone_mode_hostname(mo.original_url) IN (SELECT value FROM json_each(:mode_h_domains))
+                    THEN COALESCE(json_extract(mo.metadata_json,'$.folder_path'),'') ELSE '' END) REGEXP :mode_nsfw_folder
+                OR flowinone_mode_hostname(mo.original_url) IN (SELECT value FROM json_each(:mode_nsfw_domains))
                 OR (mo.source_kind='eagle' AND json_valid(mo.metadata_json) AND (
-                    json_extract(mo.metadata_json,'$.folder_id') IN (SELECT value FROM json_each(:mode_h_eagle_folders))
+                    json_extract(mo.metadata_json,'$.folder_id') IN (SELECT value FROM json_each(:mode_nsfw_eagle_folders))
                     OR EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(mo.metadata_json,'$.folders')='array'
                         THEN json_extract(mo.metadata_json,'$.folders') ELSE '[]' END) mf
                         WHERE CASE WHEN mf.type='text' THEN mf.value ELSE COALESCE(json_extract(mf.value,'$.id'),json_extract(mf.value,'$.folderId'),json_extract(mf.value,'$.folder_id')) END
-                        IN (SELECT value FROM json_each(:mode_h_eagle_folders)))
+                        IN (SELECT value FROM json_each(:mode_nsfw_eagle_folders)))
                 ))
             ))'''
         explicit = f'''(SELECT lower(json_extract(mv.values_json,'$[0]')) FROM catalog_field_values mv
             WHERE mv.catalog_item_id={alias}.id AND mv.field_key='browse_mode' AND mv.source!='user'
-            AND lower(json_extract(mv.values_json,'$[0]')) IN ('h','non-h')
-            ORDER BY lower(json_extract(mv.values_json,'$[0]')) LIMIT 1)'''
-        source_mode = f'''(SELECT lower(json_extract(ms.metadata_json,'$.browse_mode')) FROM catalog_origins ms
+            AND lower(json_extract(mv.values_json,'$[0]')) IN (:nsfw_mode,:general_mode)
+            ORDER BY lower(json_extract(mv.values_json,'$[0]'))=:nsfw_mode DESC LIMIT 1)'''
+        source_mode = f'''(SELECT CASE lower(json_extract(ms.metadata_json,'$.browse_mode'))
+                WHEN 'h' THEN :nsfw_mode WHEN 'non-h' THEN :general_mode
+                ELSE lower(json_extract(ms.metadata_json,'$.browse_mode')) END FROM catalog_origins ms
             WHERE ms.catalog_item_id={alias}.id AND ms.stale=0 AND json_valid(ms.metadata_json)
-            AND lower(json_extract(ms.metadata_json,'$.browse_mode')) IN ('h','non-h')
-            ORDER BY lower(json_extract(ms.metadata_json,'$.browse_mode')) LIMIT 1)'''
+            AND lower(json_extract(ms.metadata_json,'$.browse_mode')) IN (:nsfw_mode,:general_mode,'h','non-h')
+            ORDER BY lower(json_extract(ms.metadata_json,'$.browse_mode')) IN (:nsfw_mode,'h') DESC LIMIT 1)'''
         inherited = f'''(SELECT lower(json_extract(av.values_json,'$[0]')) FROM catalog_album_members am
             JOIN catalog_items ap ON ap.id=am.album_id JOIN catalog_field_values av ON av.catalog_item_id=am.album_id
             WHERE am.member_id={alias}.id AND ap.is_deleted=0 AND av.field_key='browse_mode'
-            AND lower(json_extract(av.values_json,'$[0]')) IN ('h','non-h')
+            AND lower(json_extract(av.values_json,'$[0]')) IN (:nsfw_mode,:general_mode)
             AND (av.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values au
                 WHERE au.catalog_item_id=am.album_id AND au.field_key='browse_mode' AND au.source='user'))
-            ORDER BY lower(json_extract(av.values_json,'$[0]')) LIMIT 1)'''
-        manual = f'''(SELECT COALESCE(lower(json_extract(mu.values_json,'$[0]')),'non-h') FROM catalog_field_values mu
+            ORDER BY lower(json_extract(av.values_json,'$[0]'))=:nsfw_mode DESC LIMIT 1)'''
+        manual = f'''(SELECT COALESCE(lower(json_extract(mu.values_json,'$[0]')),:general_mode) FROM catalog_field_values mu
             WHERE mu.catalog_item_id={alias}.id AND mu.field_key='browse_mode' AND mu.source='user'
-            AND COALESCE(lower(json_extract(mu.values_json,'$[0]')),'non-h') IN ('h','non-h'))'''
+            AND COALESCE(lower(json_extract(mu.values_json,'$[0]')),:general_mode) IN (:nsfw_mode,:general_mode))'''
         adult_field = f'''EXISTS(SELECT 1 FROM catalog_field_values mc WHERE mc.catalog_item_id={alias}.id
             AND mc.field_key='censorship' AND (mc.source='user' OR NOT EXISTS(SELECT 1 FROM catalog_field_values cu
                 WHERE cu.catalog_item_id={alias}.id AND cu.field_key='censorship' AND cu.source='user'))
@@ -234,15 +250,16 @@ class ModeService:
         )""").scalar()
         raw = conn.exec_driver_sql("SELECT metadata_json FROM runtime_state WHERE component='browse_mode_libraries'").scalar()
         policy = json.loads(raw or '{}').get(signature, DEFAULT_EAGLE_POLICY)
-        params['eagle_policy'] = policy if policy in ('h', 'non-h') else None
+        policy = LEGACY_MODES.get(policy, policy)
+        params['eagle_policy'] = policy if policy in ('nsfw', 'general') else None
         eagle = """CASE WHEN EXISTS(SELECT 1 FROM catalog_origins eo WHERE eo.catalog_item_id=i.id
             AND eo.source_kind='eagle' AND eo.stale=0) THEN :eagle_policy END"""
         bookmarks = """(SELECT CASE MAX(CASE WHEN
             (CASE WHEN json_valid(bo.metadata_json) THEN json_extract(bo.metadata_json,'$.folder_path') END)
-            REGEXP :bookmark_h_folder THEN 1 ELSE 0 END) WHEN 1 THEN 'h' WHEN 0 THEN 'non-h' END
+            REGEXP :bookmark_nsfw_folder THEN 1 ELSE 0 END) WHEN 1 THEN :nsfw_mode WHEN 0 THEN :general_mode END
             FROM catalog_origins bo WHERE bo.catalog_item_id=i.id AND bo.source_kind='bookmarks' AND bo.stale=0)"""
         return f"""COALESCE({bookmarks},{eagle},{manual},{explicit},{source_mode},{inherited},
-            CASE WHEN {h_tags} OR {h_origins} OR {adult_field} THEN 'h' ELSE 'non-h' END)""", params
+            CASE WHEN {nsfw_tags} OR {nsfw_origins} OR {adult_field} THEN :nsfw_mode ELSE :general_mode END)""", params
 
     @staticmethod
     def eagle_folders(conn):
@@ -279,16 +296,17 @@ class ModeService:
     def record_mode(self, record, source=None):
         """Classify unindexed source records with the same conservative rules."""
         if source == 'bookmarks':
-            return 'h' if self.in_folder(record, 'h') else 'non-h'
+            return 'nsfw' if self.in_folder(record, 'nsfw') else 'general'
         if source == 'eagle':
             from .targets import BrowseTargetService
             if not hasattr(self, '_policy'):
                 self._policy = self.library_modes().get(BrowseTargetService(self.database).eagle_library(), DEFAULT_EAGLE_POLICY)
-            if self._policy in ('h', 'non-h'):
+            if self._policy in ('nsfw', 'general'):
                 return self._policy
-        raw_mode = record.get('browse_mode')
-        if str(raw_mode or '').lower() in ('h', 'non-h'):
-            return str(raw_mode).lower()
+        raw_mode = str(record.get('browse_mode') or '').lower()
+        raw_mode = LEGACY_MODES.get(raw_mode, raw_mode)
+        if raw_mode in ('nsfw', 'general'):
+            return raw_mode
         tags = record.get('tags') or record.get('tag_names') or []
         if isinstance(tags, str):
             tags = [tags]
@@ -299,10 +317,10 @@ class ModeService:
             path += '/' + str(record.get('name') or record.get('title') or '')
         parts = {part.strip().casefold() for part in re.split(r'[/\\]', path) if part.strip()}
         hostname = mode_hostname(record.get('original_url') or record.get('url'))
-        group = self.rules()['h']
+        group = self.rules()['nsfw']
         if tags.intersection(group['tags']) or parts.intersection(group['folders']) or hostname in group['domains']:
-            return 'h'
-        return 'non-h'
+            return 'nsfw'
+        return 'general'
 
     def filter_records(self, records, source, mode):
         """Mode guard for source-owned details and recommendation records."""

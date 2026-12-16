@@ -110,7 +110,7 @@ test('album member previews retain the reading target in both requests', async (
   const target = 'eagle_folder:library:book';
   const {link, requests, parts, window} = harness(
     {item_type: 'image', browse_targets: [{kind: 'tag', label: 'design', url: '/navigator/?target=tag:design'}]},
-    {}, {channel: 'album', album_reading: true, target, media: ''}, '/navigator/?channel=album&mode=h&source=eagle');
+    {}, {channel: 'album', album_reading: true, target, media: ''}, '/navigator/?channel=album&mode=nsfw&source=eagle');
   window.location.href = 'http://localhost/albums/book/?q=old&tags=old&album_reading=1&target=eagle_folder:library:book';
   link.click({button: 0, preventDefault() {}});
   await flush();
@@ -122,7 +122,7 @@ test('album member previews retain the reading target in both requests', async (
   }
   const tag = new URL(parts.tags.children[0].href, window.location.href);
   assert.equal(tag.pathname, '/navigator/');
-  assert.deepEqual(Object.fromEntries(tag.searchParams), {channel: 'album', mode: 'h', source: 'eagle', tags: 'design'});
+  assert.deepEqual(Object.fromEntries(tag.searchParams), {channel: 'album', mode: 'nsfw', source: 'eagle', tags: 'design'});
 });
 
 test('related cards use the same server reason as standalone details', async () => {

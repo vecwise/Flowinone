@@ -182,9 +182,9 @@ def test_detail_recommendations_keep_every_classification_filter(readers, rebuil
     from src.flowinone.catalog.classification import ClassificationService
     client, db, anchor, resource, ids, filters = readers
     classification = ClassificationService(db)
-    classification.update(ids['local-match'], {'browse_mode': ['non-H'], 'country': ['日本'], 'censorship': ['無碼']})
-    classification.update(ids['eagle-match'], {'browse_mode': ['non-H'], 'country': ['日本'], 'censorship': ['有碼']})
-    classification.update(ids['resource-match'], {'browse_mode': ['non-H'], 'country': ['美國'], 'censorship': ['無碼']})
+    classification.update(ids['local-match'], {'browse_mode': ['General'], 'country': ['日本'], 'censorship': ['無碼']})
+    classification.update(ids['eagle-match'], {'browse_mode': ['General'], 'country': ['日本'], 'censorship': ['有碼']})
+    classification.update(ids['resource-match'], {'browse_mode': ['General'], 'country': ['美國'], 'censorship': ['無碼']})
     if rebuilt:
         DiscoveryService(db).rebuild_item_relations()
     selected = filters + [('attribute', 'country=日本'), ('attribute', 'censorship=無碼')]

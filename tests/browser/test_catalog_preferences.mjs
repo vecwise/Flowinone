@@ -56,7 +56,7 @@ test('explicit feedback uses the rendered mode and source scope; reapply resets 
 });
 
 test('clicking the selected feedback clears it; switching does not accumulate duplicate votes', async () => {
-  const h = harness({mode: 'h', value: 'like'});
+  const h = harness({mode: 'nsfw', value: 'like'});
   await h.click(h.like);
   assert.equal(JSON.parse(h.requests[0].options.body).value, 'none');
   assert.equal(h.group.dataset.preferenceCurrent, 'none');

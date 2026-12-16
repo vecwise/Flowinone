@@ -36,7 +36,7 @@ function scoped(url) {
 for (const a of shadow.querySelectorAll('a[href^="/"]')) a.href = scoped(a.getAttribute('href'));
 const routes = [
   root.querySelector('.home-directory-link').getAttribute('href'),
-  ...['video', 'album'].map((channel) => scoped('/navigator/?channel=' + channel + '&mode=h')),
+  ...['video', 'album'].map((channel) => scoped('/navigator/?channel=' + channel + '&mode=nsfw')),
 ];
 const paths = {
   theme: 'M21 12A9 9 0 1 1 3 12a9 9 0 1 1 18 0 M12 3v18',
@@ -285,7 +285,7 @@ $('#theme').onclick = () => {
 search.oninput = () => {
   if (lists.length) refresh();
 };
-const preference = 'flowinone:home-layout:h';
+const preference = 'flowinone:home-layout:nsfw';
 design.onchange = () => {
   try {
     localStorage.setItem(preference, mode());
@@ -299,7 +299,7 @@ function selectLayout() {
   design.value = location.hash.slice(1);
   if (!mode()) {
     try {
-      design.value = localStorage.getItem(preference);
+      design.value = localStorage.getItem(preference) ?? localStorage.getItem('flowinone:home-layout:h');
     } catch {}
   }
   if (!mode()) design.value = 'native';

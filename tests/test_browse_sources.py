@@ -236,7 +236,7 @@ def test_home_source_selection_carries_into_search_and_directory(collection):
     assert soup.select_one('.home-search [name=source]')['value'] == 'bookmarks'
     assert checked(page(client, soup.select_one('.home-directory-link')['href'])) == {'bookmarks'}
     csrf = soup.select_one('#browse-mode-form [name=csrf_token]')['value']
-    switched = client.post('/browse-mode/', data={'csrf_token': csrf, 'mode': 'h', 'return_to': response.location})
+    switched = client.post('/browse-mode/', data={'csrf_token': csrf, 'mode': 'nsfw', 'return_to': response.location})
     assert parse_qs(urlsplit(switched.location).query)['source'] == ['bookmarks']
     assert len(checked(page(client, '/home/'))) == 4
 

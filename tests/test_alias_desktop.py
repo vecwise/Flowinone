@@ -22,7 +22,7 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
                 (item_id,kind,position,duration,completed,context_json,observed_at,updated_at)
                 VALUES(:id,:kind,10,100,0,:context,:observed,:now)'''),
                 {'id':ids[f'eagle-{index}'],'kind':'album' if index<3 else 'video',
-                 'context':json.dumps(CatalogQuery.create(mode='h',sources=['eagle']).public_dict()),
+                 'context':json.dumps(CatalogQuery.create(mode='nsfw',sources=['eagle']).public_dict()),
                  'observed':int(time.time()*1000),'now':utc_now_text()})
     server=make_server('127.0.0.1',0,app,threaded=True)
     thread=Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -35,7 +35,7 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
             context=browser.new_context(viewport={'width':width,'height':900})
             page=context.new_page();errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))
-            page.goto(base+'/library/classification/?mode=h&source=eagle&ui='+ui,wait_until='networkidle')
+            page.goto(base+'/library/classification/?mode=nsfw&source=eagle&ui='+ui,wait_until='networkidle')
             form=page.locator('[data-alias-form]')
             form.locator('[name=alias_name]').fill('studio');form.locator('[name=canonical_name]').fill('nature')
             with page.expect_navigation(wait_until='networkidle'):
@@ -60,9 +60,9 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
                 form.get_by_role('button',name='儲存名稱對應',exact=True).click()
             expect(page.locator('[role=alert]')).to_contain_text('已有不同對應')
             assert page.locator('[name=canonical_name]').input_value()=='Another'
-            page.goto(base+'/home/h/?q=Artist%20A&ui='+ui,wait_until='networkidle')
+            page.goto(base+'/home/nsfw/?q=Artist%20A&ui='+ui,wait_until='networkidle')
             assert page.locator('[data-collection]').filter(has_text='Painter').count()==1
-            assert page.locator('#browse-mode').input_value()=='h'
+            assert page.locator('#browse-mode').input_value()=='nsfw'
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if review:page.screenshot(path=str(review/f'aliases-home-{ui}-{width}.png'),full_page=True)
             # Populate distinct, overlapping subjects as a synthetic discovery library.
@@ -71,7 +71,7 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
             for index in range(6):
                 ClassificationService(db).update(ids[f'eagle-{index}'],{
                     'topics':[name for name,members in groups.items() if index in members]})
-            page.goto(base+'/home/h/?ui='+ui,wait_until='networkidle')
+            page.goto(base+'/home/nsfw/?ui='+ui,wait_until='networkidle')
             continuing = page.locator('[aria-labelledby=home-reading] a')
             assert continuing.count() == 6
             expect(continuing.first.locator('strong')).to_have_css('font-weight', '400')
@@ -81,7 +81,7 @@ def test_alias_organization_preserves_scope_and_supports_undo(discovery_library,
             assert page.locator('#home-featured').is_visible()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if review:page.screenshot(path=str(review/f'continuation-home-{ui}-{width}.png'),full_page=True)
-            page.goto(base+'/library/classification/?mode=h&source=eagle&ui='+ui,wait_until='networkidle')
+            page.goto(base+'/library/classification/?mode=nsfw&source=eagle&ui='+ui,wait_until='networkidle')
             with page.expect_navigation(wait_until='networkidle'):
                 page.get_by_role('button',name='移除 Artist A 的名稱對應',exact=True).click()
             assert page.get_by_role('button',name='移除 Artist A 的名稱對應',exact=True).count()==0

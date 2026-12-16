@@ -49,7 +49,7 @@
   "phrases": {
     "sampleartist": "sampleartist"
   },
-  "h_only": [
+  "nsfw_only": [
     "sampleartist"
   ],
   "topics": {

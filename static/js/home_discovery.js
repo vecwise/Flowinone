@@ -15,7 +15,7 @@
   if (root) {
     const scope = root.dataset.homeScope;
     const params = new URLSearchParams(location.search);
-    if (scope.startsWith("h:") && !location.pathname.endsWith("/collections/") &&
+    if (scope.startsWith("nsfw:") && !location.pathname.endsWith("/collections/") &&
         !params.get("q")?.trim() && !params.get("kind")) {
       import("./home_layout.js").catch(() => document.getElementById("home-layout")?.remove());
     }

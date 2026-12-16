@@ -55,7 +55,7 @@ def library(tmp_path, monkeypatch, automatic_eagle):
                         detail_uri=url, metadata={'folder_path': 'hin' if status == 'wrong-mode' else 'Work / Live'})
         catalog = CatalogService(db)
         catalog.record_event(ids[f'{source}-hidden'], 'hide')
-        ClassificationService(db).update(ids[f'{source}-wrong-mode'], {'browse_mode': ['H']})
+        ClassificationService(db).update(ids[f'{source}-wrong-mode'], {'browse_mode': ['NSFW']})
         with db.write_transaction() as conn:
             conn.execute(text('UPDATE catalog_origins SET stale=1 WHERE catalog_item_id=:id'), {'id': ids[f'{source}-stale']})
             conn.execute(text('UPDATE catalog_items SET is_deleted=1 WHERE id=:id'), {'id': ids[f'{source}-deleted']})
@@ -111,7 +111,7 @@ def test_live_pages_use_catalog_visibility_and_keep_source_links(library, source
         assert not page.select('#browse-mode-form, #media-browse-scope')
     assert [card.h3.text for card in content] == expected
     # Only indexed candidates use Catalog policy; fresh source items remain available.
-    catalog_ids = CatalogService(db).matching_ids(CatalogQuery.create(sources=[source], mode='non-h'),
+    catalog_ids = CatalogService(db).matching_ids(CatalogQuery.create(sources=[source], mode='general'),
         [value for key, value in ids.items() if key.startswith(source + '-')])
     assert catalog_ids == {ids[source + '-active']} | ({ids[source + '-archived']} if source != 'bookmarks' else set())
     assert all('Live description' in card.text for card in content)
@@ -121,14 +121,14 @@ def test_live_pages_use_catalog_visibility_and_keep_source_links(library, source
         link = card.h3.a['href']
         assert urlsplit(link).path == urlsplit(live_url).path
         if source == 'eagle':
-            assert parse_qs(urlsplit(link).query)['mode'] == ['h' if title == 'Live wrong-mode' else 'non-h']
+            assert parse_qs(urlsplit(link).query)['mode'] == ['nsfw' if title == 'Live wrong-mode' else 'general']
         if source in {'local', 'eagle'}:
             assert parse_qs(urlsplit(link).query)['return_to'] == [path]
         else:
             assert link == live_url and card.h3.a['target'] == '_blank'
     if '/EAGLE_folder/' in path:
         assert page.select_one('a[href="/EAGLE_folder/child/"]')
-        assert page.select_one('[data-card-type="folder"] img')['src'] == '/static/collection_non_h.svg'
+        assert page.select_one('[data-card-type="folder"] img')['src'] == '/static/collection_general.svg'
     if source == 'bookmarks' and '/chrome/' in path:
         assert calls[-1] == ('bookmarks', ('bookmark_bar', 'focus-work'), {})
     if '/EAGLE_tag/' in path:
@@ -154,9 +154,9 @@ def test_source_exclusion_and_empty_page_keep_safe_paging(library):
 def test_local_root_binding_and_alias_do_not_bypass_hidden_state(library, monkeypatch):
     _, db, _, ids, _ = library
     record = {'name': 'Internal fresh', 'media_type': 'image', 'url': '/image/live/hidden.png?src=internal'}
-    assert filter_source_records(db, [record], 'local', 'non-h') == [record]
+    assert filter_source_records(db, [record], 'local', 'general') == [record]
     monkeypatch.setattr(config, 'DB_route_internal', config.DB_route_external)
-    assert filter_source_records(db, [record], 'local', 'non-h') == []
+    assert filter_source_records(db, [record], 'local', 'general') == []
 
 
 def test_large_source_batch_is_bounded_and_never_truncated(library, monkeypatch):
@@ -174,7 +174,7 @@ def test_large_source_batch_is_bounded_and_never_truncated(library, monkeypatch)
         calls.append((len(kwargs['candidate_ids']), kwargs['include_facets']))
         return original(self, query, **kwargs)
     monkeypatch.setattr(CatalogService, 'list', observed)
-    assert filter_source_records(db, records, 'eagle', 'non-h') == records
+    assert filter_source_records(db, records, 'eagle', 'general') == records
     assert calls == [(100, False), (100, False), (5, False)]
 
 
@@ -199,8 +199,8 @@ def test_desktop_live_source_filter_view_and_paging_keep_old_urls(library, width
             page.goto(f'http://127.0.0.1:{server.server_port}' + path, wait_until='networkidle')
             assert page.locator('.gallery-card').count() == 4
             assert page.locator('#browse-mode-form').count() == 0
-            h_link = page.locator('.gallery-card h3 a', has_text='Live wrong-mode').get_attribute('href')
-            assert parse_qs(urlsplit(h_link).query)['mode'] == ['h']
+            nsfw_link = page.locator('.gallery-card h3 a', has_text='Live wrong-mode').get_attribute('href')
+            assert parse_qs(urlsplit(nsfw_link).query)['mode'] == ['nsfw']
             assert page.locator('.gallery-card', has_text='Live hidden').count() == 0
             page.locator('[data-browse-filter]').fill('fresh')
             assert page.locator('.gallery-card:visible').count() == 1
@@ -242,10 +242,10 @@ def test_navigation_and_mode_only_guards_keep_their_source_policies(library):
     _, db, batches, ids, _ = library
     directory = {'id': 'eagle-hidden', 'name': 'Indexed folder', 'media_type': 'folder',
                  'url': '/EAGLE_folder/eagle-hidden/', 'thumbnail_route': '/private-cover.jpg'}
-    navigable = filter_source_records(db, [directory], 'eagle', 'non-h')
+    navigable = filter_source_records(db, [directory], 'eagle', 'general')
     assert len(navigable) == 1 and navigable[0]['url'] == directory['url']
-    assert navigable[0]['thumbnail_route'] == '/static/collection_non_h.svg'
+    assert navigable[0]['thumbnail_route'] == '/static/collection_general.svg'
     assert directory['thumbnail_route'] == '/private-cover.jpg'  # Leave source-owned records intact.
     hidden = batches['eagle'][1]
-    assert filter_source_records(db, [hidden], 'eagle', 'non-h') == []
-    assert ModeService(db).filter_records([hidden], 'eagle', 'non-h') == [hidden]
+    assert filter_source_records(db, [hidden], 'eagle', 'general') == []
+    assert ModeService(db).filter_records([hidden], 'eagle', 'general') == [hidden]

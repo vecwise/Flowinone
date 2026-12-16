@@ -28,7 +28,7 @@ class HomePreferenceService:
         rules=SmartCollectionService.validate_rules(json.loads(row['rules_json']))
         mode=normalize_mode(row['mode'])
         return Collection(key,row['label'],mode,row['description'],(),'',
-                          'collection_'+('non_h' if mode=='non-h' else mode)+'.svg',rules)
+                          'collection_'+mode+'.svg',rules)
 
     def _row(self,collection,conn):
         row=conn.execute(text('SELECT * FROM collection_home_preferences WHERE entry_key=:key OR saved_collection_key=:key'),

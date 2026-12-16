@@ -26,7 +26,7 @@ def feedback_library(tmp_path, monkeypatch):
     db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
     ids = {}
     with db.write_transaction() as conn:
-        for mode in ['music', 'h', 'non-h']:
+        for mode in ['music', 'nsfw', 'general']:
             for number in range(2):
                 key = f'{mode}-{number}'
                 ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key,
@@ -64,7 +64,7 @@ def profile(db, mode):
 def test_history_is_separate_from_browse_mode_and_sources(feedback_library):
     app, db, ids = feedback_library
     client = app.test_client()
-    client.set_cookie('flowinone_browse_mode', 'non-h')
+    client.set_cookie('flowinone_browse_mode', 'general')
     page = parsed(client, 'music', ui='workbench', source='resources')
     assert page.select_one('a.app-settings[aria-current=page]')['aria-label'] == '設定與管理'
     assert page.select_one('.mode-tabs [aria-current=page]').get_text() == '偏好管理'
@@ -74,7 +74,7 @@ def test_history_is_separate_from_browse_mode_and_sources(feedback_library):
     assert len(page.select('.preference-mode-tabs a')) == 3
     assert all('ui=workbench' in link['href'] for link in page.select('.preference-mode-tabs a'))
     assert 'UTC+8' in page.get_text()
-    assert profile(db, 'non-h').count == 2
+    assert profile(db, 'general').count == 2
 
 
 @pytest.mark.parametrize('state', ['hidden', 'moved', 'removed', 'stale'])
@@ -101,11 +101,11 @@ def test_cancel_reaches_feedback_no_longer_visible_in_browse(feedback_library, s
     response = client.post('/library/preferences/?profile_mode=music', data=form_data(page, 'cancel', item))
     assert response.status_code == 303
     assert PreferenceService(db).feedback_page('music')['total'] == 1
-    assert profile(db, 'h').count == 2
+    assert profile(db, 'nsfw').count == 2
     assert parsed(client).select_one(f'[data-feedback-item="{item}"]') is None
 
 
-@pytest.mark.parametrize('mode', ['music', 'h', 'non-h'])
+@pytest.mark.parametrize('mode', ['music', 'nsfw', 'general'])
 def test_reset_clears_only_selected_mode_and_preserves_collection_state(feedback_library, mode):
     app, db, ids = feedback_library
     item = ids[mode + '-0']
@@ -113,7 +113,7 @@ def test_reset_clears_only_selected_mode_and_preserves_collection_state(feedback
     catalog.record_event(item, 'favorite')
     catalog.record_event(item, 'open')
     service = PreferenceService(db)
-    other = {key: profile(db, key).revision for key in ['music', 'h', 'non-h'] if key != mode}
+    other = {key: profile(db, key).revision for key in ['music', 'nsfw', 'general'] if key != mode}
     sources = ['bookmarks' if mode == 'music' else 'local']
     old_page = catalog.list(CatalogQuery.create(mode=mode, sources=sources, sort='personalized', limit=1))
     client = app.test_client()
@@ -157,12 +157,12 @@ def test_other_mode_changes_do_not_block_cancel_and_same_item_keeps_other_mode_v
         conn.execute(text('UPDATE catalog_origins SET metadata_json=:metadata WHERE catalog_item_id=:id'),
                      {'id': ids['music-0'], 'metadata': json.dumps({'folder_path': 'hin'})})
     CatalogService.mark_browse_data_changed(db)
-    service.set_feedback(ids['music-0'], 'h', 'dislike')
+    service.set_feedback(ids['music-0'], 'nsfw', 'dislike')
     client = app.test_client(); page = parsed(client)
-    service.set_feedback(ids['h-0'], 'h', 'dislike')
+    service.set_feedback(ids['nsfw-0'], 'nsfw', 'dislike')
     response = client.post('/library/preferences/?profile_mode=music', data=form_data(page, 'cancel', ids['music-0']))
     assert response.status_code == 303
-    assert profile(db, 'h').feedback[ids['music-0']] == -1
+    assert profile(db, 'nsfw').feedback[ids['music-0']] == -1
     assert ids['music-0'] not in profile(db, 'music').feedback
 
 
@@ -171,12 +171,12 @@ def test_confirmation_csrf_and_mode_validation_protect_resets(feedback_library):
     client = app.test_client(); page = parsed(client)
     data = form_data(page)
     assert client.post('/library/preferences/?profile_mode=music', data=data).status_code == 400
-    assert client.post('/library/preferences/?profile_mode=music', data={**data, 'confirm_mode': 'h'}).status_code == 400
+    assert client.post('/library/preferences/?profile_mode=music', data={**data, 'confirm_mode': 'nsfw'}).status_code == 400
     valid = {**data, 'confirm_mode': 'music'}
-    assert client.post('/library/preferences/?profile_mode=h', data=valid).status_code == 400
+    assert client.post('/library/preferences/?profile_mode=nsfw', data=valid).status_code == 400
     assert client.post('/library/preferences/?profile_mode=music', data={**valid, 'csrf_token': ''}).status_code == 403
     assert client.post('/library/preferences/?profile_mode=music', data=valid, headers={'Origin': 'https://example.test'}).status_code == 403
-    for query in ['profile_mode=all', 'profile_mode=music&profile_mode=h', 'profile_mode=music&page=bad', 'page=0']:
+    for query in ['profile_mode=all', 'profile_mode=music&profile_mode=nsfw', 'profile_mode=music&page=bad', 'page=0']:
         assert client.get('/library/preferences/?' + query).status_code == 400
     assert profile(db, 'music').count == 2
 
@@ -232,7 +232,7 @@ def test_reset_serializes_version_check_with_an_independent_writer(feedback_libr
     assert finished.is_set() and not errors
     assert PreferenceService(db).feedback_page('music')['total'] == 1
     assert profile(db, 'music').feedback[ids['music-0']] == 1
-    assert profile(db, 'h').count == 2
+    assert profile(db, 'nsfw').count == 2
 
 
 @pytest.mark.parametrize('ui,width', [('baseline', 1280), ('baseline', 1440), ('workbench', 1280), ('workbench', 1440)])
@@ -255,7 +255,7 @@ def test_desktop_management_cancel_and_reset_each_mode(feedback_library, tmp_pat
             page.locator('.preference-feature-details summary').first.click()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             capture('history')
-            for mode in ['music', 'h', 'non-h']:
+            for mode in ['music', 'nsfw', 'general']:
                 if mode != 'music':
                     with page.expect_navigation(wait_until='networkidle'):
                         page.locator(f'.preference-mode-tabs a[href*="profile_mode={mode}"]').click()
@@ -293,9 +293,9 @@ def test_desktop_management_cancel_and_reset_each_mode(feedback_library, tmp_pat
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             capture('empty')
             with page.expect_navigation(wait_until='networkidle'):
-                page.get_by_role('button', name='瀏覽 non-H 並累積回饋', exact=True).click()
+                page.get_by_role('button', name='瀏覽 General 並累積回饋', exact=True).click()
             assert '/navigator/' in page.url and 'sort=personalized' in page.url
-            playwright.expect(page.locator('body')).to_have_attribute('data-browse-mode', 'non-h')
+            playwright.expect(page.locator('body')).to_have_attribute('data-browse-mode', 'general')
             assert errors == []
             browser.close()
     finally:

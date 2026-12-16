@@ -62,7 +62,7 @@ def _examples(database, flags):
                     "AND o.stale=0 AND i.is_deleted=0 ORDER BY o.last_seen_at DESC LIMIT 20"
                 ), {"source": source, "kind": kind}).mappings()
                 for row in rows:
-                    context = {"mode": row["browse_mode"]} if row["browse_mode"] == "h" else {}
+                    context = {"mode": row["browse_mode"]} if row["browse_mode"] == "nsfw" else {}
                     if source == "eagle":
                         examples[f"eagle_{kind}"] = {"item_id": row["source_key"], **context}
                         break

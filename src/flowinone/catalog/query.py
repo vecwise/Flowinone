@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
+from .mode_compat import signature_payload
 from .media import MEDIA_LABELS
 from .channels import CHANNEL_LABELS, MEDIA_CHANNELS, MODE_CHANNELS
 from .site_domains import site_domain_filter
@@ -216,7 +217,7 @@ class CatalogQuery:
 
     def signature(self) -> str:
         payload = {**self.public_dict(), "cursor": None, "limit": None}
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
+        return hashlib.sha256(json.dumps(signature_payload(payload), sort_keys=True).encode()).hexdigest()[:20]
 
     def filter_signature(self) -> str:
         """Return the cache key for metadata that is independent of paging.
@@ -232,7 +233,7 @@ class CatalogQuery:
         for field in ("cursor", "limit", "sort", "reverse", "seed"):
             payload.pop(field, None)
         return hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+            json.dumps(signature_payload(payload), sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()[:20]
 
     def filter_dict(self, *, exclude=()) -> dict[str, Any]:

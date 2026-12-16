@@ -1,6 +1,6 @@
 """Built-in Collection definitions over the existing Catalog, without copied items.
 
-These are explicit topic rules, not a whole-library H/non-H classifier. A typed
+These are explicit topic rules, not a whole-library NSFW/General classifier. A typed
 browse target keeps membership independent from the user's search and filters.
 """
 
@@ -23,7 +23,7 @@ class Collection:
 
 
 CAREER = Collection(
-    key="career", label="履歷與求職", mode="non-h",
+    key="career", label="履歷與求職", mode="general",
     description="找履歷範例、求職建議與面試準備，接著開啟資源閱讀。",
     terms=("履歷", "履历", "簡歷", "简历", "求職", "求职", "面試", "面试",
            "轉職", "转职", "resume", "résumé", "curriculum vitae", "cover letter",
@@ -31,8 +31,8 @@ CAREER = Collection(
            "cv template", "cv example", "cv writing"),
 )
 ALL_COLLECTIONS = (
-    Collection('non-h-all', '日常與學習', 'non-h', '瀏覽這個模式中的全部收藏。', (), '', 'collection_non_h.svg'),
-    Collection('h-all', 'H 收藏', 'h', '在 H 模式中瀏覽影片、圖集與網頁。', (), '', 'collection_h.svg'),
+    Collection('general-all', '日常與學習', 'general', '瀏覽這個模式中的全部收藏。', (), '', 'collection_general.svg'),
+    Collection('nsfw-all', 'NSFW 收藏', 'nsfw', '在 NSFW 模式中瀏覽影片、圖集與網頁。', (), '', 'collection_nsfw.svg'),
     Collection('music-all', '音樂收藏', 'music', '找到音樂、播放清單與相關資源。', (), '', 'collection_music.svg'),
 )
 COLLECTIONS = {entry.key: entry for entry in (*ALL_COLLECTIONS, CAREER)}

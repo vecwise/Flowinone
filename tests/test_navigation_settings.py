@@ -20,16 +20,16 @@ def test_default_classification_and_music_overlap(tmp_path):
     with db.write_transaction() as conn:
         ids = [sync._upsert(conn, identity_key=str(i), source_kind='bookmarks' if path else 'eagle',
             source_key=str(i), item_type='image', title='Image', metadata={'folder_path':path},
-            tags=[('h','bookmarks'),('music','bookmarks')] if path else [])
+            tags=[('nsfw','bookmarks'),('music','bookmarks')] if path else [])
             for i,path in enumerate(('Root / HIN / music','Root / Music / More','Root / behind',''))]
-    assert modes.matching_ids(ids,'h') == {ids[0],ids[3]}
-    assert modes.matching_ids(ids,'non-h') == {ids[1],ids[2]}
+    assert modes.matching_ids(ids,'nsfw') == {ids[0],ids[3]}
+    assert modes.matching_ids(ids,'general') == {ids[1],ids[2]}
     assert modes.matching_ids(ids,'music') == {ids[1]}
-    for mode, index in [('h',0),('non-h',1)]:
+    for mode, index in [('nsfw',0),('general',1)]:
         query = CatalogQuery.create(sources=['bookmarks'],bookmark_group='music',mode=mode)
         assert CatalogService(db).matching_ids(query,ids) == {ids[index]}
-    modes.save_rules(modes.rules(), {'h':'Root / behind','music':'HIN'})
-    assert modes.matching_ids(ids,'h') == {ids[2],ids[3]}
+    modes.save_rules(modes.rules(), {'nsfw':'Root / behind','music':'HIN'})
+    assert modes.matching_ids(ids,'nsfw') == {ids[2],ids[3]}
     assert modes.matching_ids(ids,'music') == {ids[0]}
 
 
@@ -47,12 +47,12 @@ def test_navigation_settings_desktop(desktop):
         expect(page.locator('#nav-rows')).to_be_visible()
     assert page.goto('/home/').ok
     goto('album')
-    assert args()['mode']==['h'] and set(args()['source'])=={'bookmarks','eagle'}
+    assert args()['mode']==['nsfw'] and set(args()['source'])=={'bookmarks','eagle'}
     expect(page.locator('#media-browse-scope')).to_have_count(0)
     goto('video')
-    assert args()['mode']==['h'] and args()['columns']==['5']
-    page.locator('#media-browse-scope [value=non-h]').click()
-    expect(page.locator('#media-browse-scope [value=non-h]')).to_be_disabled()
+    assert args()['mode']==['nsfw'] and args()['columns']==['5']
+    page.locator('#media-browse-scope [value=general]').click()
+    expect(page.locator('#media-browse-scope [value=general]')).to_be_disabled()
     assert args()['entry']==['video']
     page.locator('.channel-source-filter summary').click()
     page.locator('[data-source-shortcut][value=local]').click()
@@ -69,9 +69,9 @@ def test_navigation_settings_desktop(desktop):
     page.locator('#navigator-q').press('Enter')
     page.wait_for_load_state('networkidle')
     assert args()['bookmark_group']==['music'] and args()['q']==['music']
-    assert args()['source']==['bookmarks'] and args()['mode']==['non-h']
+    assert args()['source']==['bookmarks'] and args()['mode']==['general']
     goto('video')
-    assert args()['mode']==['non-h'] and args()['columns']==['4'] and args()['source']==['local']
+    assert args()['mode']==['general'] and args()['columns']==['4'] and args()['source']==['local']
     expect(page.locator('[data-gallery-view]')).to_have_attribute('data-gallery-columns','4')
     page.locator('#navigator-q').fill('video')
     page.locator('#navigator-q').press('Enter')
@@ -113,7 +113,7 @@ def test_navigation_settings_desktop(desktop):
     page.locator('#nav-order [value=restore]').click()
     expect(page.get_by_text('導覽列設定已儲存。')).to_be_visible()
     goto('video')
-    assert args()['mode']==['h'] and args()['columns']==['5']
+    assert args()['mode']==['nsfw'] and args()['columns']==['5']
 
 
 def test_navigator_upgrade_keeps_progress_and_favorites(tmp_path):
@@ -137,7 +137,7 @@ def test_navigator_upgrade_keeps_progress_and_favorites(tmp_path):
     command.upgrade(config, 'head')
     with engine.connect() as conn:
         assert dict(conn.exec_driver_sql('SELECT id,browse_mode FROM catalog_items').all()) == {
-            'clip':'h', 'song':'non-h'}
+            'clip':'nsfw', 'song':'general'}
         assert conn.exec_driver_sql("""SELECT favorite,position,duration FROM item_user_state u
             JOIN catalog_reading_progress p ON p.item_id=u.catalog_item_id WHERE p.item_id='clip'""").one() == (1,34,100)
     engine.dispose()
@@ -155,10 +155,10 @@ def test_invalid_entry_and_folder_rules_do_not_overwrite_defaults(navigation):
         result = BeautifulSoup(response.data,'html.parser')
         assert result.select_one('[role=alert]')
         assert len(result.select('#nav-rows [data-key]')) == 5
-    saved = client.post('/library/modes/',data={'csrf_token':csrf,'bookmark_h':'Design','bookmark_music':'Jazz'})
+    saved = client.post('/library/modes/',data={'csrf_token':csrf,'bookmark_nsfw':'Design','bookmark_music':'Jazz'})
     assert saved.status_code == 302
-    assert ModeService(db).folders()=={'h':'Design','music':'Jazz'}
+    assert ModeService(db).folders()=={'nsfw':'Design','music':'Jazz'}
     page = BeautifulSoup(client.get('/home/').data,'html.parser')
     assert parse_qs(urlsplit(page.select_one('[data-entry=music]')['href']).query)['bookmark_group']==['Jazz']
-    assert client.post('/library/modes/',data={'csrf_token':csrf,'bookmark_h':'','bookmark_music':'x'}).status_code == 400
-    assert ModeService(db).folders()=={'h':'Design','music':'Jazz'}
+    assert client.post('/library/modes/',data={'csrf_token':csrf,'bookmark_nsfw':'','bookmark_music':'x'}).status_code == 400
+    assert ModeService(db).folders()=={'nsfw':'Design','music':'Jazz'}

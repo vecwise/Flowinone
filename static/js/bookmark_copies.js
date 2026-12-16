@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const mode = document.body.dataset.browseMode;
-  if (!['non-h', 'h'].includes(mode)) return;
+  if (!['general', 'nsfw'].includes(mode)) return;
   const pending = new Set();
   let timer;
   let running = false;

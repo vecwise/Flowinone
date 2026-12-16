@@ -35,12 +35,12 @@ def test_legacy_statistics_survive_restart_and_roll_the_recent_count(discovery_l
         conn.execute(text('UPDATE catalog_items SET captured_at=:date'),
                      {'date': (Clock.current - timedelta(days=6)).isoformat()})
         CatalogService.mark_browse_data_changed(db, connection=conn)
-    collection = get_collection('h-all')
-    moving = SmartCollectionService(db).save('Recent', 'h', '', {**empty_rules(), 'relative_days': 6})
+    collection = get_collection('nsfw-all')
+    moving = SmartCollectionService(db).save('Recent', 'nsfw', '', {**empty_rules(), 'relative_days': 6})
     sources = ('local',)
     service = HomeDiscoveryService(db)
     original = service.statistics(collection, sources)
-    query = CatalogQuery.create(mode='h', sources=sources, target='collection:h-all', presentation='works')
+    query = CatalogQuery.create(mode='nsfw', sources=sources, target='collection:nsfw-all', presentation='works')
     key, revision = service.catalog._browse_cache_context(query)
     assert original['new_count'] == 6
     with home_cache.publishing():
@@ -76,11 +76,11 @@ def test_legacy_statistics_survive_restart_and_roll_the_recent_count(discovery_l
 def test_candidate_cache_is_only_published_on_a_miss(discovery_library, monkeypatch):
     _, _, db, _ = discovery_library
     service = CollectionCandidateService(db)
-    candidates = service.list('h')
+    candidates = service.list('nsfw')
     assert candidates
     with home_cache.publishing():
-        assert service.list('h') == candidates
-    assert home_cache.load(db, 'candidates', service.context('h'))
+        assert service.list('nsfw') == candidates
+    assert home_cache.load(db, 'candidates', service.context('nsfw'))
     other = ResourceDatabase(db.path, migrate=False)
     try:
         loaded = CollectionCandidateService(other)
@@ -90,8 +90,8 @@ def test_candidate_cache_is_only_published_on_a_miss(discovery_library, monkeypa
 
         monkeypatch.setattr(home_cache, 'store', unexpected_write)
         with home_cache.publishing():
-            assert loaded.list('h') == candidates
-            assert loaded.list('h') == candidates
+            assert loaded.list('nsfw') == candidates
+            assert loaded.list('nsfw') == candidates
     finally:
         other.dispose()
 
@@ -137,8 +137,8 @@ def test_publication_batches_prune_scans_and_skips_noop_updates(discovery_librar
 
 def test_existing_navigator_revision_defers_missing_aggregates(discovery_library, monkeypatch):
     _, _, db, _ = discovery_library
-    primary = CatalogQuery.create(mode='h', channel='video')
-    secondary = CatalogQuery.create(mode='h', channel='video', sources=('local',))
+    primary = CatalogQuery.create(mode='nsfw', channel='video')
+    secondary = CatalogQuery.create(mode='nsfw', channel='video', sources=('local',))
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup._common_queries', lambda _: (primary, secondary))
     catalog = CatalogService(db, eagle_allowed=True)
@@ -165,7 +165,7 @@ def test_existing_navigator_revision_defers_missing_aggregates(discovery_library
 
 def test_prepared_revision_survives_eviction_of_aggregate_keys(discovery_library, monkeypatch):
     _, _, db, _ = discovery_library
-    primary = CatalogQuery.create(mode='h', channel='video')
+    primary = CatalogQuery.create(mode='nsfw', channel='video')
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup._common_queries', lambda _: (primary,))
     assert NavigatorWarmWorker(db).warm_once()
@@ -183,7 +183,7 @@ def test_prepared_revision_survives_eviction_of_aggregate_keys(discovery_library
 def test_home_warmup_defers_missing_entries_for_a_prepared_revision(discovery_library, monkeypatch):
     _, client, db, _ = discovery_library
     catalog = CatalogService(db)
-    anchor = CatalogQuery.create(mode='h', sources=('local',))
+    anchor = CatalogQuery.create(mode='nsfw', sources=('local',))
     with home_cache.publishing():
         home_cache.store(db, 'navigator:total', catalog._navigator_cache_context(anchor), 6)
 
@@ -196,7 +196,7 @@ def test_home_warmup_defers_missing_entries_for_a_prepared_revision(discovery_li
     with db.engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM home_discovery_cache WHERE namespace='entries'")).scalar() == 0
 
-    first = client.get('/home/h/')
+    first = client.get('/home/nsfw/')
     assert first.status_code == 200
     assert b'collection-home' in first.data
     with db.engine.connect() as conn:
@@ -206,12 +206,12 @@ def test_home_warmup_defers_missing_entries_for_a_prepared_revision(discovery_li
         raise AssertionError('Web rebuilt the visited page')
 
     monkeypatch.setattr(HomeDiscoveryService, 'statistics', unexpected_stats)
-    assert client.get('/home/h/').status_code == 200
+    assert client.get('/home/nsfw/').status_code == 200
 
 
 def test_video_visit_prepares_page_and_topics_without_folder_caches(discovery_library, monkeypatch):
     app, client, db, _ = discovery_library
-    primary = CatalogQuery.create(mode='h', channel='video')
+    primary = CatalogQuery.create(mode='nsfw', channel='video')
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup._common_queries', lambda _: (primary,))
     catalog = CatalogService(db, eagle_allowed=True)
@@ -256,7 +256,7 @@ def test_video_visit_prepares_page_and_topics_without_folder_caches(discovery_li
         statements.append(sql)
 
     event.listen(db.engine, 'before_cursor_execute', capture_sql)
-    path = '/navigator/?channel=video&mode=h&ui=workbench'
+    path = '/navigator/?channel=video&mode=nsfw&ui=workbench'
     try:
         with template_rendered.connected_to(capture_template, app):
             assert client.get(path).status_code == 200
@@ -292,8 +292,8 @@ def test_video_visit_prepares_page_and_topics_without_folder_caches(discovery_li
 def test_cold_video_cache_keeps_ids_for_larger_page_sizes(discovery_library):
     _, _, db, _ = discovery_library
     service = CatalogService(db)
-    small = CatalogQuery.create(mode='h', channel='video', limit=1)
-    larger = CatalogQuery.create(mode='h', channel='video', limit=4)
+    small = CatalogQuery.create(mode='nsfw', channel='video', limit=1)
+    larger = CatalogQuery.create(mode='nsfw', channel='video', limit=4)
     expected = service.list(larger)
     with home_cache.on_demand():
         first = service.list(small, prepare_first_page=True)

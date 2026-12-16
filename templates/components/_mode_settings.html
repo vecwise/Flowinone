@@ -6,7 +6,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="library"><input type="hidden" name="library_signature" value="{{ eagle_mode_library }}">
     <fieldset><legend>目前 Eagle 資源庫的整庫瀏覽模式</legend>
-      <p>綁定目前資源庫，預設全部 H。選擇整庫模式後，單筆設定不會覆蓋整庫分類。不修改 Eagle 檔案。</p>
+      <p>綁定目前資源庫，預設全部 NSFW。選擇整庫模式後，單筆設定不會覆蓋整庫分類。不修改 Eagle 檔案。</p>
       <label for="eagle-library-mode">資源庫模式</label>
       <select id="eagle-library-mode" name="library_mode"><option value="" {% if eagle_mode_library=="auto" %}selected{% endif %}>依原有規則分類</option>{% for key, label in mode_options %}<option value="{{ key }}" {% if eagle_library_mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       <button class="action-button" type="submit">儲存資源庫模式</button>
@@ -16,9 +16,9 @@
   <form method="post" class="mode-rules-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <fieldset><legend>Chrome 書籤</legend>
-      <p>H 資料夾以外皆為 non-H。Music 是獨立集合，不會從 non-H 移除。資料夾包含所有子層，忽略大小寫。</p>
+      <p>NSFW 資料夾以外皆為 General。Music 是獨立集合，不會從 General 移除。資料夾包含所有子層，忽略大小寫。</p>
       <div class="mode-rule-fields">
-        {% for key, label in [('h','H 資料夾'),('music','Music 資料夾')] %}
+        {% for key, label in [('nsfw','NSFW 資料夾'),('music','Music 資料夾')] %}
           <label>{{ label }}<input name="bookmark_{{ key }}" value="{{ bookmark_folders[key] }}" list="bookmark-folders" required maxlength="500"></label>
         {% endfor %}
       </div>
@@ -26,7 +26,7 @@
       <p>輸入單層名稱可比對任意層級，也可以選擇完整路徑。標籤、網域及人工指定不影響書籤分類。</p>
     </fieldset>
     <details {% if mode_error %} open{% endif %}><summary>進階分類規則 · 本機、新增網址與自動分類的 Eagle</summary>
-    {% for key, label in [('h','H')] %}
+    {% for key, label in [('nsfw','NSFW')] %}
     <fieldset><legend>{{ label }} 收錄規則</legend><p>每行一筆。標籤精確比對；資料夾填一層完整名稱，包含子資料夾；網站只填完整網域。</p>
       <div class="mode-rule-fields">
       {% for kind, name in [('tags','標籤'),('folders','資料夾名稱'),('domains','網站網域')] %}<label for="{{ key }}-{{ kind }}">{{ name }}<textarea id="{{ key }}-{{ kind }}" name="{{ key }}_{{ kind }}" rows="7">{{ mode_rules[key][kind]|join('\n') }}</textarea></label>{% endfor %}

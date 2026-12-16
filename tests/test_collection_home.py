@@ -71,10 +71,10 @@ def result_ids(page):
 def test_home_to_mode_to_collection_contains_no_home_items(career_library, ui):
     _app, client, _db, ids = career_library
     home = soup(client, '/?ui=' + ui)
-    assert home.select_one('h1').get_text().startswith('non-H')
+    assert home.select_one('h1').get_text().startswith('General')
     assert not home.select('.gallery-card, [data-navigator-item]')
-    mode = soup(client, '/home/non-h/?ui=' + ui)
-    assert mode.select_one('#browse-mode option[selected]').get_text() == 'non-H'
+    mode = soup(client, '/home/general/?ui=' + ui)
+    assert mode.select_one('#browse-mode option[selected]').get_text() == 'General'
     assert not mode.select('.gallery-card, [data-navigator-item]')
     collection = soup(client, mode.select_one('[data-collection="career"]')['href'])
     assert collection.select_one('h1').get_text() == '履歷與求職'
@@ -199,7 +199,7 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             if review_dir:
                 page.screenshot(path=str(review_dir / f'home-{ui}-{width}.png'), full_page=True)
             with page.expect_navigation(wait_until='networkidle'):
-                page.locator('#browse-mode').select_option('non-h')
+                page.locator('#browse-mode').select_option('general')
             page.locator('[data-collection="career"]').click()
             assert page.locator('h1').inner_text() == '履歷與求職'
             assert page.locator('#navigator-q').get_attribute('placeholder') == '搜尋履歷與求職內的資源'
@@ -328,7 +328,7 @@ def test_home_keeps_maximum_length_collection_text_inside_cards(career_library, 
     from src.flowinone.catalog.smart_collections import SmartCollectionService, empty_rules
     playwright = pytest.importorskip('playwright.sync_api')
     app, _client, db, _ids = career_library
-    entry = SmartCollectionService(db).save('L'*80, 'non-h', 'description'*36,
+    entry = SmartCollectionService(db).save('L'*80, 'general', 'description'*36,
                                           {**empty_rules(), 'keywords':['resume']})
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -337,7 +337,7 @@ def test_home_keeps_maximum_length_collection_text_inside_cards(career_library, 
         with playwright.sync_playwright() as p:
             browser = p.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width':width,'height':900})
-            page.goto(f'http://127.0.0.1:{server.server_port}/home/non-h/?ui={ui}', wait_until='networkidle')
+            page.goto(f'http://127.0.0.1:{server.server_port}/home/general/?ui={ui}', wait_until='networkidle')
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             card = page.locator(f'[data-collection="{entry.key}"]')
             for selector in ['h3','p']:

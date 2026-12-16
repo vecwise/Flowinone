@@ -86,30 +86,30 @@ def test_terms_match_across_fields_with_source_filters_and_paging(search_library
     assert [item['id'] for item in result['items']] == [ids['local']]
 
 
-@pytest.mark.parametrize('channel', ['', 'non-h', 'video', 'album'])
+@pytest.mark.parametrize('channel', ['', 'general', 'video', 'album'])
 def test_empty_navigator_search_can_retry_in_another_mode(search_library, channel):
     app, db, _ids = search_library
     with db.write_transaction() as conn:
         match = CatalogSyncService(db)._upsert(
             conn, identity_key='trail-work', source_kind='local', source_key='trail-work',
             item_type='album' if channel == 'album' else 'video', title='古道紀錄', tags=[('Travel', 'local')],
-            metadata={'browse_mode': 'h'},
+            metadata={'browse_mode': 'nsfw'},
         )
 
     client = app.test_client()
     response = client.get('/navigator/', query_string={
-        'mode': 'non-h', 'channel': channel, 'q': '古道', 'source': ['local', 'resources'],
+        'mode': 'general', 'channel': channel, 'q': '古道', 'source': ['local', 'resources'],
         'attribute': ['', ''], 'tags': 'Travel', 'limit': 12,
     })
     page = BeautifulSoup(response.data, 'html.parser')
     assert not page.select('[data-navigator-item]')
     empty = page.select_one('.gallery-empty')
-    assert 'non-H' in empty.get_text()
+    assert 'General' in empty.get_text()
     links = {link.get_text(strip=True): link['href'] for link in empty.select('a')}
     assert '改用 music 搜尋' not in links
-    retry = links['改用 H 搜尋']
+    retry = links['改用 NSFW 搜尋']
     args = parse_qs(urlsplit(retry).query)
-    assert args['q'] == ['古道'] and args['mode'] == ['h']
+    assert args['q'] == ['古道'] and args['mode'] == ['nsfw']
     assert args['source'] == ['local', 'resources'] and args['tags'] == ['travel'] and args['limit'] == ['12']
     assert args.get('channel', []) == ([channel] if channel in ('video', 'album') else [])
     result = BeautifulSoup(client.get(retry).data, 'html.parser')
@@ -188,7 +188,7 @@ def test_existing_saved_search_and_collection_use_the_same_keyword_rules(search_
     app, db, ids = search_library
     catalog, smart = CatalogService(db), SmartCollectionService(db)
     # Persist the pre-change query shape without a search syntax or version field.
-    query = {'q': SEARCH, 'mode': 'non-h', 'sources': ['local']}
+    query = {'q': SEARCH, 'mode': 'general', 'sources': ['local']}
     legacy_rules = {**empty_rules(), 'keywords': ['night portrait 日本 A. Lee', 'studio session'],
                     'filters': {'sources': ['local']}}
     with db.write_transaction() as conn:
@@ -197,7 +197,7 @@ def test_existing_saved_search_and_collection_use_the_same_keyword_rules(search_
             VALUES ('legacy-search','Old search',:query,'old-signature',0,'now','now')"""),
             {'query': json.dumps(query, ensure_ascii=False)})
         conn.execute(text("""INSERT INTO smart_collections (id,label,mode,description,rules_json,created_at,updated_at)
-            VALUES ('custom-legacy','Old collection','non-h','',:rules,'now','now')"""),
+            VALUES ('custom-legacy','Old collection','general','',:rules,'now','now')"""),
             {'rules': json.dumps(legacy_rules, ensure_ascii=False)})
     saved = catalog.get_saved_search('legacy-search')
     assert saved['query']['q'] == SEARCH
@@ -210,7 +210,7 @@ def test_existing_saved_search_and_collection_use_the_same_keyword_rules(search_
 
     rules = smart.from_query(CatalogQuery.create(**saved['query']))
     assert rules['keywords'] == [SEARCH]
-    entry = smart.save('Captured search', 'non-h', '', rules)
+    entry = smart.save('Captured search', 'general', '', rules)
     assert smart.member_ids(entry, sources=['local', 'resources'], eagle_allowed=False) == {ids['local']}
     legacy = smart.get('custom-legacy')
     assert smart.member_ids(legacy, sources=['local', 'resources'], eagle_allowed=False) == {
@@ -221,7 +221,7 @@ def test_existing_saved_search_and_collection_use_the_same_keyword_rules(search_
 def test_saved_search_and_collections_round_trip_qualifiers(search_library):
     app, db, ids = search_library
     catalog, smart = CatalogService(db), SmartCollectionService(db)
-    query = CatalogQuery.create(q=QUALIFIED_SEARCH, mode='non-h', sources=['local'])
+    query = CatalogQuery.create(q=QUALIFIED_SEARCH, mode='general', sources=['local'])
     saved = catalog.save_search('Field filters', query.public_dict())
     with app.test_client() as client:
         response = client.get(f'/navigator/views/{saved["id"]}/', follow_redirects=True)
@@ -232,14 +232,14 @@ def test_saved_search_and_collections_round_trip_qualifiers(search_library):
     captured = smart.from_query(CatalogQuery.create(**catalog.get_saved_search(saved['id'])['query']))
     assert captured['keywords'] == [QUALIFIED_SEARCH]
     captured['keywords'].append('studio session')
-    entry = smart.save('Field conditions', 'non-h', '', captured)
+    entry = smart.save('Field conditions', 'general', '', captured)
     reopened = smart.get(entry.key)
     assert reopened.rules['keywords'] == [QUALIFIED_SEARCH, 'studio session']
     assert smart.member_ids(reopened, sources=['local', 'resources'], eagle_allowed=False) == {
         ids['local'], ids['alternate'],
     }
     with pytest.raises(ValueError, match='填完整欄位條件'):
-        smart.save('Incomplete', 'non-h', '', {**empty_rules(), 'keywords': ['night country:']})
+        smart.save('Incomplete', 'general', '', {**empty_rules(), 'keywords': ['night country:']})
 
 
 def test_search_suggestions_respect_scope_aliases_and_effective_classifications(search_library):
@@ -287,7 +287,7 @@ def test_desktop_qualifier_autocomplete_composes_a_draft(search_library, width, 
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             base = f'http://127.0.0.1:{server.server_port}'
-            page.goto(f'{base}/navigator/?mode=non-h&source=local&ui={ui}')
+            page.goto(f'{base}/navigator/?mode=general&source=local&ui={ui}')
             original_url = page.url
             search = page.locator('#navigator-q')
             listbox = page.locator('#navigator-search-suggestions')
@@ -369,7 +369,7 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             base = f'http://127.0.0.1:{server.server_port}'
-            page.goto(f'{base}/navigator/?mode=non-h&source=local&ui={ui}')
+            page.goto(f'{base}/navigator/?mode=general&source=local&ui={ui}')
             initial_url = page.url
             search = page.locator('#navigator-q')
             expect(search).to_be_visible()
@@ -382,7 +382,7 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             search.press('Tab')
             expect(form.get_by_role('button', name='搜尋', exact=True)).to_be_focused()
             page.keyboard.press('Tab')
-            expect(form.get_by_role('button', name='H', exact=True)).to_be_focused()
+            expect(form.get_by_role('button', name='NSFW', exact=True)).to_be_focused()
             options.press('Enter')
             syntax.press('Space')
             expect(panel.locator('dt')).to_have_text(['空格代表 AND', '雙引號搜尋片語', '指定欄位'])

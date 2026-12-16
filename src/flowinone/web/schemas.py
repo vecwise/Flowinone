@@ -32,13 +32,13 @@ class EmptyRequest(ApiInput):
 
 
 class PreferenceFeedbackRequest(ApiInput):
-    mode: Literal['music', 'h', 'non-h']
+    mode: Literal['music', 'nsfw', 'general']
     value: Literal['like', 'dislike', 'none']
 
 
 class PreferenceFeedbackOutput(ApiOutput):
     item_id: str
-    mode: Literal['music', 'h', 'non-h']
+    mode: Literal['music', 'nsfw', 'general']
     value: Literal['like', 'dislike', 'none']
     profile: dict[str, Any]
 
@@ -128,7 +128,7 @@ class CatalogQueryInput(ApiInput):
     presentation: Literal['', 'works'] = ''
     channel: BrowseChannel = ''
     album_reading: StrictBool = False
-    mode: Literal['', 'music', 'h', 'non-h'] = ''
+    mode: Literal['', 'music', 'nsfw', 'general'] = ''
     archive: Literal["active", "archived"] = "active"
     target: StrictStr | None = Field(default=None, max_length=1000)
     _valid_target = field_validator("target")(_validate_browse_target)
@@ -245,7 +245,7 @@ class LimitQuery(ApiQuery):
 
 
 class ResourceSimilarQuery(LimitQuery):
-    mode: Literal['', 'music', 'h', 'non-h'] = ''
+    mode: Literal['', 'music', 'nsfw', 'general'] = ''
     source: list[CatalogSource] = []
 
 
@@ -253,7 +253,7 @@ class SimilarImageQuery(ApiQuery):
     limit: int = Field(default=12, ge=1, le=40)
     max_distance: int = Field(default=8, ge=0, le=32)
     channel: BrowseChannel = ''
-    mode: Literal['', 'music', 'h', 'non-h'] = ''
+    mode: Literal['', 'music', 'nsfw', 'general'] = ''
     source: list[CatalogSource] = []
     return_to: str = Field(default='', max_length=4000)
 
@@ -270,7 +270,7 @@ class CatalogListQuery(ApiQuery):
     presentation: Literal['', 'works'] = ''
     channel: BrowseChannel = ''
     album_reading: bool = False
-    mode: Literal['', 'music', 'h', 'non-h'] = ''
+    mode: Literal['', 'music', 'nsfw', 'general'] = ''
     archive: Literal["active", "archived"] = "active"
     target: str = Field(default="", max_length=1000)
     _valid_target = field_validator("target")(_validate_browse_target)

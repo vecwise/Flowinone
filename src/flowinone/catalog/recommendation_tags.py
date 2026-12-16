@@ -18,7 +18,7 @@ ALBUM_RANKING = 'weighted-tags-v3.1'
 EXCLUDED_TAG_SOURCES = f"('folder', 'chrome_folder', 'eagle_folder_member', '{AUTO_TAG_SOURCE}')"
 GENERIC_TAGS = {
     'bookmarks bar', 'other bookmarks', 'mobile bookmarks', '書籤列', '其他書籤', '行動裝置書籤',
-    'video', '影片', 'non-h',
+    'video', '影片', 'general', 'non-h',
     *(tag for rules in DEFAULT_RULES.values() for tag in rules['tags']),
 }
 AVAILABLE_EAGLE_IMAGE = """p.item_type='image' AND p.is_deleted=0

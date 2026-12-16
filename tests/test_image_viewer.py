@@ -70,7 +70,7 @@ def image_library(tmp_path, monkeypatch, automatic_eagle):
 def test_sequence_has_exact_filtered_paged_order(image_library, sort, reverse):
     app, db, ids = image_library
     service = CatalogService(db)
-    query = CatalogQuery.create(q='Design', tags=['landscape'], sources=['eagle'], mode='non-h',
+    query = CatalogQuery.create(q='Design', tags=['landscape'], sources=['eagle'], mode='general',
                                 sort=sort, reverse=reverse, seed=17, limit=3)
     expected = []
     cursor = ''
@@ -109,7 +109,7 @@ def test_sequence_endpoint_source_filter_and_reader_context(image_library):
 def test_sequence_respects_visibility_favorites_and_merged_source_priority(image_library):
     app, db, ids = image_library
     service = CatalogService(db)
-    query = CatalogQuery.create(q='Design', tags=['landscape'], sources=['eagle'], mode='non-h', sort='title')
+    query = CatalogQuery.create(q='Design', tags=['landscape'], sources=['eagle'], mode='general', sort='title')
     service.record_event(ids['page-03'], 'hide')
     from sqlalchemy import text
     with db.write_transaction() as conn:
@@ -134,9 +134,9 @@ def test_sequence_respects_visibility_favorites_and_merged_source_priority(image
 def test_personalized_sequence_uses_the_same_secondary_order(image_library, reverse):
     app, db, ids = image_library
     from src.flowinone.catalog.preferences import PreferenceService
-    PreferenceService(db).set_feedback(ids['page-02'], 'non-h', 'like')
+    PreferenceService(db).set_feedback(ids['page-02'], 'general', 'like')
     service = CatalogService(db)
-    query = CatalogQuery.create(q='Design', tags=['landscape'], sources=['eagle'], mode='non-h',
+    query = CatalogQuery.create(q='Design', tags=['landscape'], sources=['eagle'], mode='general',
                                 sort='personalized', reverse=reverse, limit=48)
     expected = [row['id'] for row in service.list(query, include_facets=False)['items'] if row['item_type'] == 'image']
     assert service.image_sequence(query) == expected

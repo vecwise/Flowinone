@@ -7,7 +7,7 @@
     || /^\/resources\/(?:[^/]+\/(?:versions\/)?)?$/.test(path)
     || /^\/(?:albums|watch)\/[^/]+\/?$/.test(path)
     || /^\/catalog\/items\/[^/]+\/resume\/$/.test(path)
-    || /^\/(?:home(?:\/(?:non-h|h|music))?(?:\/collections)?|collections\/[^/]+|library\/collections(?:\/(?:new|home|[^/]+\/(?:edit|home|members)))?)\/?$/.test(path);
+    || /^\/(?:home(?:\/(?:general|nsfw|music|non-h|h))?(?:\/collections)?|collections\/[^/]+|library\/collections(?:\/(?:new|home|[^/]+\/(?:edit|home|members)))?)\/?$/.test(path);
 
   function withUI(value, key, base, depth = 0) {
     if (!value || value.startsWith('#') || value.startsWith('//') || value.includes('\\')) return value;

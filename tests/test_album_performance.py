@@ -13,7 +13,7 @@ from test_eagle_albums import TITLE, album, albums
 
 def _membership_work(catalog, signature):
     """Count SQLite instructions in blocks of 100, independent of host speed."""
-    query = album_content_query(signature, 'work', mode='non-h', item_type='image')
+    query = album_content_query(signature, 'work', mode='general', item_type='image')
     sql, params = catalog.membership_query(query)
     blocks = 0
 
@@ -69,7 +69,7 @@ def test_open_album_in_large_library(albums):
     try:
         for _ in range(6):
             start = perf_counter()
-            response = client.get(f'/albums/{book}/?mode=non-h&source=eagle&source=bookmarks')
+            response = client.get(f'/albums/{book}/?mode=general&source=eagle&source=bookmarks')
             elapsed.append(round((perf_counter() - start) * 1000, 1))
             assert response.status_code == 200
             assert TITLE in response.text and '1.jpg' in response.text
@@ -77,7 +77,7 @@ def test_open_album_in_large_library(albums):
         event.remove(db.engine, 'before_cursor_execute', record)
     print(f'album 50k cold={elapsed[0]}ms warm median={median(elapsed[1:])}ms samples={elapsed}')
     start = perf_counter()
-    original = client.get(f'/albums/{book}/original?mode=non-h')
+    original = client.get(f'/albums/{book}/original?mode=general')
     print(f'original API={(perf_counter() - start) * 1000:.1f}ms')
     assert original.status_code == 200 and original.json == {'url': None}
     large_pages, large_work = _membership_work(catalog, signature)

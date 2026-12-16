@@ -15,12 +15,12 @@ _COUNT_UNITS = {'video': '部影片', 'album': '本圖集', 'image': '張圖片'
 
 
 def topic_url(key, sources=None):
-    return url_for('catalog.navigator_page', target='collection:' + key, mode='h',
+    return url_for('catalog.navigator_page', target='collection:' + key, mode='nsfw',
                    presentation='works', source=sources)
 
 
 def topic_cards(catalog, item_id, scope, *, include_parent=False):
-    if scope.mode != 'h' or scope.archive == 'archived':
+    if scope.mode != 'nsfw' or scope.archive == 'archived':
         return []
     destination = CatalogQuery.create(mode=scope.mode, sources=scope.sources, archive=scope.archive)
     if item_id not in catalog.matching_ids(destination, [item_id]):
@@ -71,7 +71,7 @@ def topic_cards(catalog, item_id, scope, *, include_parent=False):
                       'count_label': ' · '.join(f'{counts[kind]} {unit}' for kind, unit in _COUNT_UNITS.items()
                                                if counts[kind]),
                       'cover': cover if cover and '/static/default_' not in cover else url_for(
-                          'static', filename='collection_h.svg'),
+                          'static', filename='collection_nsfw.svg'),
                       'reason': reasons[key]})
     return cards[:3]
 

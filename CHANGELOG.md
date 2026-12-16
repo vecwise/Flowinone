@@ -2,10 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- Renamed non-H and H to General and NSFW throughout the interface, API and stored browse modes. Migration `0047_general_nsfw` preserves saved searches, collection links and preferences. Old browse URLs redirect to the new names.
+
 ### Added
 
-- Preference management with per-mode history, individual cancellation and confirmed music/H/non-H resets protected against stale forms.
-- Explainable preference sorting with independent music/H/non-H feedback, reversible like/dislike controls and revision-bound pagination.
+- Preference management with per-mode history, individual cancellation and confirmed music/NSFW/General resets protected against stale forms.
+- Explainable preference sorting with independent music/NSFW/General feedback, reversible like/dislike controls and revision-bound pagination.
 - Website view-count sorting, saved Eagle snapshot import, shared per-work metrics and background refresh with last-good-value preservation.
 - Shared desktop browse, detail and management templates with three UI variants.
 - Persistent source filters, media categories, thumbnail shapes and continuous image/video browsing.

@@ -105,13 +105,13 @@ def test_similarity_api_decorates_results_with_safe_launch_targets(monkeypatch, 
     assert duplicate["launch_uri"].startswith("/image/")
 
     client = app.test_client()
-    client.set_cookie('flowinone_browse_mode', 'h')
+    client.set_cookie('flowinone_browse_mode', 'nsfw')
     response = client.get(f'/api/catalog/items/{by_title["original.png"]}/similar-images', query_string={
-        'channel': 'non-h', 'mode': 'non-h', 'source': 'local', 'max_distance': 0,
-        'return_to': '/navigator/?channel=non-h',
+        'channel': 'general', 'mode': 'general', 'source': 'local', 'max_distance': 0,
+        'return_to': '/navigator/?channel=general',
     })
     assert response.status_code == 200
-    assert 'return_to=%2Fnavigator%2F%3Fchannel%3Dnon-h' in response.json['items'][0]['launch_uri']
+    assert 'return_to=%2Fnavigator%2F%3Fchannel%3Dgeneral' in response.json['items'][0]['launch_uri']
 
 
 def test_duplicate_review_groups_exact_hashes_and_persists_a_review_only_canonical(

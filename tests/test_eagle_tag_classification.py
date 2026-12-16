@@ -293,9 +293,9 @@ def test_country_all_members_matches_album_union_in_inventory_and_catalog(tagged
     assert {item['id'] for item in catalog.list(keyword_query)['items']} == {albums['split'], albums['both']}
     assert ('attribute_scope', 'members') in query_pairs(keyword_query)
     smart = SmartCollectionService(db)
-    keyword_collection = smart.save('成員國家搜尋', 'h', '', smart.from_query(keyword_query))
+    keyword_collection = smart.save('成員國家搜尋', 'nsfw', '', smart.from_query(keyword_query))
     assert smart.member_ids(keyword_collection, sources=['eagle'], eagle_allowed=True) == {albums['split'], albums['both']}
-    saved = smart.save('成員國家聯集', 'h', '',
+    saved = smart.save('成員國家聯集', 'nsfw', '',
                        smart.from_query(CatalogQuery.create(**values, country_mode='all')))
     assert {item['id'] for item in catalog.list(CatalogQuery.create(target='collection:' + saved.key))['items']} == {albums['split'], albums['both']}
     with db.engine.connect() as conn:

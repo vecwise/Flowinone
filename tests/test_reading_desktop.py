@@ -188,11 +188,11 @@ def test_eagle_folder_and_album_share_media_controls(albums, tmp_path, monkeypat
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
-            page.context.add_cookies([{'name': 'flowinone_browse_mode', 'value': 'h', 'url': base}])
+            page.context.add_cookies([{'name': 'flowinone_browse_mode', 'value': 'nsfw', 'url': base}])
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             for label, path, limit in [('folder', '/EAGLE_folder/work/', 1), ('album', f'/albums/{book}/', 3)]:
-                assert page.goto(f'{base}{path}?source=eagle&mode=non-h&ui={ui}&limit={limit}').ok
+                assert page.goto(f'{base}{path}?source=eagle&mode=general&ui={ui}&limit={limit}').ok
                 gallery = page.locator('.media-gallery [data-gallery-view]')
                 covers = gallery.locator('.gallery-card-media[data-gallery-image]')
                 columns = page.locator('[data-gallery-columns-option="5"]')
@@ -282,7 +282,7 @@ def test_album_large_thumbnails_update_in_place_after_background_worker(albums, 
             page = browser.new_page(viewport={'width': width, 'height': 900})
             requests = []
             page.on('request', lambda request: requests.append((request.method, urlsplit(request.url).path)))
-            url = f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit={batch_size}&shape=auto'
+            url = f'{base}/albums/{book}/?mode=general&source=eagle&ui={ui}&limit={batch_size}&shape=auto'
             page.goto(url + {'overview': '&reader=1', 'gallery': '&view=grid', 'album': ''}[surface])
             if in_overview:
                 page.get_by_role('button', name='縮圖總覽').press('Enter')
@@ -368,7 +368,7 @@ def test_two_column_album_loads_originals_at_full_column_width(albums, width, ui
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.route('**/catalog/items/*/image?*', original)
-            page.goto(f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&limit=2&shape=square&view=grid')
+            page.goto(f'{base}/albums/{book}/?mode=general&source=eagle&ui={ui}&limit=2&shape=square&view=grid')
             first_card, second_card = [page.locator(f'#item-{item}') for item in (first, second)]
             first_cover = first_card.locator('.gallery-card-media')
             expect(first_cover).to_be_visible()
@@ -461,7 +461,7 @@ def test_album_start_preload_continue_and_focus_last_thumbnail(albums, width, ui
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f'http://127.0.0.1:{server.server_port}'
-    album_url = f'{base}/albums/{book}/?mode=non-h&source=eagle&ui={ui}&view=grid'
+    album_url = f'{base}/albums/{book}/?mode=general&source=eagle&ui={ui}&view=grid'
     first, second = [row['id'] for row in pages[:2]]
     last_in_batch, next_batch = [row['id'] for row in pages[47:49]]
     requests = []
@@ -587,7 +587,7 @@ def test_album_last_image_offers_continuation_and_related_albums(albums, monkeyp
     reading.save(book, query, member_id=pages[-2]['id'], context=query)
     monkeypatch.setattr(CatalogService, 'has_large_inventory', lambda self: deferred)
     back = '/navigator/?' + urlencode(query_pairs(query))
-    args = urlencode({'mode': 'non-h', 'source': 'eagle', 'return_to': back, 'ui': ui})
+    args = urlencode({'mode': 'general', 'source': 'eagle', 'return_to': back, 'ui': ui})
 
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -734,8 +734,8 @@ def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkey
             if review:page.screenshot(path=str(review/f'reading-{ui}-{width}.png'),full_page=True)
             with page.expect_navigation(wait_until='networkidle'):
                 page.locator('[data-reading-next]').click()
-            assert 'collection%3Anon-h-all' in page.locator('[data-album-return]').get_attribute('href')
-            page.goto(base+'/EAGLE_video/video/?'+urlencode({'ui':ui,'return_to':'/navigator/?'+urlencode({'target':'collection:non-h-all','mode':'non-h','source':'eagle'})}),wait_until='networkidle')
+            assert 'collection%3Ageneral-all' in page.locator('[data-album-return]').get_attribute('href')
+            page.goto(base+'/EAGLE_video/video/?'+urlencode({'ui':ui,'return_to':'/navigator/?'+urlencode({'target':'collection:general-all','mode':'general','source':'eagle'})}),wait_until='networkidle')
             player=page.locator('.media-reading-stage video')
             page.wait_for_function('document.querySelector(".media-reading-stage video").currentTime>=7.9')
             player.evaluate('(video)=>video.play()')
@@ -782,7 +782,7 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
         files = [dict(item, thumbnail_route=cover) for item in items if item['id'] in ('page-1', 'video')]
         return {'name': folders[key]['name'], 'folders': chain, 'category': 'folder'}, files
 
-    folders['h-root'] = {'name': 'H', 'parent_id': None, 'description': ''}
+    folders['nsfw-root'] = {'name': 'NSFW', 'parent_id': None, 'description': ''}
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_folders', lambda: ({'name': 'Root'}, children(None)))
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_images_by_folderid', folder)
     monkeypatch.setattr('src.flowinone.web.eagle.get_subfolders_info', children)
@@ -794,24 +794,24 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
             browser = pw.chromium.launch(channel='chrome')
             page = browser.new_page(viewport={'width': width, 'height': 900})
             base = f'http://127.0.0.1:{server.server_port}'
-            args = f'mode=non-h&source=eagle&ui={ui}'
-            assert page.goto(f'{base}/home/h/?ui={ui}').ok
+            args = f'mode=general&source=eagle&ui={ui}'
+            assert page.goto(f'{base}/home/nsfw/?ui={ui}').ok
             page.locator('#sidebar-toggle').click()
             page.locator('#app-sidebar').get_by_role('link', name='Eagle 管理', exact=True).click()
             assert urlsplit(page.url).path == '/EAGLE_folders/'
             assert 'mode' not in parse_qs(urlsplit(page.url).query)
-            for card in ['parent', 'h-root']:
+            for card in ['parent', 'nsfw-root']:
                 expect(page.locator('#item-' + card)).to_be_visible()
             page.locator('.app-settings').click()
             expect(page.locator('#browse-mode-form')).to_have_count(0)
             page.locator('[data-side-panel=manage]').get_by_role('link', name='Eagle 管理', exact=True).click()
             assert urlsplit(page.url).path == '/EAGLE_folders/'
             expect(page.locator('#browse-mode-form')).to_have_count(0)
-            assert page.goto(f'{base}/EAGLE_folders/?mode=h&ui={ui}').ok
+            assert page.goto(f'{base}/EAGLE_folders/?mode=nsfw&ui={ui}').ok
             expect(page.locator('#item-parent')).to_be_visible()
-            check_card_menu(page, page.locator('#item-h-root'))
+            check_card_menu(page, page.locator('#item-nsfw-root'))
             assert page.goto(f'{base}/EAGLE_folders/?{args}').ok
-            expect(page.locator('#item-h-root')).to_be_visible()
+            expect(page.locator('#item-nsfw-root')).to_be_visible()
             img = page.locator('#item-parent .gallery-card-media img')
             img.evaluate('async i => {i.loading="eager"; await i.decode()}')
             assert img.evaluate('i => [i.naturalWidth,i.naturalHeight]') == [320, 480]
@@ -885,7 +885,7 @@ def test_large_album_original_link_loads_after_gallery(albums, monkeypatch, widt
             page = browser.new_page(viewport={'width': width, 'height': 900})
             pending = []
             page.route('**/albums/*/original?*', lambda route: pending.append(route))
-            url = f'http://127.0.0.1:{server.server_port}/albums/{book}/?mode=non-h&source=eagle&ui={ui}'
+            url = f'http://127.0.0.1:{server.server_port}/albums/{book}/?mode=general&source=eagle&ui={ui}'
             with page.expect_request('**/albums/*/original?*', timeout=5000):
                 assert page.goto(url, wait_until='domcontentloaded').ok
             expect(page.locator('.gallery-card-media').first).to_be_visible()

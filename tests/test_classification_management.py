@@ -85,7 +85,7 @@ def test_settings_slow_response_submits_once_and_still_succeeds(management_app, 
             if path == 'classification':
                 assert payload['action'] == ['field'] and payload['key'] == ['verify_series']
             else:
-                assert 'h_tags' in payload
+                assert 'nsfw_tags' in payload
             with page.expect_navigation(wait_until='networkidle'):
                 pending[0][0].fulfill(response=pending[0][1])
             assert page.locator('.resource-alert.is-success').is_visible()

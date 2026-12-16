@@ -71,7 +71,7 @@ def titles(soup):
 def test_shared_choice_scope_partitions_sources_modes_and_catalog_revisions(video_library):
     database = get_resource_database(Path(video_library.config['FLOWINONE_RESOURCE_DB_PATH']))
     service = CatalogService(database)
-    query = CatalogQuery.create(mode='non-h', sources=['local'])
+    query = CatalogQuery.create(mode='general', sources=['local'])
     scans = []
 
     def capture(_conn, _cursor, statement, _params, _context, _many):
@@ -254,7 +254,7 @@ def test_video_website_choices_match_exact_domains_and_scope(video_library):
     video_site = page(client, video_channel + '&site_domain=example.test')
     editor = page(client, video_site.select_one('a[href*="capture=1"]')['href'])
     form = {'csrf_token': editor.select_one('input[name="csrf_token"]')['value'], 'action': 'preview',
-            'label': 'Original website', 'collection_mode': 'non-h', 'sources': ['local'], 'media': 'video',
+            'label': 'Original website', 'collection_mode': 'general', 'sources': ['local'], 'media': 'video',
             'site_domain': editor.select_one('input[name="site_domain"]')['value']}
     preview = client.post('/library/collections/new/', data=form)
     assert '2 個符合項目' in BeautifulSoup(preview.data, 'html.parser').select_one('[data-collection-preview]').text
@@ -605,10 +605,10 @@ def test_album_detail_metadata_recommendations_and_resume_keep_scope(album_detai
     assert destination.path == '/navigator/'
     assert parse_qs(destination.query) == {
         **parse_qs(urlsplit(search).query),
-        'mode': ['non-h'],
+        'mode': ['general'],
     }
     assert destination.fragment == f'item-{book}'
-    assert page(client, back).select_one('body')['data-browse-mode'] == 'non-h'
+    assert page(client, back).select_one('body')['data-browse-mode'] == 'general'
 
 
 def test_album_edit_updates_existing_filter_counts_atomically(album_detail_library):

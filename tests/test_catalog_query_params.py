@@ -8,7 +8,7 @@ from src.flowinone.catalog.query_params import query_from_params, query_pairs
 
 
 def test_full_query_round_trip():
-    query = CatalogQuery.create(q='工作 design', mode='non-h', sources=['local', 'bookmarks'],
+    query = CatalogQuery.create(q='工作 design', mode='general', sources=['local', 'bookmarks'],
         tags=['design', '工作'], attribute=['country=日本', 'country=美國', 'censorship=無碼'],
         attribute_scope='members', country_mode='any', folder='Work / Design',
         favorite=True, unviewed=True, archive='archived', duration_min=0, duration_max=120,

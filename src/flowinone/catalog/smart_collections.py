@@ -73,7 +73,7 @@ class SmartCollectionService:
     def _entry(row):
         mode = row['mode']
         return Collection(key=row['id'], label=row['label'], mode=mode, description=row['description'],
-                          terms=(), default_media='', cover='collection_' + ('non_h' if mode == 'non-h' else mode) + '.svg',
+                          terms=(), default_media='', cover='collection_' + mode + '.svg',
                           rules=json.loads(row['rules_json']))
 
     def list(self):

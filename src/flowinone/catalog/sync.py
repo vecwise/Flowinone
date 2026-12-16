@@ -28,6 +28,7 @@ from .eagle_sync import EagleSyncMixin
 from .eagle_library import EagleLibraryError
 from .fts import CatalogSearchIndex
 from .locking import database_is_locked
+from .mode_compat import LEGACY_MODES
 from .query import CATALOG_SOURCES, _normalize_tag
 from src.flowinone.bookmarks.identity import reconcile_bound_bookmarks, registry_exists
 
@@ -88,6 +89,9 @@ class CatalogSyncService(EagleSyncMixin):
     ) -> str:
         now = utc_now_text()
         seen_at = seen_at or now
+        raw_mode = str((metadata or {}).get('browse_mode', '')).lower()
+        if raw_mode in LEGACY_MODES:
+            metadata = {**metadata, 'browse_mode': LEGACY_MODES[raw_mode]}
         observation = conn.info.get("catalog_sync_seen")
         if observation is not None and observation[0] == source_kind:
             observation[1].add(source_key)

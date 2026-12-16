@@ -21,7 +21,7 @@ conda run -n py3.11 flask --app run flowinone-doctor
 conda run --no-capture-output -n py3.11 python run.py
 ```
 
-開啟 `http://localhost:5894`。首頁會導向 Collection 入口，可選「non-H」→「履歷與求職」。完整四來源瀏覽仍在「我的收藏」；第一版範圍與後續規劃見 [Collection 首頁規劃](collection-home-plan.md)。
+開啟 `http://localhost:5894`。首頁會導向 Collection 入口，可選「General」→「履歷與求職」。完整四來源瀏覽仍在「我的收藏」；第一版範圍與後續規劃見 [Collection 首頁規劃](collection-home-plan.md)。
 
 另開一個 terminal 啟動背景 worker：
 

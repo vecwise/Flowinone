@@ -11,7 +11,7 @@ Flowinone 使用 **6 個正式頁面模板**，共用 Flask/Jinja 的全站骨�
 | `video_watch.html` | `/watch/<item_id>/`、`/video/…`、`/EAGLE_video/…` | 跨來源觀看、播放導覽、進度與相關影片 |
 | `manage.html` | `/library/`、`/library/sources/`、`/library/items/<id>/`、`/library/media-review/`、`/resources/`、`/item_db`、`/catalog/duplicate-review/`、`/route-guide/` | 管理導覽、來源同步、媒體確認、匯入、索引、操作結果與比對工具 |
 
-主導覽包含首頁、我的收藏、non-H、Music、影片及漫畫／圖集。齒輪直達淺色的「設定與管理」，預設開啟收藏總覽。管理側欄的「系統設定」提供瀏覽模式與規則，「開發工具」提供頁面測試。
+主導覽包含首頁、我的收藏、General、Music、影片及漫畫／圖集。齒輪直達淺色的「設定與管理」，預設開啟收藏總覽。管理側欄的「系統設定」提供瀏覽模式與規則，「開發工具」提供頁面測試。
 
 ## Navigator 列表與詳情
 

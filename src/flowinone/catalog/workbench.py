@@ -204,7 +204,7 @@ def source_folder_trees(database, query, *, eagle_allowed):
             node['count'] = len(node.pop('members'))
             if query.channel and node['count'] == 0:
                 continue
-            if query.mode and node['count'] == 0 and (node.get('root') is None or query.mode != 'non-h'):
+            if query.mode and node['count'] == 0 and (node.get('root') is None or query.mode != 'general'):
                 continue
             parent = node.pop('parent')
             # Break malformed source cycles without recursively rendering them.

@@ -21,7 +21,7 @@ from .video_recommendations import related_videos
 def _sample(service, media, count, randomizer):
     groups = []
     with service.database.engine.connect() as conn:
-        for mode in ('non-h', 'h', 'music'):
+        for mode in ('general', 'nsfw', 'music'):
             scope = CatalogQuery.create(channel=media, mode=mode, sources=CATALOG_SOURCES)
             sql, params = service.membership_query(scope)
             ids = conn.execute(text(f'SELECT id FROM ({sql}) ORDER BY id'), params).scalars().all()

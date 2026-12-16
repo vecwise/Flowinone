@@ -61,9 +61,9 @@
       }
       return;
     }
-    if (['h', 'non-h'].includes(info.mode)) {
+    if (['nsfw', 'general'].includes(info.mode)) {
       browse.href += '&mode=' + info.mode;
-      browse.textContent += info.mode === 'h' ? '（H）' : '（non-H）';
+      browse.textContent += info.mode === 'nsfw' ? '（NSFW）' : '（General）';
     }
     if (info.state === 'active') return follow(false);
     const {identity, name, path} = info.current;

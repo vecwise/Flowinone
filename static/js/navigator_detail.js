@@ -36,7 +36,7 @@
     if (query.country_mode) relatedParams.set('country_mode', query.country_mode);
     if (query.favorite) relatedParams.set('favorite', '1');
     if (query.unviewed) relatedParams.set('unviewed', '1');
-    const careerPreview = query.target === 'collection:career' && query.mode === 'non-h';
+    const careerPreview = query.target === 'collection:career' && query.mode === 'general';
     if (careerPreview) {
       relatedParams.set('surface', 'career-preview');
       if (query.presentation) relatedParams.set('presentation', query.presentation);

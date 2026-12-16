@@ -264,7 +264,7 @@ def parse_description(conn, description, url):
                        '無修正': '無碼', 'unknown': '未知'}
             candidates = [aliases.get(normalize_label(v), v.strip()) for v in candidates]
         if key == 'browse_mode':
-            aliases = {'h': 'H', 'non-h': 'non-H', 'music': 'music'}
+            aliases = {'h': 'NSFW', 'non-h': 'General', 'nsfw': 'NSFW', 'general': 'General', 'music': 'music'}
             candidates = [aliases.get(normalize_label(v), v.strip()) for v in candidates]
         try:
             cleaned = clean_values(field, candidates)

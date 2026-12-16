@@ -162,7 +162,7 @@ def test_navigation_exposes_all_enabled_source_views(ui_client, monkeypatch):
     })
     page = BeautifulSoup(ui_client.get("/library/sources/").data, "html.parser")
     links = [(link.get_text(strip=True), link["href"]) for link in page.select('.nav-links a')]
-    channels = {"non-H": "non-h", "Music": "music", "影片": "video", "漫畫／圖集": "album"}
+    channels = {"General": "general", "Music": "music", "影片": "video", "漫畫／圖集": "album"}
     assert [label for label, _ in links] == ["首頁", "我的收藏", *channels]
     destinations = dict(links)
     for label, channel in channels.items():

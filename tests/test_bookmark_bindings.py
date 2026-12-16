@@ -704,24 +704,24 @@ def test_mirror_replaying_same_snapshot_keeps_resource_revision(seeded, monkeypa
 
 
 @pytest.mark.parametrize('title,url,mode,expected', [
-    ('AI Reviews Machine Learning', '', 'non-h', ('機器學習',)),
-    ('示例藝名', '', 'h', ('示例藝名',)),
-    ('示例藝名', '', 'non-h', ()),
-    ('示例系列', '', 'non-h', ('系列:示例系列',)),
-    ('sampleartist', '', 'non-h', ()),
-    ('Chair Design', 'https://calendar.google.com.example.org/?q=python', 'non-h', ()),
-    ('情感投資的秘密', '', 'non-h', ()),
-    ('出國留學 · AI翻譯', '', 'h', ()),
-    ('Live session', 'https://youtu.be/example', 'non-h', ()),
-    ('Notes on Linear Algebra', '', 'non-h', ('線性代數',)),
-    ('面試時被問上份工作薪水', '', 'non-h', ('面試談薪',)),
-    ('图像处理基础', '', 'non-h', ('圖像處理',)),
-    ('Math notes | by 資料分析那些事', 'https://medium.com/@data-analysis/math-notes', 'non-h', ()),
-    ('[畫室 (範例甲)] 作品標題', 'https://comic.test/albums-index-aid-100.html', 'h',
+    ('AI Reviews Machine Learning', '', 'general', ('機器學習',)),
+    ('示例藝名', '', 'nsfw', ('示例藝名',)),
+    ('示例藝名', '', 'general', ()),
+    ('示例系列', '', 'general', ('系列:示例系列',)),
+    ('sampleartist', '', 'general', ()),
+    ('Chair Design', 'https://calendar.google.com.example.org/?q=python', 'general', ()),
+    ('情感投資的秘密', '', 'general', ()),
+    ('出國留學 · AI翻譯', '', 'nsfw', ()),
+    ('Live session', 'https://youtu.be/example', 'general', ()),
+    ('Notes on Linear Algebra', '', 'general', ('線性代數',)),
+    ('面試時被問上份工作薪水', '', 'general', ('面試談薪',)),
+    ('图像处理基础', '', 'general', ('圖像處理',)),
+    ('Math notes | by 資料分析那些事', 'https://medium.com/@data-analysis/math-notes', 'general', ()),
+    ('[畫室 (範例甲)] 作品標題', 'https://comic.test/albums-index-aid-100.html', 'nsfw',
      ('漫畫社團:畫室', '漫畫署名:範例甲')),
-    ('［範例甲］另一部作品', 'https://www.comic.test/albums-index-aid-101.html', 'h', ('漫畫署名:範例甲',)),
-    ('[Fantia] [漢化] 作品標題', 'https://comic.test/albums-index-aid-100.html', 'h', ()),
-    ('[General] Reference Notes', 'https://example.org/notes', 'h', ()),
+    ('［範例甲］另一部作品', 'https://www.comic.test/albums-index-aid-101.html', 'nsfw', ('漫畫署名:範例甲',)),
+    ('[Fantia] [漢化] 作品標題', 'https://comic.test/albums-index-aid-100.html', 'nsfw', ()),
+    ('[General] Reference Notes', 'https://example.org/notes', 'nsfw', ()),
 ])
 def test_bookmark_auto_tags_require_topic_evidence(title, url, mode, expected):
     from src.flowinone.bookmarks.auto_tags import infer_bookmark_tags
@@ -758,7 +758,7 @@ def test_mirror_import_recalculates_only_generated_bookmark_tags(seeded, monkeyp
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
     expected = {('sampleartist', 'user'), ('我的標籤', 'user'), ('深度學習', AUTO_TAG_SOURCE)}
     assert links() == expected
-    assert CatalogService(seed.db).get(item_id)['browse_mode'] == 'non-h'
+    assert CatalogService(seed.db).get(item_id)['browse_mode'] == 'general'
     replay = seed.sync.sync(('bookmarks',))['bookmarks']
     assert replay['snapshot_reused'] and not replay['data_changed']
     assert links() == expected
@@ -785,34 +785,34 @@ def test_runtime_bookmark_recommendations_follow_a_synced_folder_move(seeded, mo
         return {**seed.nodes[0], 'id': str(number), 'guid': str(uuid.uuid4()),
                 'url': f'https://example.com/estuary/{number}', 'name': title}
 
-    h = node(101, 'Coastal Estuary Hydrology Atlas')
+    nsfw = node(101, 'Coastal Estuary Hydrology Atlas')
     moved = node(102, 'Coastal Estuary Hydrology Notes')
-    non_h = node(103, 'Coastal Estuary Hydrology Survey')
+    general = node(103, 'Coastal Estuary Hydrology Survey')
     temp = {'type': 'folder', 'name': 'temp', 'guid': str(uuid.uuid4()), 'children': [moved]}
-    entr = {'type': 'folder', 'name': 'ENTR', 'guid': str(uuid.uuid4()), 'children': [temp, non_h]}
-    hin['children'].append(h)
+    entr = {'type': 'folder', 'name': 'ENTR', 'guid': str(uuid.uuid4()), 'children': [temp, general]}
+    hin['children'].append(nsfw)
     root['children'].append(entr)
     write_nodes(seed)
     assert seed.sync.sync(('bookmarks',))['bookmarks']['status'] == 'complete'
     with seed.db.engine.connect() as conn:
         ids = dict(conn.execute(text('SELECT guid,catalog_item_id FROM bookmark_bindings')).all())
-    h_id, moved_id, non_h_id = (ids[n['guid']] for n in (h, moved, non_h))
+    nsfw_id, moved_id, general_id = (ids[n['guid']] for n in (nsfw, moved, general))
     service = DiscoveryService(seed.db)
-    h_scope, non_h_scope = (CatalogQuery.create(mode=m, sources=['bookmarks']) for m in ('h', 'non-h'))
+    nsfw_scope, general_scope = (CatalogQuery.create(mode=m, sources=['bookmarks']) for m in ('nsfw', 'general'))
 
     def targets(item_id, scope):
         return [item['id'] for item in service.related_items(item_id, context=scope)]
 
-    assert targets(h_id, h_scope) == []
-    assert targets(moved_id, non_h_scope) == [non_h_id]
+    assert targets(nsfw_id, nsfw_scope) == []
+    assert targets(moved_id, general_scope) == [general_id]
     entr['children'].remove(temp)
     hin['children'].append(temp)
     write_nodes(seed)
     result = seed.sync.sync(('bookmarks',))['bookmarks']
     assert result['status'] == 'complete' and result['new_bindings'] == result['deleted_bindings'] == 0
-    assert targets(h_id, h_scope) == [moved_id]
-    assert targets(moved_id, h_scope) == [h_id]
-    assert targets(moved_id, non_h_scope) == [] and targets(non_h_id, non_h_scope) == []
+    assert targets(nsfw_id, nsfw_scope) == [moved_id]
+    assert targets(moved_id, nsfw_scope) == [nsfw_id]
+    assert targets(moved_id, general_scope) == [] and targets(general_id, general_scope) == []
 
 
 def test_bookmark_folder_tags_never_drive_recommendations(seeded, monkeypatch, tmp_path):
@@ -840,7 +840,7 @@ def test_bookmark_folder_tags_never_drive_recommendations(seeded, monkeypatch, t
         ids = dict(conn.execute(text('SELECT guid,catalog_item_id FROM bookmark_bindings')).all())
     anchor, other = (ids[node['guid']] for node in (folder_only, unrelated))
     content = ids[root['children'][-1]['guid']]
-    scope = CatalogQuery.create(mode='non-h', sources=['bookmarks'])
+    scope = CatalogQuery.create(mode='general', sources=['bookmarks'])
     catalog, discovery = CatalogService(seed.db), DiscoveryService(seed.db)
     assert 'folder:Music' in catalog.get(anchor)['tags']
     assert not {'音樂', 'Music'} & set(catalog.get(anchor)['tags'])

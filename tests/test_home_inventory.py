@@ -14,8 +14,8 @@ def test_inventory_folds_only_visible_parents_and_never_writes(tmp_path, automat
     sync = CatalogSyncService(db)
     with db.write_transaction() as conn:
         ids = {}
-        for key, kind, source, mode in [('album','album','eagle','h'), ('page','image','eagle','h'),
-            ('independent','image','eagle','h'), ('other','video','eagle','music'), ('local','video','local','h')]:
+        for key, kind, source, mode in [('album','album','eagle','nsfw'), ('page','image','eagle','nsfw'),
+            ('independent','image','eagle','nsfw'), ('other','video','eagle','music'), ('local','video','local','nsfw')]:
             ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                 item_type=kind, title=key, tags=[(mode,source)])
         conn.execute(text('INSERT INTO catalog_album_members VALUES(:a,:m)'), {'a':ids['album'],'m':ids['page']})

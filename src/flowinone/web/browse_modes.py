@@ -1,16 +1,17 @@
 """Resolve browse modes from the current URL or query."""
 from dataclasses import replace
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 from flask import Blueprint, abort, jsonify, redirect, request, url_for
 from werkzeug.datastructures import MultiDict
 
 from src.flowinone.catalog.channels import MEDIA_CHANNELS, MODE_CHANNELS
+from src.flowinone.catalog.mode_compat import LEGACY_ATTRIBUTES, LEGACY_MODES, collection_key
 from src.flowinone.catalog.modes import MODES, MODE_LABELS, normalize_mode
 from .browse_channels import channel_for_url, current_channel, media_scope_return, navigator_return
 
-DEFAULT_MODE = 'non-h'
-MEDIA_SCOPES = ('non-h', 'h')
+DEFAULT_MODE = 'general'
+MEDIA_SCOPES = ('general', 'nsfw')
 bp = Blueprint('browse_modes', __name__)
 
 
@@ -43,8 +44,8 @@ def mode_for_url(value):
     if not mode:
         original = urlsplit(navigator_return(params) or '')
         mode = _url_mode(original.path, parse_qs(original.query)) or channel_for_url(original.geturl())
-    if mode == 'h' and params.get('target', [''])[0].startswith('collection:topic-'):
-        return 'h'
+    if mode == 'nsfw' and params.get('target', [''])[0].startswith('collection:topic-'):
+        return 'nsfw'
     album_reader = target.path.startswith('/albums/') or (
         channel == 'album' and params.get('album_reading', [''])[0] in ('1', 'true', 'yes'))
     return browse_mode_for(channel, mode, allow_music=album_reader)
@@ -68,7 +69,7 @@ def with_browse_mode(value, mode):
 
 
 def apply_mode_preference(query):
-    if query.mode == 'h' and query.target.startswith('collection:topic-'):
+    if query.mode == 'nsfw' and query.target.startswith('collection:topic-'):
         return query
     allow_music = query.album_reading or request.endpoint == 'catalog.album_page'
     if query.channel in MEDIA_CHANNELS and query.mode == 'music' and not allow_music:
@@ -93,7 +94,7 @@ def select_mode():
     channel = channel_for_url(value) if valid_return else ''
     if media_scope:
         if channel not in MEDIA_CHANNELS or mode not in MEDIA_SCOPES:
-            abort(400, description='影片與圖集的範圍可選 H 或 non-H。')
+            abort(400, description='影片與圖集的範圍可選 NSFW 或 General。')
         value = media_scope_return(value, channel)
     if not valid_return:
         value = url_for('catalog.collection_home', mode=mode)
@@ -136,6 +137,41 @@ def mode_state():
     return response
 
 
+def canonical_browse_url(value, *, nested=False):
+    # Only rewrite structural fields. Queries, tags and folder names may literally be "h".
+    if not value.startswith('/') or value.startswith('//') or '\\' in value:
+        return value
+    target = urlsplit(value)
+    parts = target.path.split('/')
+    if len(parts) >= 3:
+        if parts[1] == 'home':
+            parts[2] = LEGACY_MODES.get(parts[2], parts[2])
+        elif parts[1] == 'collections':
+            parts[2] = collection_key(parts[2])
+        elif parts[1:3] == ['library', 'collections'] and len(parts) > 3:
+            parts[3] = collection_key(parts[3])
+        elif parts[1] == 'static':
+            parts[2] = {'collection_non_h.svg': 'collection_general.svg',
+                        'collection_h.svg': 'collection_nsfw.svg'}.get(parts[2], parts[2])
+    path = '/'.join(parts)
+    mode_key = 'browse_mode' if path.startswith('/chrome/') else 'mode'
+    pairs = parse_qsl(target.query, keep_blank_values=True)
+    updated = []
+    for key, item in pairs:
+        if key == mode_key or (key in ('channel', 'entry') and item == 'non-h'):
+            item = LEGACY_MODES.get(item.strip().lower(), item)
+        elif key == 'attribute':
+            item = LEGACY_ATTRIBUTES.get(item, item)
+        elif key == 'target' and item.startswith('collection:'):
+            item = 'collection:' + collection_key(item.partition(':')[2])
+        elif key == 'return_to' and not nested:
+            item = canonical_browse_url(item, nested=True)
+        updated.append((key, item))
+    if path == target.path and pairs == updated:
+        return value
+    return urlunsplit(('', '', path, urlencode(updated), target.fragment))
+
+
 def register_browse_modes(app):
     app.register_blueprint(bp)
 
@@ -144,13 +180,19 @@ def register_browse_modes(app):
         if len(request.args.getlist('mode')) > 1 or len(request.form.getlist('mode')) > 1:
             abort(400, description='一次只能選擇一個瀏覽模式。')
 
+        if request.method in ('GET', 'HEAD'):
+            current = quote(request.path, safe="/:@") + '?' + request.query_string.decode('latin-1')
+            destination = canonical_browse_url(current)
+            if destination != current:
+                return redirect(destination, code=308)
+
     @app.context_processor
     def mode_context():
         mode = current_mode()
         channel = current_channel()
         from src.flowinone.catalog.navigation import current_entry
         entry = current_entry()
-        navigator_scope = request.endpoint == 'catalog.navigator_page' and channel in ('', 'non-h')
+        navigator_scope = request.endpoint == 'catalog.navigator_page' and channel in ('', 'general')
         return {'browse_mode': mode, 'browse_modes': MODES, 'browse_mode_label': MODE_LABELS[mode],
                 'browse_scope_options': tuple((key, MODE_LABELS[key]) for key in MEDIA_SCOPES)
                 if (not entry or entry["show_mode"]) and (navigator_scope or channel in MEDIA_CHANNELS) and mode in MEDIA_SCOPES else ()}

@@ -28,7 +28,7 @@ def test_watch_browses_members_uploader_works_by_member_id(channel_library):
     app, database, _, _, _, _ = channel_library
     sync = CatalogSyncService(database)
 
-    def add(conn, key, number, name=None, host='members.test', mode='non-h', tags=()):
+    def add(conn, key, number, name=None, host='members.test', mode='general', tags=()):
         url = f'https://{host}/v/{key}.html'
         item_id = sync._upsert(
             conn, identity_key=f'video-{key}', source_kind='eagle', source_key=f'video-{key}',
@@ -54,12 +54,12 @@ def test_watch_browses_members_uploader_works_by_member_id(channel_library):
         unnamed = add(conn, 3, '42')
         add(conn, 4, '43', '帳號暱稱')
         other_site = add(conn, 5, '42', '帳號暱稱', host='elsewhere.test')
-        add(conn, 6, '42', '帳號暱稱', mode='h')
+        add(conn, 6, '42', '帳號暱稱', mode='nsfw')
 
     client = app.test_client()
-    other_site_page = soup(client, f'/watch/{other_site}/?source=eagle&mode=non-h')
+    other_site_page = soup(client, f'/watch/{other_site}/?source=eagle&mode=general')
     assert other_site_page.select_one('[data-video-uploader]') is None
-    unnamed_page = soup(client, f'/watch/{unnamed}/?source=eagle&mode=non-h')
+    unnamed_page = soup(client, f'/watch/{unnamed}/?source=eagle&mode=general')
     assert 'Members 會員 #42' in unnamed_page.select_one('[data-video-uploader]').get_text()
 
     server = make_server('127.0.0.1', 0, app, threaded=True)
@@ -70,7 +70,7 @@ def test_watch_browses_members_uploader_works_by_member_id(channel_library):
             browser = p.chromium.launch(channel='chrome', headless=True)
             for width, ui in ((1280, 'baseline'), (1440, 'workbench')):
                 page = browser.new_page(viewport={'width': width, 'height': 900})
-                back = quote('/navigator/?channel=video&mode=non-h&source=eagle&q=old', safe='')
+                back = quote('/navigator/?channel=video&mode=general&source=eagle&q=old', safe='')
                 for path in (f'/watch/{current}/', '/EAGLE_video/video-1/'):
                     assert page.goto(f'http://127.0.0.1:{server.server_port}{path}?return_to={back}&ui={ui}').ok
                     header = page.locator('.video-reading-header')
@@ -122,7 +122,7 @@ def test_watch_ranks_people_series_and_topics_before_tags(channel_library):
         return sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                             item_type='video', title=title, original_url=url,
                             detail_uri='/video/example.mp4', tags=tags,
-                            thumbnail_ref='/static/collection_non_h.svg')
+                            thumbnail_ref='/static/collection_general.svg')
 
     original = 'https://www.youtube.com/watch?v=M7lc1UVf-VE'
     with database.write_transaction() as conn:
@@ -139,7 +139,7 @@ def test_watch_ranks_people_series_and_topics_before_tags(channel_library):
         folder_tag = add(conn, 'folder-tag', 'Folder only', tags=[('Botany', 'folder')])
         hidden = add(conn, 'hidden', 'Field Notes Episode 3')
         outside = add(conn, 'outside', 'Field Notes Episode 4', source='eagle')
-        other_mode = add(conn, 'other-mode', 'Field Notes Episode 5', tags=[('h', 'user')])
+        other_mode = add(conn, 'other-mode', 'Field Notes Episode 5', tags=[('nsfw', 'user')])
 
     classifications = ClassificationService(database)
     AliasService(database).save('people', 'A. Lee', 'Alex Lee')
@@ -193,7 +193,7 @@ def test_related_collections_list_playlists_containing_this_video_in_scope(chann
         hidden = add(conn, 'Hidden river', ['pond'])
         add(conn, 'Pond illustration', ['pond'], kind='image')
         add(conn, 'Pond eagle', ['pond'], source='eagle')
-        add(conn, 'Other mode', ['pond', 'h'])
+        add(conn, 'Other mode', ['pond', 'nsfw'])
         conn.execute(text("""
             INSERT INTO catalog_series VALUES ('series-river', 'River Survey', 'video', 'episode', '2026-11-21')
         """))
@@ -202,14 +202,14 @@ def test_related_collections_list_playlists_containing_this_video_in_scope(chann
     CatalogService(database).record_event(hidden, 'hide')
 
     smart = SmartCollectionService(database)
-    smart.save('Field guide', 'non-h', '', {**empty_rules(), 'tags': ['field-guide']})
-    current_list = smart.save('Pond collection', 'non-h', '', {**empty_rules(), 'tags': ['pond']})
-    same_members = smart.save('Alternate river playlist', 'non-h', '', {**empty_rules(), 'tags': ['river-survey']})
-    single = smart.save('Single video', 'non-h', '', {**empty_rules(), 'tags': ['singleton']})
-    smart.save('Other mode', 'h', '', {**empty_rules(), 'tags': ['pond']})
+    smart.save('Field guide', 'general', '', {**empty_rules(), 'tags': ['field-guide']})
+    current_list = smart.save('Pond collection', 'general', '', {**empty_rules(), 'tags': ['pond']})
+    same_members = smart.save('Alternate river playlist', 'general', '', {**empty_rules(), 'tags': ['river-survey']})
+    single = smart.save('Single video', 'general', '', {**empty_rules(), 'tags': ['singleton']})
+    smart.save('Other mode', 'nsfw', '', {**empty_rules(), 'tags': ['pond']})
 
     client = app.test_client()
-    back = quote('/navigator/?channel=video&mode=non-h&source=local', safe='')
+    back = quote('/navigator/?channel=video&mode=general&source=local', safe='')
     expected_members = {
         'series-river': [current, episode],
         current_list.key: [current, pond],
@@ -229,7 +229,7 @@ def test_related_collections_list_playlists_containing_this_video_in_scope(chann
             href = card['href']
             filters = parse_qs(urlsplit(href).query)
             assert filters['source'] == ['local']
-            assert filters['channel'] == ['video'] and filters['mode'] == ['non-h']
+            assert filters['channel'] == ['video'] and filters['mode'] == ['general']
             assert filters['ui'] == ['workbench']
             assert card.select_one('small').text == f'{len(members)} 部影片'
             destination = soup(client, href)
@@ -275,7 +275,7 @@ def watch_test_server(app, tmp_path, monkeypatch):
 def test_load_more_watch_recommendations(channel_library, tmp_path, monkeypatch, width):
     playwright = pytest.importorskip('playwright.sync_api')
     app, database, ids, *_ = channel_library
-    anchor = ids['local-non-h-video']
+    anchor = ids['local-general-video']
     tag = 'pagination-botany'
     ClassificationService(database).replace_tags(anchor, [tag])
     sync = CatalogSyncService(database)
@@ -287,7 +287,7 @@ def test_load_more_watch_recommendations(channel_library, tmp_path, monkeypatch,
             title=f'Plant study {number}', detail_uri=f'/video/{key}.mp4',
             original_url=f'https://example.test/watch/{original_number or number}',
             tags=[(label, 'user') for label in tags], captured_at=f'2026-10-01T00:{number:02}:00',
-            thumbnail_ref='/static/collection_non_h.svg',
+            thumbnail_ref='/static/collection_general.svg',
         )
 
     with database.write_transaction() as conn:
@@ -295,10 +295,10 @@ def test_load_more_watch_recommendations(channel_library, tmp_path, monkeypatch,
         add(conn, 0, original_number=42)
         add(conn, 43, source='eagle')
         add(conn, 44, tags=())
-        add(conn, 45, tags=(tag, 'h'))
+        add(conn, 45, tags=(tag, 'nsfw'))
 
-    back = f'/navigator/?channel=video&mode=non-h&source=local&tags={tag}#item-{anchor}'
-    path = f'/watch/{anchor}/' if width == 1280 else '/video/Watch/local-non-h-video.mp4'
+    back = f'/navigator/?channel=video&mode=general&source=local&tags={tag}#item-{anchor}'
+    path = f'/watch/{anchor}/' if width == 1280 else '/video/Watch/local-general-video.mp4'
     path += '?return_to=' + quote(back, safe='')
     with watch_test_server(app, tmp_path, monkeypatch) as base, playwright.sync_playwright() as p:
         browser = p.chromium.launch(channel='chrome', headless=True)
@@ -375,7 +375,7 @@ def test_smart_playlist_manual_steps_and_original_return(channel_library, tmp_pa
         for title, source, kind, tags in (
             ('Pond A', 'local', 'video', ['pond']), ('Pond B', 'local', 'video', ['pond']),
             ('Pond C', 'local', 'video', ['pond']), ('Pond Hidden', 'local', 'video', ['pond']),
-            ('Pond H', 'local', 'video', ['pond', 'h']), ('Pond Eagle', 'eagle', 'video', ['pond']),
+            ('Pond NSFW', 'local', 'video', ['pond', 'nsfw']), ('Pond Eagle', 'eagle', 'video', ['pond']),
             ('Pond Photo', 'local', 'image', ['pond']), ('Pond outside', 'local', 'video', []),
         ):
             item_id = sync._upsert(conn, identity_key=title, source_kind=source, source_key=title,
@@ -384,12 +384,12 @@ def test_smart_playlist_manual_steps_and_original_return(channel_library, tmp_pa
             if title == 'Pond Hidden':
                 hidden = item_id
     CatalogService(database).record_event(hidden, 'hide')
-    collection = SmartCollectionService(database).save('Pond collection', 'non-h', '',
+    collection = SmartCollectionService(database).save('Pond collection', 'general', '',
                                                         {**empty_rules(), 'tags': ['pond']})
     with watch_test_server(app, tmp_path, monkeypatch) as base, playwright.sync_playwright() as p:
         browser = p.chromium.launch(channel='chrome', headless=True)
         page = browser.new_page(viewport={'width': width, 'height': 900})
-        page.goto(f'{base}/navigator/?channel=video&mode=non-h&source=local&target=collection:{collection.key}&{order}&ui={ui}')
+        page.goto(f'{base}/navigator/?channel=video&mode=general&source=local&target=collection:{collection.key}&{order}&ui={ui}')
         covers = page.locator('[data-gallery-view] .gallery-card-media')
         titles = [label.removeprefix('觀看 ') for label in
                   covers.evaluate_all('links => links.map(link => link.getAttribute("aria-label"))')]
@@ -452,7 +452,7 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             page = browser.new_page(viewport={'width': width, 'height': 900})
             requests = []
             page.on('request', lambda req: requests.append(req.method + ' ' + req.url))
-            item_id = ids[f'{source}-non-h-video']
+            item_id = ids[f'{source}-general-video']
             page.goto(f'{base}/navigator/?channel=video&source={source}&ui={ui}')
             card = page.locator(f'[data-navigator-item="{item_id}"]')
             favorite = card.locator('.navigator-favorite')
@@ -695,8 +695,8 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
             playwright.expect(cover).to_be_focused()
             playwright.expect(cover).to_have_attribute('title', '看到 0:10')
 
-            legacy_path = (f'/EAGLE_video/{source}-non-h-video/' if source == 'eagle'
-                           else f'/video/Watch/{source}-non-h-video.mp4')
+            legacy_path = (f'/EAGLE_video/{source}-general-video/' if source == 'eagle'
+                           else f'/video/Watch/{source}-general-video.mp4')
             back = quote(f'/navigator/?scope=all&source={source}&sort=random', safe='')
             page.goto(f'{base}{legacy_path}?return_to={back}&ui={ui}')
             playwright.expect(slider).to_be_enabled()
@@ -756,7 +756,7 @@ def test_watch_player_controls(channel_library, tmp_path, monkeypatch, width, ui
 def test_watch_player_fullscreen(channel_library, tmp_path, monkeypatch, width, ui, source, native):
     playwright = pytest.importorskip('playwright.sync_api')
     app, _, ids, _, _, _ = channel_library
-    item_id = ids[f'{source}-non-h-video']
+    item_id = ids[f'{source}-general-video']
     with watch_test_server(app, tmp_path, monkeypatch) as base:
         with playwright.sync_playwright() as p, p.chromium.launch(channel='chrome', headless=not native) as browser:
             page = browser.new_page(viewport={'width': width, 'height': 900})
@@ -820,16 +820,16 @@ def test_watch_player_fullscreen(channel_library, tmp_path, monkeypatch, width, 
 def test_same_face_candidates_show_tiers_and_seek_both_videos(channel_library, tmp_path, monkeypatch, width, ui):
     playwright = pytest.importorskip('playwright.sync_api')
     app, db, ids, _, library, _ = channel_library
-    current = ids['eagle-non-h-video']
-    other_mode = ids['eagle-h-video']
+    current = ids['eagle-general-video']
+    other_mode = ids['eagle-nsfw-video']
     sync = CatalogSyncService(db)
     with db.write_transaction() as conn:
         peers = {}
         for tier in ('strong','review'):
             peers[tier] = sync._upsert(
                 conn, identity_key=tier, source_kind='eagle', source_key=tier, item_type='video',
-                title=tier, detail_uri=f'/EAGLE_video/{tier}/', tags=[('non-h','eagle')])
-        for item, key in [(current,'eagle-non-h-video'),(other_mode,'eagle-h-video'),*(
+                title=tier, detail_uri=f'/EAGLE_video/{tier}/', tags=[('general','eagle')])
+        for item, key in [(current,'eagle-general-video'),(other_mode,'eagle-nsfw-video'),*(
             (item,key) for key,item in peers.items())]:
             conn.execute(text("""INSERT INTO catalog_video_face_scans
                 SELECT i.id,:library,o.source_key,
@@ -847,7 +847,7 @@ def test_same_face_candidates_show_tiers_and_seek_both_videos(channel_library, t
     with watch_test_server(app,tmp_path,monkeypatch) as base, playwright.sync_playwright() as p:
         browser = p.chromium.launch(channel='chrome',headless=True)
         page = browser.new_page(viewport={'width':width,'height':900})
-        assert page.goto(f'{base}/watch/{current}/?source=eagle&mode=non-h&ui={ui}').ok
+        assert page.goto(f'{base}/watch/{current}/?source=eagle&mode=general&ui={ui}').ok
         page.locator('.video-metadata > summary').click()
         fold = page.locator('[data-video-face-candidates]')
         summary = fold.locator('summary')

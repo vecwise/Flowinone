@@ -11,12 +11,13 @@ import re
 from sqlalchemy import text
 
 from src.flowinone.identifiers import new_id, utc_now_text
+from .mode_compat import HASH_MODES
 from .modes import MODES, normalize_mode
 
 ALGORITHM = 'explicit-taste-v1'
 VALUES = {'like': 1, 'dislike': -1, 'none': 0}
 LABELS = {1: 'like', -1: 'dislike', 0: 'none'}
-_STOP = {'h', 'non-h', 'non', 'music', 'the', 'and', 'for', 'with', 'from',
+_STOP = {'h', 'non-h', 'nsfw', 'general', 'non', 'music', 'the', 'and', 'for', 'with', 'from',
          'this', 'that', 'http', 'https', 'www', 'com', 'untitled', 'reference', '未命名'}
 
 
@@ -76,7 +77,7 @@ def load_profile(conn, mode):
     rows = conn.execute(text('''SELECT f.catalog_item_id,f.value,f.features_json
         FROM catalog_preference_feedback f JOIN catalog_items i ON i.id=f.catalog_item_id
         WHERE f.mode=:mode AND i.is_deleted=0 ORDER BY f.catalog_item_id'''), {'mode': mode}).mappings().all()
-    digest = hashlib.sha256(json.dumps([ALGORITHM, mode, [list(row.values()) for row in rows]], ensure_ascii=False).encode()).hexdigest()[:24]
+    digest = hashlib.sha256(json.dumps([ALGORITHM, HASH_MODES.get(mode, mode), [list(row.values()) for row in rows]], ensure_ascii=False).encode()).hexdigest()[:24]
     weights = {'tags': Counter(), 'words': Counter()}
     for row in rows:
         snapshot = json.loads(row['features_json'])

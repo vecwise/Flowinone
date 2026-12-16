@@ -26,7 +26,7 @@ class HomeWarmWorker:
         service = CatalogService(self.database)
         return (service._browse_cache_context(CatalogQuery.create()),
                 datetime.now(timezone.utc).date().isoformat(),
-                tuple(str(HomePreferenceService(self.database).list(mode)) for mode in ('h','non-h','music')))
+                tuple(str(HomePreferenceService(self.database).list(mode)) for mode in ('nsfw','general','music')))
 
     def warm_once(self):
         if self.stop_event.is_set() or any(
@@ -40,8 +40,8 @@ class HomeWarmWorker:
             return False
         service = HomeDiscoveryService(self.database)
         revision = service.catalog.catalog_revision()
-        modes = ('h', 'non-h', 'music')
-        anchor = CatalogQuery.create(mode='h', sources=('local',))
+        modes = ('nsfw', 'general', 'music')
+        anchor = CatalogQuery.create(mode='nsfw', sources=('local',))
         # A revision-bound cache hit is enough to leave missing day/source
         # scopes to the page that needs them. The anchor ignores activity-only
         # revisions, which still invalidate the page's own exact cache key.

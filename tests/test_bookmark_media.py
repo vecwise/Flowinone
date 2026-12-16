@@ -116,7 +116,7 @@ def test_links_use_only_available_matching_media_and_support_old_local_metadata(
     assert [link['label'] for link in copies] == [
         '觀看已下載影片 · Downloaded video（本機）', '觀看已下載影片 · Eagle copy（EAGLE）',
     ]
-    ClassificationService(db).update(duplicate, {'browse_mode': ['H']})
+    ClassificationService(db).update(duplicate, {'browse_mode': ['NSFW']})
     assert [link['label'] for link in links('video')] == ['觀看已下載影片']
 
     BookmarkArchiveService(db).set_archived(ids['video'], True)
@@ -476,14 +476,14 @@ def test_batch_download_links_match_single_and_respect_visibility(downloads):
     client = app.test_client()
     endpoint = '/api/catalog/bookmark-media'
     selection = [ids[name] for name in ('video', 'album', 'missing')]
-    links = client.post(endpoint, json={'item_ids': selection, 'mode': 'non-h'}).json['links']
+    links = client.post(endpoint, json={'item_ids': selection, 'mode': 'general'}).json['links']
     assert set(links) == set(selection[:2])
     for item_id in selection[:2]:
         assert links[item_id] == client.get(
             f'/api/catalog/items/{item_id}?source=bookmarks').json['bookmark_media_links']
     assert client.post(endpoint, json={'item_ids': selection, 'mode': 'music'}).json['links'] == {}
-    assert client.post(endpoint, json={'item_ids': selection * 34, 'mode': 'non-h'}).status_code == 400
+    assert client.post(endpoint, json={'item_ids': selection * 34, 'mode': 'general'}).status_code == 400
     with db.write_transaction() as conn:
         conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind='local'"))
-    remaining = client.post(endpoint, json={'item_ids': selection, 'mode': 'non-h'}).json['links']
+    remaining = client.post(endpoint, json={'item_ids': selection, 'mode': 'general'}).json['links']
     assert set(remaining) == {ids['album']}

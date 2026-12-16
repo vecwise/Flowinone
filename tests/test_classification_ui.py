@@ -138,7 +138,7 @@ def test_classification_desktop_edit_filter_and_columns(classification_app, widt
             page.locator('[data-inventory-dialog] .classification-summary').wait_for()
             page.keyboard.press('Escape')
             assert not page.locator('[data-inventory-dialog]').is_visible()
-            page.goto(f'{base}/navigator/?source=local&mode=h&attribute=country%3D%E5%8F%B0%E7%81%A3&ui={ui}', wait_until='networkidle')
+            page.goto(f'{base}/navigator/?source=local&mode=nsfw&attribute=country%3D%E5%8F%B0%E7%81%A3&ui={ui}', wait_until='networkidle')
             assert page.locator('[data-navigator-item]').count() == 1
             card = page.locator('[data-navigator-item]')
             card.hover()
@@ -297,7 +297,7 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
             page.on('pageerror', lambda error: errors.append(str(error)))
             base = f'http://127.0.0.1:{server.server_port}'
             for path, count_selector, apply_name in [('/library/', '[data-inventory-item]', '套用'),
-                    ('/navigator/?source=local&mode=non-h', '[data-navigator-item]', '套用篩選')]:
+                    ('/navigator/?source=local&mode=general', '[data-navigator-item]', '套用篩選')]:
                 page.goto(base + path + ('&' if '?' in path else '?') + 'ui=' + ui, wait_until='networkidle')
                 if path.startswith('/navigator/'):
                     page.locator('.catalog-result-options > summary').click()

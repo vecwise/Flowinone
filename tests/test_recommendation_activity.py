@@ -48,7 +48,7 @@ def video_recommendations(channel_library):
 def test_video_weighting_changes_top_four_and_keeps_legacy_baseline(video_recommendations):
     _, db, anchor, weak, strong = video_recommendations
     catalog = CatalogService(db)
-    scope = CatalogQuery.create(channel='video', mode='non-h', sources=['local'])
+    scope = CatalogQuery.create(channel='video', mode='general', sources=['local'])
     item = catalog.get(anchor)
     baseline = related_videos(catalog, item, scope, ranking=BASELINE)
     weighted = related_videos(catalog, item, scope, ranking=WEIGHTED_TAGS)
@@ -76,7 +76,7 @@ def album_recommendations(albums):
 
 def test_album_ranks_by_distinct_visible_image_coverage(album_recommendations):
     app, _, db, catalog, ids, reading = album_recommendations
-    scope = CatalogQuery.create(channel='album', mode='non-h', sources=['eagle'])
+    scope = CatalogQuery.create(channel='album', mode='general', sources=['eagle'])
     with app.test_request_context():
         def first_four(ranking):
             return related_context(catalog, catalog.get(ids['work']), scope, None, None, ranking=ranking)['related'][:4]
@@ -110,7 +110,7 @@ def test_album_excludes_organization_and_site_evidence_but_keeps_filters(album_r
             (source_item_id,target_item_id,relation_type,score,reason_json,algorithm_version,computed_at)
             VALUES(:anchor,:other,'metadata_similar',1,:reason,'metadata-v1','2026-11-27')"""),
             {'anchor': anchor, 'other': same_site, 'reason': '{"shared":["tag:已整理示例","word:photolibrary"]}'})
-    scope = CatalogQuery.create(channel='album', mode='non-h', sources=['eagle'])
+    scope = CatalogQuery.create(channel='album', mode='general', sources=['eagle'])
     with app.test_request_context():
         def related(ranking):
             return related_context(catalog, catalog.get(anchor), scope, None, None, ranking=ranking)['related']
@@ -120,9 +120,9 @@ def test_album_excludes_organization_and_site_evidence_but_keeps_filters(album_r
         tags.replace_tags(anchor, noisy)
         assert not related(ALBUM_RANKING)
     for tag in noisy:
-        assert same_site in catalog.matching_ids(CatalogQuery.create(channel='album', mode='non-h',
+        assert same_site in catalog.matching_ids(CatalogQuery.create(channel='album', mode='general',
             sources=['eagle'], tags=[tag]), [same_site])
-    assert same_site in catalog.matching_ids(CatalogQuery.create(channel='album', mode='non-h',
+    assert same_site in catalog.matching_ids(CatalogQuery.create(channel='album', mode='general',
         sources=['eagle'], site_domain='photolibrary.example'), [same_site])
 
 
@@ -155,7 +155,7 @@ def test_album_title_fallback_uses_content_and_skips_mirrors_and_site_labels(alb
         previous = add('series-previous', '山間天文觀測（二）')
         previous_mirror = add('series-previous-mirror', '山間天文觀測(02) - MirrorHub', host='mirrorhub.example')
 
-    scope = CatalogQuery.create(channel='album', mode='non-h', sources=['resources'])
+    scope = CatalogQuery.create(channel='album', mode='general', sources=['resources'])
     with app.test_request_context():
         def recommendations(item_id, ranking):
             return related_context(catalog, catalog.get(item_id), scope, None, None, ranking=ranking)['related']

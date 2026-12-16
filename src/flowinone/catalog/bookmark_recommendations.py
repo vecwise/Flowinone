@@ -155,7 +155,7 @@ class BookmarkRecommendationIndex:
         from .modes import ModeService, bookmark_membership, folder_pattern
         predicate, params = 'i.browse_mode=:mode', {'mode':query.mode}
         if query.mode == 'music':
-            predicate = "i.browse_mode='non-h' AND " + bookmark_membership()
+            predicate = "i.browse_mode='general' AND " + bookmark_membership()
             params = {'bookmark_group':folder_pattern(ModeService._folders(conn)['music'])}
         for row in conn.execute(text(f"""
             SELECT i.id,i.title,i.original_url,o.original_url AS url
@@ -301,7 +301,7 @@ def related_bookmarks(catalog, item_id, context, limit):
             item = catalog.get(match.item_id)
         except LookupError:
             continue
-        if not item['hidden'] and item['browse_mode'] == ('non-h' if context.mode == 'music' else context.mode):
+        if not item['hidden'] and item['browse_mode'] == ('general' if context.mode == 'music' else context.mode):
             output.append({**item, 'relation_type': 'bookmark_related', 'score': match.similarity,
                            'reason': {'kind': match.kind, 'evidence': match.evidence},
                            'recommendation_reason': match.reason})

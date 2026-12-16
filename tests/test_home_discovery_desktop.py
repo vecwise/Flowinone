@@ -23,11 +23,11 @@ def desktop_home(albums):
         for page in range(1,4):
             items.append({'id':f'{folder}-page-{page}','name':f'{page}.jpg','media_type':'image',
                           'ext':'jpg','folders':[folder],'tags':['nature'],
-                          'thumbnail_route':'/static/collection_h.svg','modified_at':'1'})
+                          'thumbnail_route':'/static/collection_nsfw.svg','modified_at':'1'})
     for index in range(3):
         items.append({'id':f'home-video-{index}','name':f'Nature clip {index}','media_type':'video',
                       'ext':'mp4','folders':['videos'],'tags':['nature'],
-                      'thumbnail_route':'/static/collection_h.svg','modified_at':'1'})
+                      'thumbnail_route':'/static/collection_nsfw.svg','modified_at':'1'})
     # Distinct groups exercise a populated discovery grid, not only the
     # intentionally deduplicated small-library/empty-shelf state.
     for topic in ('architecture','travel','landscape','street','ceramics','portrait light',
@@ -35,21 +35,21 @@ def desktop_home(albums):
         for index in range(3):
             items.append({'id':f'home-{topic}-{index}','name':f'{topic.title()} clip {index}',
                           'media_type':'video','ext':'mp4','folders':['videos'],'tags':[topic],
-                          'thumbnail_route':'/static/collection_h.svg','modified_at':'1'})
+                          'thumbnail_route':'/static/collection_nsfw.svg','modified_at':'1'})
     sync.sync(['eagle'])
-    ModeService(db).set_library_mode(signature,'h')
+    ModeService(db).set_library_mode(signature,'nsfw')
     with db.engine.connect() as conn:
         books=conn.execute(text("SELECT id FROM catalog_items WHERE item_type='album'")).scalars().all()
     for item in books:
         ClassificationService(db).replace_tags(item,['nature'])
         ClassificationService(db).update(item,{'people':['Artist A'],'topics':['Portrait']})
     with db.write_transaction() as conn:
-        for mode,kind,source,label in [('music','web_page','bookmarks','Ambient'),('non-h','web_page','resources','Learning')]:
+        for mode,kind,source,label in [('music','web_page','bookmarks','Ambient'),('general','web_page','resources','Learning')]:
             for index in range(3):
                 sync._upsert(conn,identity_key=f'{mode}-{index}',source_kind=source,source_key=f'{mode}-{index}',
                     item_type=kind,title=f'{label} collection {index}',tags=[(label,source)],
                     metadata={'folder_path':'Music'} if mode == 'music' else {'browse_mode':mode},
-                    thumbnail_ref='/static/collection_non_h.svg',
+                    thumbnail_ref='/static/collection_general.svg',
                     detail_uri='https://example.test/'+mode+str(index))
     return app,db
 
@@ -70,7 +70,7 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
             context=browser.new_context(viewport={'width':width,'height':900})
             page=context.new_page();errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))
-            page.goto(base+'/home/h/?source=eagle&ui='+ui,wait_until='networkidle')
+            page.goto(base+'/home/nsfw/?source=eagle&ui='+ui,wait_until='networkidle')
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             assert page.locator('.gallery-card').count()==0
             assert page.locator('#global-source-form').count()==1
@@ -105,7 +105,7 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
             page.locator('#collection-label').fill('Saved nature topic')
             with page.expect_navigation(wait_until='networkidle'):
                 page.locator('button[name="action"][value="save"]').click()
-            page.goto(base+'/home/h/?source=eagle&ui='+ui,wait_until='networkidle')
+            page.goto(base+'/home/nsfw/?source=eagle&ui='+ui,wait_until='networkidle')
             saved=page.locator(f'[data-collection="{saved_key}"]').locator('xpath=..')
             saved.locator('summary').click()
             with page.expect_navigation(wait_until='networkidle'):
@@ -115,10 +115,10 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
             row=page.locator('.home-preference-list li').filter(has_text='Saved nature topic')
             with page.expect_navigation(wait_until='networkidle'):
                 row.get_by_role('button',name='恢復到首頁',exact=True).click()
-            page.goto(base+'/home/h/?source=eagle&ui='+ui,wait_until='networkidle')
+            page.goto(base+'/home/nsfw/?source=eagle&ui='+ui,wait_until='networkidle')
             page.locator(f'[data-collection="{saved_key}"]').click()
             payload=json.loads(page.locator('[data-navigator-query-payload]').get_attribute('data-navigator-query-payload'))
-            assert payload['presentation']=='works' and payload['mode']=='h' and payload['sources']==['eagle']
+            assert payload['presentation']=='works' and payload['mode']=='nsfw' and payload['sources']==['eagle']
             assert page.locator('.collection-type-tabs').is_visible()
             page.locator('.collection-type-tabs').get_by_role('link',name='漫畫／圖集',exact=True).click()
             assert parse_qs(urlsplit(page.url).query)['media']==['album']
@@ -135,11 +135,11 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
             page.locator('#globalSearch').press('Enter')
             expect(page.get_by_role('link', name='開啟圖集 Portrait book 0', exact=True)).to_be_visible()
             collection_search = parse_qs(urlsplit(page.url).query)
-            assert collection_search['channel'] == ['album'] and collection_search['mode'] == ['h']
+            assert collection_search['channel'] == ['album'] and collection_search['mode'] == ['nsfw']
             assert collection_search['source'] == ['eagle']
             assert not {'target', 'album_reading', 'return_to', 'presentation', 'tags'} & collection_search.keys()
             for channel in ('', 'album'):
-                params = {'mode': 'h', 'source': 'eagle', 'q': TITLE, 'ui': ui}
+                params = {'mode': 'nsfw', 'source': 'eagle', 'q': TITLE, 'ui': ui}
                 if channel:
                     params['channel'] = channel
                 page.goto(base+'/navigator/?'+urlencode(params), wait_until='networkidle')
@@ -164,16 +164,16 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
                 result_params = parse_qs(urlsplit(page.url).query)
                 assert result_params['channel'] == ['album']
                 assert 'album_reading' not in result_params and 'target' not in result_params
-            page.goto(base+'/home/h/?source=eagle&ui='+ui, wait_until='networkidle')
-            # Source and UI persist; the other modes never reuse H entries.
+            page.goto(base+'/home/nsfw/?source=eagle&ui='+ui, wait_until='networkidle')
+            # Source and UI persist; the other modes never reuse NSFW entries.
             page.locator('[data-global-source-all]').click()
             with page.expect_navigation(wait_until='networkidle'):
                 page.get_by_role('button',name='Apply／套用來源',exact=True).click()
-            for mode,label in [('music','Ambient'),('non-h','Learning')]:
+            for mode,label in [('music','Ambient'),('general','Learning')]:
                 if mode == 'music':
                     # Legacy discovery links remain readable, but Music now has its own shortcut.
                     expect(page.locator('#browse-mode [value=music]')).to_have_count(0)
-                    page.goto(page.url.replace('/home/h/', '/home/music/'), wait_until='networkidle')
+                    page.goto(page.url.replace('/home/nsfw/', '/home/music/'), wait_until='networkidle')
                 else:
                     with page.expect_navigation(wait_until='networkidle'):
                         page.locator('#browse-mode').select_option(mode)
@@ -210,7 +210,7 @@ def test_home_layouts_persist_and_follow_sources(desktop_home, width):
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f'http://127.0.0.1:{server.server_port}'
-    home = base + '/home/h/?source=eagle&ui=workbench'
+    home = base + '/home/nsfw/?source=eagle&ui=workbench'
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome')

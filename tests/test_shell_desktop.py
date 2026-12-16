@@ -24,7 +24,7 @@ def desktop(navigation, request, monkeypatch, tmp_path):
                          '{"type":"url","name":"Chrome article","url":"https://example.test/chrome"}]}}}')
     app.config['CHROME_BOOKMARK_PATH'] = str(bookmarks)
     sync = CatalogSyncService(db)
-    covers = ['collection_non_h', 'collection_music', 'collection_career', 'default_video_thumbnail']
+    covers = ['collection_general', 'collection_music', 'collection_career', 'default_video_thumbnail']
     with db.write_transaction() as conn:
         for index in range(16):
             for kind in ('album', 'video'):
@@ -54,7 +54,7 @@ def desktop(navigation, request, monkeypatch, tmp_path):
 
 def frame(page):
     expect(page.locator('.app-nav')).to_have_count(1)
-    expect(page.locator('.nav-links a')).to_have_text(['首頁', '我的收藏', 'non-H', 'Music', '影片', '漫畫／圖集'])
+    expect(page.locator('.nav-links a')).to_have_text(['首頁', '我的收藏', 'General', 'Music', '影片', '漫畫／圖集'])
     expect(page.locator('#app-sidebar')).to_have_count(1)
     gear = page.get_by_role('link', name='設定與管理', exact=True)
     assert urlsplit(gear.get_attribute('href')).path == '/library/'
@@ -72,7 +72,7 @@ def test_navigation_sidebar_and_management(desktop):
     page, width = desktop
     toggle = page.locator('#sidebar-toggle')
     side = page.locator('#app-sidebar')
-    for path in ['/home/', '/home/h/', '/home/music/', '/home/collections/',
+    for path in ['/home/', '/home/nsfw/', '/home/music/', '/home/collections/',
                  '/EAGLE_folders/', '/chrome/bookmark_bar/', '/folders/']:
         assert page.goto(path).ok
         frame(page)
@@ -118,7 +118,7 @@ def test_navigation_sidebar_and_management(desktop):
     toggle.click()
     expect(side).to_be_hidden()
 
-    page.goto('/navigator/?ui=workbench&mode=non-h')
+    page.goto('/navigator/?ui=workbench&mode=general')
     toggle.click()
     side.locator('[data-shortcuts] a').first.click()
     page.wait_for_url('**/*target=*')
@@ -148,7 +148,7 @@ def test_navigation_sidebar_and_management(desktop):
 @pytest.mark.parametrize('query', ['scope=all', 'channel=album', 'channel=video'])
 def test_first_toggle_reflows_cards_without_losing_search(desktop, query):
     page, width = desktop
-    page.goto('/navigator/?mode=non-h&' + query)
+    page.goto('/navigator/?mode=general&' + query)
     grid = page.locator('[data-gallery-view]')
     draft = page.locator('#navigator-q')
     draft.fill('draft')
@@ -190,7 +190,7 @@ def test_first_toggle_reflows_cards_without_losing_search(desktop, query):
 
 def test_bookmark_list_shows_title_without_thumbnail(desktop):
     page, width = desktop
-    page.goto('/navigator/?mode=non-h&source=bookmarks')
+    page.goto('/navigator/?mode=general&source=bookmarks')
     page.locator('.catalog-result-options > summary').click()
     page.locator('[data-gallery-columns-option="1"]').click()
     card = page.locator('[data-card-source="bookmarks"]').first
@@ -212,7 +212,7 @@ def test_bookmark_list_shows_title_without_thumbnail(desktop):
 
 def test_quick_add_urls_and_file(desktop):
     page, width = desktop
-    page.goto('/navigator/?mode=non-h&source=resources')
+    page.goto('/navigator/?mode=general&source=resources')
     opener = page.locator('[data-quick-add]')
     opener.click()
     dialog = page.locator('#quick-add')

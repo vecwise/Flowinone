@@ -91,12 +91,12 @@ def album(catalog, **query):
 def test_image_sequence_preserves_single_album_membership_and_natural_order(albums):
     _app, client, db, sync, catalog, source, folders, items, signature, _calls = albums
     query = CatalogQuery.create(channel='album', album_reading=True, sources=['eagle'],
-        target=f'eagle_folder:{signature}:work', mode='non-h', sort='page_order')
+        target=f'eagle_folder:{signature}:work', mode='general', sort='page_order')
     sequence = catalog.image_sequence(query)
     assert [catalog.get(item_id)['title'] for item_id in sequence] == [f'{index}.jpg' for index in range(1, 101)]
     response = client.get('/api/catalog/image-sequence', query_string={
         'channel': 'album', 'album_reading': '1', 'source': 'eagle',
-        'target': query.target, 'sort': 'page_order', 'mode': 'non-h'})
+        'target': query.target, 'sort': 'page_order', 'mode': 'general'})
     assert response.status_code == 200
     assert response.json['ids'] == sequence
 
@@ -528,7 +528,7 @@ def test_eagle_folder_paths_always_open_source_folders(albums, monkeypatch, widt
          'folders': [{'id': 'child'}, {'id': 'videos'}]},
         {'name': 'video', 'source_url': '/serve_video/clip.mp4'},
     ))
-    legacy = client.get(f'/EAGLE_video/video/?mode=non-h&ui={ui}')
+    legacy = client.get(f'/EAGLE_video/video/?mode=general&ui={ui}')
     assert legacy.status_code == 200
     legacy_paths = BeautifulSoup(legacy.data, 'html.parser').select('.eagle-folder-paths ol')
     assert [[a.get_text() for a in path.select('a')] for path in legacy_paths] == [
@@ -546,7 +546,7 @@ def test_eagle_folder_paths_always_open_source_folders(albums, monkeypatch, widt
             browser = p.chromium.launch(channel='chrome')
             page = browser.new_page(viewport={'width': width, 'height': 900})
             base = f'http://127.0.0.1:{server.server_port}'
-            watch = f'{base}/watch/{video_id}/?source=eagle&mode=non-h&ui={ui}'
+            watch = f'{base}/watch/{video_id}/?source=eagle&mode=general&ui={ui}'
             assert page.goto(watch).ok
             page.locator(".video-metadata > summary").click()
             paths = page.get_by_role('navigation', name='Eagle 資料夾路徑').locator('ol')
@@ -568,7 +568,7 @@ def test_eagle_folder_paths_always_open_source_folders(albums, monkeypatch, widt
             page.wait_for_url('**/EAGLE_folder/child/**')
             playwright.expect(page.get_by_role('heading', name='另一章', exact=True)).to_be_visible()
 
-            assert page.goto(f'{base}{child_album_path}?source=eagle&mode=non-h&ui={ui}').ok
+            assert page.goto(f'{base}{child_album_path}?source=eagle&mode=general&ui={ui}').ok
             album_paths = page.get_by_role('navigation', name='Eagle 資料夾路徑')
             links = album_paths.get_by_role('link')
             assert links.all_text_contents() == ['Eagle', '分類', TITLE, '另一章']
@@ -742,26 +742,26 @@ def test_management_album_shortcuts_respect_library_mode_and_visibility(albums):
 
     _, _, db, _, catalog, source, *_ = albums
     work = album(catalog)['id']
-    assert visible_folder_albums(db, ['work', 'empty'], 'non-h') == {'work': work}
-    assert not visible_folder_albums(db, ['work'], 'h')
+    assert visible_folder_albums(db, ['work', 'empty'], 'general') == {'work': work}
+    assert not visible_folder_albums(db, ['work'], 'nsfw')
     with db.engine.begin() as conn:
-        conn.execute(text("UPDATE catalog_items SET browse_mode='h' WHERE id=:id"), {'id': work})
+        conn.execute(text("UPDATE catalog_items SET browse_mode='nsfw' WHERE id=:id"), {'id': work})
     targets = folder_album_targets(db, ['work', 'child'])
-    assert targets['work'] == (work, 'h')
-    assert targets['child'][1] == 'non-h'
-    assert not visible_folder_albums(db, ['work'], 'non-h')
+    assert targets['work'] == (work, 'nsfw')
+    assert targets['child'][1] == 'general'
+    assert not visible_folder_albums(db, ['work'], 'general')
     catalog.record_event(work, 'hide')
-    assert not visible_folder_albums(db, ['work'], 'h')
+    assert not visible_folder_albums(db, ['work'], 'nsfw')
     assert not folder_album_targets(db, ['work'])
-    assert visible_folder_albums(db, ['child'], 'non-h')
+    assert visible_folder_albums(db, ['child'], 'general')
     source['identity'] = 'different-library-with-identical-folder-ids'
-    assert not visible_folder_albums(db, ['child'], 'non-h')
+    assert not visible_folder_albums(db, ['child'], 'general')
 
 
 def test_downloaded_album_original_link_uses_only_a_known_work_page(albums):
     _, client, db, sync, catalog, _, _, items, *_ = albums
     book = album(catalog)['id']
-    url = f'/albums/{book}/?mode=non-h&source=eagle'
+    url = f'/albums/{book}/?mode=general&source=eagle'
 
     def original(suffix=''):
         response = client.get(url + suffix)

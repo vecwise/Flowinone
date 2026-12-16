@@ -48,9 +48,9 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
                 conn, identity_key=key, source_kind='local', source_key=key,
                 item_type='video', title=title,
                 source_path=f'{key}.mp4', detail_uri=f'/video/{key}.mp4',
-                thumbnail_ref=None if index == 2 else '/static/collection_non_h.svg', tags=[('trail', 'user')],
+                thumbnail_ref=None if index == 2 else '/static/collection_general.svg', tags=[('trail', 'user')],
             ))
-    query = CatalogQuery.create(channel='video', mode='non-h', sources=['local'])
+    query = CatalogQuery.create(channel='video', mode='general', sources=['local'])
     reading = ReadingService(database)
     reading.save(expected[0].removeprefix('item-'), query, position=25, duration=120)
     reading.save(expected[1].removeprefix('item-'), query, position=120, duration=120, completed=True)
@@ -264,7 +264,7 @@ def test_manual_grid_prefetch_stays_in_one_scope(channel_library, width):
                 conn, identity_key=key, source_kind='local', source_key=key,
                 item_type='image', title=f'Prefetch fixture {index:02d}',
                 source_path=f'{key}.jpg', detail_uri=f'/image/{key}.jpg',
-                thumbnail_ref='/static/collection_non_h.svg',
+                thumbnail_ref='/static/collection_general.svg',
                 metadata={'width': 320, 'height': 380},
             )
 

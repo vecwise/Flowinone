@@ -16,7 +16,7 @@ from src.flowinone.resource_library.database import ResourceDatabase
 def book_data(albums):
     app,client,db,*_=albums
     reading=ReadingService(db)
-    query=CatalogQuery.create(mode='non-h',sources=['eagle'],target='collection:non-h-all',sort='title')
+    query=CatalogQuery.create(mode='general',sources=['eagle'],target='collection:general-all',sort='title')
     with db.engine.connect() as conn:
         book=conn.execute(text("SELECT catalog_item_id FROM catalog_origins WHERE source_key LIKE :key AND stale=0"),{'key':'folder:%:work'}).scalar()
     pages=ordered_rows(reading.catalog,reading.album_query(book,query))
@@ -33,7 +33,7 @@ def test_album_resume_lands_in_later_batch_and_returns_to_collection(albums):
     args=parse_qs(target.query)
     assert args['sort']==['page_order'] and args['resume_page']==[pages[79]['id']]
     assert args['cursor'] and 'view' not in args
-    assert parse_qs(urlsplit(args['return_to'][0]).query)['target']==['collection:non-h-all']
+    assert parse_qs(urlsplit(args['return_to'][0]).query)['target']==['collection:general-all']
     page=BeautifulSoup(client.get(response.location).data,'html.parser')
     assert page.select_one(f'[data-navigator-item="{pages[79]["id"]}"]')
     assert page.select_one('[data-album-reader]')
@@ -53,7 +53,7 @@ def test_next_album_never_leaves_collection_or_repeats_completed(albums):
     next_book=reading.next_album(first,query)
     assert next_book['id']==last
     back=parse_qs(urlsplit(next_book['launch_uri']).query)['return_to'][0]
-    assert parse_qs(urlsplit(back).query)['target']==['collection:non-h-all']
+    assert parse_qs(urlsplit(back).query)['target']==['collection:general-all']
     pages=ordered_rows(reading.catalog,reading.album_query(last,query))
     reading.save(last,query,member_id=pages[0]['id'],completed=True)
     assert reading.next_album(first,query) is None
@@ -113,6 +113,6 @@ def test_home_continuation_is_live_and_does_not_change_content_revision(albums):
     before=reading.catalog._browse_cache_context(query)
     reading.save(book,query,member_id=pages[9]['id'],context=query)
     assert reading.catalog._browse_cache_context(query)==before
-    page=BeautifulSoup(client.get('/home/non-h/?source=eagle').data,'html.parser')
+    page=BeautifulSoup(client.get('/home/general/?source=eagle').data,'html.parser')
     assert '續看第 10 頁' in page.select_one('#home-reading').find_parent('section').text
-    assert '續看第 10 頁' not in client.get('/home/non-h/?source=local').get_data(as_text=True)
+    assert '續看第 10 頁' not in client.get('/home/general/?source=local').get_data(as_text=True)

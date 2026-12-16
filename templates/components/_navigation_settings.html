@@ -13,7 +13,7 @@
         <strong>{{ row.name }}</strong><span>{{ media_labels[row.media] }}</span>
         <span>{% if row.sources|length==4 %}全部{% else %}{% for key in row.sources %}{{ sources[key] }}{{ '、' if not loop.last }}{% endfor %}{% endif %}
           {% if row.group %}<small>{{ music_group if row.group=='@music' else row.group }}</small>{% elif row.target %}<small>{{ targets[row.target] }}</small>{% endif %}</span>
-        <span>{{ 'H' if row.mode=='h' else 'non-H' }}</span><span>{{ views[row.view] }}{% if row.columns!='auto' and row.view!='list' %} · {{ row.columns }} 欄{% endif %}</span>
+        <span>{{ 'NSFW' if row.mode=='nsfw' else 'General' }}</span><span>{{ views[row.view] }}{% if row.columns!='auto' and row.view!='list' %} · {{ row.columns }} 欄{% endif %}</span>
         <button type="button" class="action-button" data-edit="{{ row.key }}">編輯</button>
       </div>
     {% endfor %}
@@ -32,7 +32,7 @@
     <label>名稱<input name="name" maxlength="20" required></label>
     <label>內容類型<select name="media">{% for key,label in media_labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
     <fieldset><legend>來源</legend>{% for key,label in sources.items() %}<label><input name="source" type="checkbox" value="{{ key }}"> {{ label }}</label>{% endfor %}</fieldset>
-    <label>預設瀏覽模式<select name="mode"><option value="non-h">non-H</option><option value="h">H</option></select></label>
+    <label>預設瀏覽模式<select name="mode"><option value="general">General</option><option value="nsfw">NSFW</option></select></label>
     <label>資料夾<select name="target"><option value="">不限或指定書籤資料夾</option>{% for key,label in targets.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
     <div data-bookmark-fields>
     <label>限定書籤資料夾<input name="group" list="bookmark-folders" placeholder="全部資料夾" maxlength="500"></label>
@@ -42,7 +42,7 @@
     <label>預設排序<select name="sort">{% for key,label in sorts.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
     <div class="nav-pair"><label>排列<select name="view">{% for key,label in views.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select></label>
       <label>每列<select name="columns">{% for value in columns %}<option value="{{ value }}">{{ '自動' if value=='auto' else value ~ ' 欄' }}</option>{% endfor %}</select></label></div>
-    {% for title, options in [('瀏覽條件',[('favorite','最愛'),('unviewed','未看'),('reverse','反向排序')]),('顯示控制項',[('show_sources','來源'),('show_mode','H／non-H'),('show_sort','排序')])] %}
+    {% for title, options in [('瀏覽條件',[('favorite','最愛'),('unviewed','未看'),('reverse','反向排序')]),('顯示控制項',[('show_sources','來源'),('show_mode','NSFW／General'),('show_sort','排序')])] %}
     <fieldset><legend>{{ title }}</legend>{% for key,label in options %}<label><input type="checkbox" name="{{ key }}" value="1"> {{ label }}</label>{% endfor %}</fieldset>
     {% endfor %}
     <footer>

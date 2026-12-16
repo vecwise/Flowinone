@@ -27,17 +27,17 @@ def test_prepared_home_survives_new_process_and_invalidates(discovery_library, m
     from src.flowinone.catalog.collection_candidates import CollectionCandidateService
     monkeypatch.setattr(CollectionCandidateService,'_build',lambda *_: (_ for _ in ()).throw(AssertionError('rebuilt candidates')))
     home=HomeDiscoveryService(other)
-    entries=home.entries('h',('eagle',),discovery_limit=24)
+    entries=home.entries('nsfw',('eagle',),discovery_limit=24)
     assert entries and all(ids['local-0'] not in e['members'] for e in entries)
     # The persistent hit must not need a media/metadata scope projection.
     monkeypatch.setattr(home,'statistics',lambda *_: (_ for _ in ()).throw(AssertionError('recomputed stats')))
-    assert home.entries('h',('eagle',),discovery_limit=24)==entries
+    assert home.entries('nsfw',('eagle',),discovery_limit=24)==entries
     entry=next(e for e in entries if e['key'].startswith('auto-'))
     HomePreferenceService(db).update(entry['key'],'hide',sources=('eagle',))
     # Preference changes must not return the previously prepared visible set.
     with monkeypatch.context() as patch:
         patch.setattr(home,'statistics',HomeDiscoveryService(other).statistics)
-        assert entry['key'] not in {e['key'] for e in home.entries('h',('eagle',),discovery_limit=24)}
+        assert entry['key'] not in {e['key'] for e in home.entries('nsfw',('eagle',),discovery_limit=24)}
     CatalogService(db).record_event(ids['eagle-0'],'hide')
     assert worker.context()!=worker.completed
     other.engine.dispose()
@@ -67,7 +67,7 @@ def test_stopped_warmup_does_not_publish_partial_home(discovery_library):
 def test_large_home_serves_shell_before_preparing_shelves(discovery_library, monkeypatch):
     _, client, db, _ = discovery_library
     monkeypatch.setattr(CatalogService, 'has_large_inventory', lambda self: True)
-    path = '/home/h/'
+    path = '/home/nsfw/'
     assert b'data-load-fragment="home-shelves"' in client.get(path).data
     with db.engine.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM home_discovery_cache WHERE namespace='entries'")).scalar() == 0
@@ -82,7 +82,7 @@ def test_large_home_serves_shell_before_preparing_shelves(discovery_library, mon
 def test_prepared_navigator_reuses_exact_counts_and_refreshes_after_sync(discovery_library, monkeypatch):
     _, _, db, ids = discovery_library
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
-    query = CatalogQuery.create(mode='h', sources=['local'])
+    query = CatalogQuery.create(mode='nsfw', sources=['local'])
     worker = NavigatorWarmWorker(db)
     assert worker.warm_once()
     assert not worker.warm_once()
@@ -113,7 +113,7 @@ def test_prepared_navigator_reuses_exact_counts_and_refreshes_after_sync(discove
 
     def sync_local(sync, conn):
         sync._upsert(conn, identity_key='resynced', source_kind='local', source_key='resynced',
-                     item_type='video', title='Resynced H item', tags=[('h', 'local')])
+                     item_type='video', title='Resynced NSFW item', tags=[('nsfw', 'local')])
         return 1
 
     monkeypatch.setattr(CatalogSyncService, '_sync_local', sync_local)
@@ -127,7 +127,7 @@ def test_prepared_navigator_reuses_exact_counts_and_refreshes_after_sync(discove
 def test_prepared_video_page_keeps_pagination_and_live_personal_state(discovery_library, monkeypatch):
     _, _, db, _ = discovery_library
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
-    query = CatalogQuery.create(mode='h', channel='video', limit=2)
+    query = CatalogQuery.create(mode='nsfw', channel='video', limit=2)
     cold = CatalogService(db).list(query)
     assert cold['next_cursor']
     assert NavigatorWarmWorker(db).warm_once()
@@ -168,7 +168,7 @@ def test_video_facets_share_only_matching_explore_counts(discovery_library):
         video = CatalogSyncService(db)._upsert(
             conn, identity_key='alias-video', source_kind='local', source_key='alias-video',
             item_type='video', title='Alias video', original_url='https://www.example.test:443/video',
-            tags=[(label, 'local') for label in ('H', 'Studio', 'Studio alias', 'source:technical')],
+            tags=[(label, 'local') for label in ('NSFW', 'Studio', 'Studio alias', 'source:technical')],
         )
         conn.execute(text('INSERT INTO catalog_album_members VALUES(:album,:member)'),
                      {'album': ids['eagle-0'], 'member': ids['eagle-4']})
@@ -178,7 +178,7 @@ def test_video_facets_share_only_matching_explore_counts(discovery_library):
     classification.update(ids['eagle-0'], {'people': ['Person alias'], 'country': ['日本']})
     classification.update(video, {'people': ['Person', 'Person alias'], 'country': ['台灣']})
     service = CatalogService(db)
-    query = CatalogQuery.create(mode='h', channel='video')
+    query = CatalogQuery.create(mode='nsfw', channel='video')
     expected_page = service.list(query)
     choices = {field: count_choices(service, query, field) for field, _ in ROWS}
     assert dict(choices['tags'])['Studio'] == 3
@@ -206,7 +206,7 @@ def test_prepared_video_folders_match_live_counts_and_topology(discovery_library
     monkeypatch.setattr('src.flowinone.catalog.folders.eagle_folders', lambda _db: ('legacy', folders))
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup.is_eagle_available', lambda: True)
     monkeypatch.setattr('src.flowinone.config.DB_route_external', str(tmp_path))
-    query = CatalogQuery.create(mode='h', channel='video')
+    query = CatalogQuery.create(mode='nsfw', channel='video')
     monkeypatch.setattr('src.flowinone.catalog.navigator_warmup._common_queries', lambda _: (query,))
     sync = CatalogSyncService(db)
     with db.write_transaction() as conn:
@@ -215,12 +215,12 @@ def test_prepared_video_folders_match_live_counts_and_topology(discovery_library
                              metadata={'folder_path': 'Bookmarks Bar / hin / Videos'})
         sync._upsert(conn, identity_key='eagle-video', source_kind='eagle', source_key='eagle-video',
                      item_type='video', title='Eagle video', metadata={'folders': ['parent', 'child']},
-                     tags=[('h', 'eagle')])
+                     tags=[('nsfw', 'eagle')])
         sync._upsert(conn, identity_key='local-video', source_kind='local', source_key='local-video',
                      item_type='video', title='Local video', source_path='Videos/example.mp4',
-                     tags=[('h', 'local')])
+                     tags=[('nsfw', 'local')])
 
-    bookmarks = bookmark_folder_tree(db, mode='h', media='video')
+    bookmarks = bookmark_folder_tree(db, mode='nsfw', media='video')
     roots = CatalogService(db).folder_children(context=query)
     sources = source_folder_trees(db, query, eagle_allowed=True)
     assert bookmarks[0]['count'] == roots[0]['count'] == 1
@@ -236,20 +236,20 @@ def test_prepared_video_folders_match_live_counts_and_topology(discovery_library
     event.listen(other.engine, 'before_cursor_execute', capture)
     try:
         service = CatalogService(other)
-        assert bookmark_folder_tree(other, mode='h', media='video') == bookmarks
+        assert bookmark_folder_tree(other, mode='nsfw', media='video') == bookmarks
         assert service.folder_children(context=query) == roots
         assert source_folder_trees(other, query, eagle_allowed=True) == sources
         assert not any('catalog_origins o' in sql for sql in statements)
 
-        assert bookmark_folder_tree(other, mode='h', media='video', favorite=True) == []
+        assert bookmark_folder_tree(other, mode='nsfw', media='video', favorite=True) == []
         service.record_event(saved, 'favorite')
-        assert bookmark_folder_tree(other, mode='h', media='video', favorite=True) == bookmarks
+        assert bookmark_folder_tree(other, mode='nsfw', media='video', favorite=True) == bookmarks
         assert source_folder_trees(other, query, eagle_allowed=False)[1:] == ([], False)
         folders['child']['name'] = 'Renamed'
         assert source_folder_trees(other, query, eagle_allowed=True)[1][0]['children'][0]['name'] == 'Renamed'
 
         service.record_event(saved, 'hide')
-        assert bookmark_folder_tree(other, mode='h', media='video') == []
+        assert bookmark_folder_tree(other, mode='nsfw', media='video') == []
         assert service.folder_children(context=query) == []
     finally:
         other.dispose()

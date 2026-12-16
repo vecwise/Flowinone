@@ -112,7 +112,7 @@ def test_album_browse_sort_cover_and_related_sections(album_detail_library, widt
                 result_url = urlsplit(page.url)
                 params = parse_qs(result_url.query)
                 assert result_url.path == '/navigator/'
-                assert params['channel'] == ['album'] and params['mode'] == ['non-h']
+                assert params['channel'] == ['album'] and params['mode'] == ['general']
                 assert params['source'] == ['eagle', 'bookmarks'] and params['ui'] == [ui]
                 assert params['attribute'] == [condition]
                 expect(page.locator('[data-navigator-item]')).to_have_count(2)
@@ -144,7 +144,7 @@ def test_album_face_group_chip_browses_only_group_albums(album_detail_library, w
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
-            page.goto(f'{base}/albums/{book}/?source=eagle&mode=non-h&ui={ui}')
+            page.goto(f'{base}/albums/{book}/?source=eagle&mode=general&ui={ui}')
             page.locator('.album-info > summary').click()
             chip = page.locator('.album-metadata').get_by_role('link', name='查看同群 · 2 本')
             expect(chip).to_be_visible()
@@ -155,7 +155,7 @@ def test_album_face_group_chip_browses_only_group_albums(album_detail_library, w
                 else:
                     chip.press('Enter')
             target = parse_qs(urlsplit(page.url).query)
-            assert target['source'] == ['eagle'] and target['mode'] == ['non-h']
+            assert target['source'] == ['eagle'] and target['mode'] == ['general']
             assert target['target'] == [f'face_group:{group}']
             expect(page.locator('[data-navigator-item]')).to_have_count(2)
             expect(page.locator(f'#item-{book}')).to_have_count(1)
@@ -202,7 +202,7 @@ def test_album_first_masonry_click_keeps_covers_separate(albums, width, ui):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
-            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel=album&mode=non-h&source=local&ui={ui}',
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel=album&mode=general&source=local&ui={ui}',
                       wait_until='domcontentloaded')
             grid = page.locator('.album-browse .gallery-grid')
             expect(grid.locator('.gallery-card')).to_have_count(36)
@@ -287,7 +287,7 @@ def test_first_masonry_switch_with_loaded_covers_and_changing_tracks(albums, mon
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             for path in paths:
-                page.goto(f'http://127.0.0.1:{server.server_port}{path}&mode=non-h&view=grid&ui={ui}')
+                page.goto(f'http://127.0.0.1:{server.server_port}{path}&mode=general&view=grid&ui={ui}')
                 grid = page.locator('[data-gallery-view]')
                 expect(grid).to_have_attribute('data-gallery-view', 'grid')
                 grid.locator('.gallery-card-media img').evaluate_all(

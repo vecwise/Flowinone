@@ -173,7 +173,7 @@ def test_performer_links_use_id_even_with_a_name_alias(cast_library):
     service.edit(ids["different"], "create", name="Alex")
     AliasService(database).save("people", "Alex", "Alex Lee")
     client = app.test_client()
-    watch = client.get(f'/watch/{ids["first"]}/?mode=non-h')
+    watch = client.get(f'/watch/{ids["first"]}/?mode=general')
     page = BeautifulSoup(watch.data, "html.parser")
     link = page.select_one(f'[data-performer="{actor["id"]}"]')
     assert link.text == "Alex"
@@ -198,7 +198,7 @@ def test_video_cast_editor_with_mouse_and_keyboard(cast_library, width):
             browser = runtime.chromium.launch(channel="chrome", headless=True)
             page = browser.new_page(viewport={"width": width, "height": 900})
             expect = playwright.expect
-            page.goto(f'{base}/watch/{ids["first"]}/?mode=non-h', wait_until="domcontentloaded")
+            page.goto(f'{base}/watch/{ids["first"]}/?mode=general', wait_until="domcontentloaded")
             metadata = page.locator('.video-metadata > summary')
             metadata.click()
             expect(page.get_by_text("尚未確認")).to_be_visible()
@@ -212,7 +212,7 @@ def test_video_cast_editor_with_mouse_and_keyboard(cast_library, width):
             name.press("Enter")
             expect(page.get_by_role("link", name="巡演林", exact=True)).to_be_visible()
 
-            page.goto(f'{base}/watch/{ids["second"]}/?mode=non-h', wait_until="domcontentloaded")
+            page.goto(f'{base}/watch/{ids["second"]}/?mode=general', wait_until="domcontentloaded")
             metadata.press("Enter")
             page.get_by_role("link", name="編輯演員").press("Enter")
             picker = page.get_by_label("現有演員", exact=True)

@@ -184,7 +184,7 @@ def test_desktop_eagle_first_run(fresh, width):
             assert not worker.queue.list_active("catalog_sync")
             signature = hashlib.sha256(b"A").hexdigest()
             result = CatalogService(db).list(CatalogQuery.create(
-                sources=["eagle"], mode="h", channel="album", album_reading=True,
+                sources=["eagle"], mode="nsfw", channel="album", album_reading=True,
                 target=f"eagle_folder:{signature}:art"))
             assert {"Photo", "Clip"} <= {row["title"] for row in result["items"]}
             browser.close()

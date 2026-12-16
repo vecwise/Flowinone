@@ -17,7 +17,7 @@ LOGGER = logging.getLogger(__name__)
 
 def _common_queries(eagle_available):
     active_sources = tuple(source for source in CATALOG_SOURCES if source != 'eagle' or eagle_available)
-    priorities = tuple(CatalogQuery.create(channel=channel, mode='h', sources=active_sources)
+    priorities = tuple(CatalogQuery.create(channel=channel, mode='nsfw', sources=active_sources)
                        for channel in ('video', '', 'album'))
     yield from priorities
     primary = (('bookmarks',), CATALOG_SOURCES, ('eagle',))
@@ -25,7 +25,7 @@ def _common_queries(eagle_available):
         scopes = primary if channel else (*primary, ('local',), ('resources',))
         if not eagle_available:
             scopes = tuple(tuple(source for source in scope if source != 'eagle') for scope in scopes)
-        modes = (channel,) if channel in MODE_CHANNELS else ('h', 'non-h') if channel in MEDIA_CHANNELS else ('h', 'non-h', 'music')
+        modes = (channel,) if channel in MODE_CHANNELS else ('nsfw', 'general') if channel in MEDIA_CHANNELS else ('nsfw', 'general', 'music')
         for mode, sources in product(modes, dict.fromkeys(filter(None, scopes))):
             query = CatalogQuery.create(channel=channel, mode=mode, sources=sources)
             if query not in priorities:
@@ -100,7 +100,7 @@ class NavigatorWarmWorker:
         primary = service._navigator_cache_context(queries[0])
         if has(self.database, 'navigator:total', primary) or has(self.database, 'navigator:facets', primary):
             return True
-        local = CatalogQuery.create(mode='h', sources=('local',))
+        local = CatalogQuery.create(mode='nsfw', sources=('local',))
         return has(self.database, 'navigator:total', service._navigator_cache_context(local))
 
     def run_forever(self):

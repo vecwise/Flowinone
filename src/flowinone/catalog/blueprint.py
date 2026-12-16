@@ -313,7 +313,7 @@ def _navigator_recent_sessions(service: CatalogService, query: CatalogQuery) -> 
             if source in NAVIGATOR_SCOPE_SOURCES[scope]
         ) or NAVIGATOR_SCOPE_SOURCES[scope]
         original_query = CatalogQuery.create(**saved_query)
-        normalized_query = replace(original_query, mode=original_query.mode or 'non-h')
+        normalized_query = replace(original_query, mode=original_query.mode or 'general')
         session_query = apply_mode_preference(normalized_query)
         if session_query != normalized_query:
             session = {**session, "cursor": "", "scroll_position": 0, "focused_item_id": None}

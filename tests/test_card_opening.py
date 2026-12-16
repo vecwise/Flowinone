@@ -42,14 +42,14 @@ def viewing_library(tmp_path, monkeypatch, automatic_eagle):
                     title=f'Design {key}', original_url=url if source == 'bookmarks' else '',
                     detail_uri=url if source == 'bookmarks' else
                         f'/EAGLE_{kind}/{key}/' if source == 'eagle' else f'/image/{key}.jpg',
-                    thumbnail_ref='/static/collection_non_h.svg',
+                    thumbnail_ref='/static/collection_general.svg',
                     tags=(('design', 'source'),), metadata={'folder_path': 'Design'} if source == 'bookmarks' else {})
 
     def loader(key, *_):
         return ({'name': f'Design {key}', 'tags': ['design']},
                 {'name': f'Design {key}', 'relative_path': key,
-                 'source_url': '/test-clip.mp4' if key == 'eagle-00' else '/static/collection_non_h.svg',
-                 'thumbnail_route': '/static/collection_non_h.svg', 'mime_type': 'video/mp4'})
+                 'source_url': '/test-clip.mp4' if key == 'eagle-00' else '/static/collection_general.svg',
+                 'thumbnail_route': '/static/collection_general.svg', 'mime_type': 'video/mp4'})
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_image_details', loader)
     monkeypatch.setattr('src.flowinone.web.media.get_image_details', loader)
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_video_details', loader)

@@ -330,7 +330,7 @@ def api_related(item_id: str):
     context = _catalog_query_from_params(query)
     service = CatalogService(_database())
     if query.surface == 'career-preview':
-        if context.target != career_recommendations.TARGET or context.mode != 'non-h' or context.album_reading:
+        if context.target != career_recommendations.TARGET or context.mode != 'general' or context.album_reading:
             return api_error('目前條件不支援履歷與求職推薦。', 400)
         related, scope = career_recommendations.related_resources(service, item_id, context, limit=query.limit)
         items = visible_items(service, {'items': related}, scope)
@@ -348,7 +348,7 @@ def api_related(item_id: str):
 @bp.post('/api/catalog/career-recommendation-feedback')
 def api_career_recommendation_feedback():
     payload = parse_json(career_recommendations.CareerFeedbackRequest)
-    if current_mode() != 'non-h':
+    if current_mode() != 'general':
         return api_error('模式已切換，請重新開啟預覽。', 409)
     try:
         career_recommendations.save_feedback(_database(), payload.token, payload.feedback)

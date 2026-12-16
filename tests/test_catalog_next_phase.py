@@ -414,7 +414,7 @@ def test_fulltext_result_opens_its_resource_context_and_keeps_original_link(tmp_
     returned = urlsplit(parse_qs(destination.query)['return_to'][0])
     assert returned.path == '/navigator/'
     assert parse_qs(returned.query)['q'] == ['projection']
-    assert parse_qs(returned.query)['mode'] == ['non-h']
+    assert parse_qs(returned.query)['mode'] == ['general']
     assert card.select_one(".gallery-card-open")["href"] == "https://example.com/one"
     assert "命中：擷取內容" in card.get_text()
 
@@ -452,7 +452,7 @@ def test_recent_browse_session_resumes_page_and_focused_item(tmp_path):
     session_card = page.select_one(".navigator-session-card")
     assert f"上次看到：{next_item['title']}" in session_card.get_text()
     url = urlsplit(session_card["href"])
-    resumed_query = CatalogQuery.create(**{**query.public_dict(), 'mode': 'non-h', 'cursor': parse_qs(url.query)['cursor'][0]})
+    resumed_query = CatalogQuery.create(**{**query.public_dict(), 'mode': 'general', 'cursor': parse_qs(url.query)['cursor'][0]})
     old_boundary = service._decode_cursor(CatalogQuery.create(**{**query.public_dict(), 'cursor': cursor}))
     new_boundary = service._decode_cursor(resumed_query)
     assert (new_boundary['sort'], new_boundary['id']) == (old_boundary['sort'], old_boundary['id'])

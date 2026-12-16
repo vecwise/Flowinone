@@ -18,7 +18,7 @@ from src.flowinone.web.api import ApiInput
 
 class BookmarkLookup(ApiInput):
     item_ids: list[str] = Field(min_length=1, max_length=100)
-    mode: Literal['music', 'non-h', 'h']
+    mode: Literal['music', 'general', 'nsfw']
 
 
 class DownloadAction(ApiInput):

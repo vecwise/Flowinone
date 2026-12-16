@@ -64,8 +64,8 @@ _GITHUB_PROJECTS = {
     'vuejs/core': '前端開發', 'huggingface/transformers': '深度學習',
 }
 _AI_SUBJECTS = {'LLM', '機器學習', '深度學習', '強化學習', 'PyTorch'}
-_H_ONLY = {'AI 生成作品', *PROFILE.get('h_only', ())}
-_NON_H_ONLY = {'AI', '留學', '求職', '健身', '面試談薪'} | _SPECIFIC_TOPICS.keys()
+_NSFW_ONLY = {'AI 生成作品', *PROFILE.get('nsfw_only', PROFILE.get('h_only', ()))}
+_GENERAL_ONLY = {'AI', '留學', '求職', '健身', '面試談薪'} | _SPECIFIC_TOPICS.keys()
 _GENERIC_PATH_HOSTS = {
     'youtube.com', 'm.youtube.com', 'youtu.be', 'x.com', 'twitter.com', 'mobile.twitter.com', 'm.twitter.com',
     'reddit.com', 'instagram.com', 'facebook.com', 'pinterest.com', 'threads.com', 'threads.net',
@@ -89,7 +89,7 @@ _CREDIT_FLAG = re.compile(
 )
 _EPISODE = re.compile(r'\s*第\s*[0-9]{1,3}\s*[集話话卷期]|\b(?:vol\.?|part|chapter|ep\.?|episode)\s*[0-9]{1,3}\b', re.I)
 _SERIES_FILLER = re.compile(r'^(?:全集|完整版|完整[影視视][片頻频]|未分類|影片|補檔|更新|多集|合集|片段|video|series)\b', re.I)
-_H_NAMES = PROFILE.get('creator_names', {})
+_NSFW_NAMES = PROFILE.get('creator_names', {})
 _NAMED_SERIES = PROFILE.get('named_series', {})
 
 
@@ -158,8 +158,8 @@ def _comic_credit_tags(brackets, hosts):
 
 
 def _title_content_tags(title, hosts, mode):
-    if mode == 'h':
-        for name, pattern in _H_NAMES.items():
+    if mode == 'nsfw':
+        for name, pattern in _NSFW_NAMES.items():
             if re.search(pattern, title, re.I):
                 yield name
         brackets = _LEADING_BRACKETS.match(title)
@@ -197,7 +197,7 @@ def infer_bookmark_tags(titles, urls, *, mode):
     for url in urls:
         for tag in _url_tags(url):
             evidence[tag].add('url')
-    excluded = _NON_H_ONLY if mode == 'h' else _H_ONLY
+    excluded = _GENERAL_ONLY if mode == 'nsfw' else _NSFW_ONLY
     if _AI_SUBJECTS.intersection(evidence):
         excluded = excluded | {'AI'}
     return tuple(sorted(

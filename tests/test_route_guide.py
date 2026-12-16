@@ -138,24 +138,24 @@ def test_new_guide_links_keep_ui_and_video_example_respects_mode_and_sources(gui
     _, client, database, _ = guide
     sync = CatalogSyncService(database)
     with database.write_transaction() as conn:
-        for key, source, mode in (("local-h", "local", "h"), ("local-non-h", "local", "non-h"),
-                                  ("bookmark-h", "bookmarks", "h")):
+        for key, source, mode in (("local-nsfw", "local", "nsfw"), ("local-general", "local", "general"),
+                                  ("bookmark-nsfw", "bookmarks", "nsfw")):
             item_id = sync._upsert(
                 conn, identity_key=key, source_kind=source, source_key=key, item_type="video",
                 title=key, detail_uri=f"/video/{key}.mp4",
-                metadata={"browse_mode": mode, "folder_path": "hin" if mode == "h" else "Non-H"},
+                metadata={"browse_mode": mode, "folder_path": "hin" if mode == "nsfw" else "General"},
             )
-            if key == "local-h":
+            if key == "local-nsfw":
                 expected = item_id
-            elif key == "bookmark-h":
+            elif key == "bookmark-nsfw":
                 bookmark = item_id
-    page = BeautifulSoup(client.get("/route-guide/?ui=workbench&source=local&mode=h").data, "html.parser")
+    page = BeautifulSoup(client.get("/route-guide/?ui=workbench&source=local&mode=nsfw").data, "html.parser")
     row = page.select_one('[data-route-endpoint="catalog.video_watch"]')
     assert "可測試" in row.get_text()
     href = row.select_one("a")["href"]
     target = urlsplit(href)
     assert target.path == f"/watch/{expected}/"
-    assert parse_qs(target.query) == {"mode": ["h"], "ui": ["workbench"]}
+    assert parse_qs(target.query) == {"mode": ["nsfw"], "ui": ["workbench"]}
     response = client.get(href)
     assert response.status_code == 200
     watch = BeautifulSoup(response.data, "html.parser")
@@ -163,10 +163,10 @@ def test_new_guide_links_keep_ui_and_video_example_respects_mode_and_sources(gui
     credits = page.select_one('[data-route-endpoint="catalog.album_credit_review"] a')
     assert credits["href"] == "/library/album-credit-review/?ui=workbench"
 
-    mixed = BeautifulSoup(client.get("/route-guide/?source=bookmarks&mode=non-h").data, "html.parser")
+    mixed = BeautifulSoup(client.get("/route-guide/?source=bookmarks&mode=general").data, "html.parser")
     target = urlsplit(mixed.select_one('[data-route-endpoint="catalog.video_watch"] a')["href"])
     assert target.path == f"/watch/{bookmark}/"
-    assert parse_qs(target.query)["mode"] == ["h"]
+    assert parse_qs(target.query)["mode"] == ["nsfw"]
 
 
 def test_eagle_metadata_provides_real_folder_ids_without_loading_galleries(guide, monkeypatch):

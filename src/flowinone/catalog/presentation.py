@@ -140,7 +140,7 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item["thumbnail_ref"] = _card_thumbnail(item, chosen, metadata, album_reading=query.album_reading)
         if item.get("item_type") in {"image", "video"} and source in {"local", "eagle"}:
             media_params = {"source": source}
-            if query.channel or (query.mode and query.mode != 'non-h'):
+            if query.channel or (query.mode and query.mode != 'general'):
                 media_params["mode"] = query.mode
             if query.channel:
                 media_params["channel"] = 'music' if query.mode == 'music' else query.channel

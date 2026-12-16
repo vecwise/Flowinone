@@ -4,6 +4,12 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## General 與 NSFW 改名相容性
+
+Linux core 的 [升降版測試](../tests/test_mode_migration.py) 使用含自訂資料的 0046 暫存資料庫，檢查升級、降版、再次升級後的集合關聯、分類、偏好、搜尋與續逛資料。[導覽升級測試](../tests/test_navigation_settings.py) 從 0045 驗證最愛與播放位置。兩組都使用合成資料。
+
+[瀏覽模式測試](../tests/test_browse_modes.py) 的 `test_legacy_browse_links_keep_filters_and_membership` 檢查舊網址轉向、篩選及作品集合。desktop 的 `test_mode_desktop_selection_reload_sources_search_and_recommendations` 以 1280×900、1440×900 開啟舊首頁，檢查新網址、名稱、集合、搜尋、推薦和跨分頁切換。Node 的 [網址測試](../tests/browser/test_legacy_urls.mjs) 驗證新舊路徑都保留介面偏好。
+
 ## Eagle 啟用監看前更換圖集封面
 
 主要庫已固定時，首次監看曾把尚未同步的新封面當成基準，無版本號的資源庫也會漏掉變更。Linux core 在 [test_album_covers.py](../tests/test_album_covers.py) 執行 `test_eagle_watcher_updates_the_automatic_cover_without_a_library_version`，驗證開啟監看後更新封面、保留手動封面、改回舊封面與移除封面。`test_first_cover_observation_uses_completed_sync` 另驗證封面沒變時不排程、監看前的變更會排程、沿用已排程的啟動同步，以及等待期間已同步完成時不重複排程。
@@ -56,10 +62,10 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 | Windows 執行 macOS 與 Linux 的 Chrome 書籤案例時，回傳路徑混用兩種分隔符號。 | Windows 與 Linux core 模擬三種系統的設定檔目錄，逐字比對帳戶書籤、本機書籤優先與僅有備份時的路徑。 | [test_chrome_bookmark_path.py](../tests/test_chrome_bookmark_path.py) |
 | 同系列候選按 Enter 搜尋時，測試偶爾讀到上一頁的「星海」。 | Linux desktop 在兩種桌面尺寸用鍵盤搜尋 Field Notes，等待網址帶入查詢，確認保留介面模式、只顯示符合的系列，再清除搜尋並確認「星海」恢復。 | [test_series_preview.py](../tests/test_series_preview.py) 的 test_series_preview_desktop |
 | 我的收藏切到單欄時，沒有縮圖的書籤只剩網域，標題消失。 | 兩種桌面尺寸點選單欄，驗證標題、原站、最愛、操作選單和資訊清單切換。另驗證單筆、批次重複與錯誤行、TXT、HTML 與合成 Chrome 書籤。 | [test_shell_desktop.py](../tests/test_shell_desktop.py) 的 bookmark_list 與 quick_add |
-| 影片和圖集從其他入口繼承模式，Music 書籤從 non-H 消失。 | 在 1280×900 與 1440×900 驗證入口預設、儲存目前檢視、換頁後再進入、拖曳排序及還原。以合成資料比對 hin、Music、Eagle 與升級前後的收藏和進度。 | [導覽列設定](../tests/test_navigation_settings.py)、[書籤分類](../tests/test_browse_modes.py)、[媒體入口](../tests/test_video_channel.py) |
-| 從 H 或 non-H 進入管理頁時，另一類 Eagle 資料會消失。 | 在兩種桌面尺寸從 H 首頁側欄及設定開啟 Eagle 管理，檢查兩類資料並列、舊網址不再篩選、設定沒有全域模式切換，並確認作品連結帶入自己的模式。 | [管理入口](../tests/test_reading_desktop.py)、[設定導覽](../tests/test_shell_desktop.py)、[來源與分頁](../tests/test_source_catalog_browse.py)、[圖集](../tests/test_eagle_albums.py) |
+| 影片和圖集從其他入口繼承模式，Music 書籤從 General 消失。 | 在 1280×900 與 1440×900 驗證入口預設、儲存目前檢視、換頁後再進入、拖曳排序及還原。以合成資料比對 hin、Music、Eagle 與升級前後的收藏和進度。 | [導覽列設定](../tests/test_navigation_settings.py)、[書籤分類](../tests/test_browse_modes.py)、[媒體入口](../tests/test_video_channel.py) |
+| 從 NSFW 或 General 進入管理頁時，另一類 Eagle 資料會消失。 | 在兩種桌面尺寸從 NSFW 首頁側欄及設定開啟 Eagle 管理，檢查兩類資料並列、舊網址不再篩選、設定沒有全域模式切換，並確認作品連結帶入自己的模式。 | [管理入口](../tests/test_reading_desktop.py)、[設定導覽](../tests/test_shell_desktop.py)、[來源與分頁](../tests/test_source_catalog_browse.py)、[圖集](../tests/test_eagle_albums.py) |
 | 各頁設定按鈕行為不一、部分列表缺少資料夾側欄 | 兩種桌面尺寸首次收合與展開檢查卡片位置、欄數、搜尋草稿、資料夾釘選、跨頁狀態、快捷鍵、齒輪、管理分組與頁面測試。影片浮動側欄按 Esc 先收起，再返回列表。 | [全站導覽](../tests/test_shell_desktop.py)、[影片返回](../tests/test_video_grid_desktop.py)、[舊網址](../tests/test_ui_variants.py) |
-| H 首頁的主題和作品入口難以辨認 | 在兩種桌面尺寸確認首頁顯示主題、影片與圖集。切換四種版面，驗證搜尋、五欄排列、瀑布流暫存與預覽，離開後返回確認版面偏好及整理主題入口。 | [首頁版面](../tests/test_home_discovery_desktop.py) |
+| NSFW 首頁的主題和作品入口難以辨認 | 在兩種桌面尺寸確認首頁顯示主題、影片與圖集。切換四種版面，驗證搜尋、五欄排列、瀑布流暫存與預覽，離開後返回確認版面偏好及整理主題入口。 | [首頁版面](../tests/test_home_discovery_desktop.py) |
 | Eagle 管理頁的單一素材移除與選單 | 用模擬 API 和隔離資料庫驗證兩個桌面尺寸的預覽、複製網址、相似作品、隱藏與復原、取消及確認。核對跨資料夾影響、封面與張數，拒絕庫別或資料夾變更，區分寫入失敗與同步失敗 | [test_eagle_card_actions.py](../tests/test_eagle_card_actions.py) |
 | 卡片三點展開後移到左側、點外面無法關閉 | 比對按鈕開關前後座標，點選單內容保持展開、點空白處收合、Esc 收合並回焦。涵蓋混合收藏各類型、影片追加批次、圖集封面與單圖、Eagle 管理兩種模式、子資料夾與檔案、集合網頁 | [共用檢查](../tests/card_menu_checks.py) 由 [收藏](../tests/test_media_browse.py)、[影片](../tests/test_video_grid_desktop.py)、[圖集](../tests/test_album_browse_desktop.py)、[閱讀與 Eagle](../tests/test_reading_desktop.py)、[集合](../tests/test_collection_home.py) 的桌面測試執行 |
 | 已下載圖集缺少原站連結，閱讀操作難以辨識 | 驗證原站網址、下載註記與衝突時隱藏連結，兩種尺寸點擊後檢查新分頁、原頁保留、收藏、讀完與續讀 | [test_eagle_albums.py](../tests/test_eagle_albums.py) 的 `test_downloaded_album_original_link_uses_only_a_known_work_page`、[test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_album_start_preload_continue_and_focus_last_thumbnail` |
@@ -75,9 +81,9 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 | macOS 與 Windows 輪流破圖，標記資料夾裡的影片只有預設圖 | 從外部資料夾跟隨實際連結，逐一比對縮圖、海報、原圖及影片位元組 | [test_cover_thumbnails.py](../tests/test_cover_thumbnails.py) 的 `test_external_folder_links_reach_native_files_and_posters` |
 | 書籤搜尋把直式縮圖壓成橫式 | 比對直圖、橫圖、影片及無封面時的比例，切換比例後還原 | [test_card_opening.py](../tests/test_card_opening.py) |
 | 縮圖文字粗細不一致、圖集兩欄讀圖留白 | 檢查圖集標題、張數與推薦的字重，兩欄使用原圖填滿欄寬 | [test_album_browse_desktop.py](../tests/test_album_browse_desktop.py)、[test_reading_desktop.py](../tests/test_reading_desktop.py) |
-| 搜不到已收藏項目，也找不到切換 H／non-H 的入口 | 空結果顯示當前模式，換模式搜尋保留關鍵字、來源、標籤與影片或圖集範圍 | [test_catalog_search.py](../tests/test_catalog_search.py)、[test_browse_modes.py](../tests/test_browse_modes.py) |
+| 搜不到已收藏項目，也找不到切換 NSFW／General 的入口 | 空結果顯示當前模式，換模式搜尋保留關鍵字、來源、標籤與影片或圖集範圍 | [test_catalog_search.py](../tests/test_catalog_search.py)、[test_browse_modes.py](../tests/test_browse_modes.py) |
 | 分頁間來源或模式互相影響 | 兩個分頁各自搜尋、重新整理、換頁、前進及返回，檢查網址和實際結果 | [test_browse_sources.py](../tests/test_browse_sources.py)、[test_browse_modes.py](../tests/test_browse_modes.py) |
-| non-H 混入 H 影片、Music 混入非書籤來源 | 比對結果、筆數和模式切換，確認不同模式的偏好互不影響 | [test_video_channel.py](../tests/test_video_channel.py)、[test_catalog_preferences.py](../tests/test_catalog_preferences.py) |
+| General 混入 NSFW 影片、Music 混入非書籤來源 | 比對結果、筆數和模式切換，確認不同模式的偏好互不影響 | [test_video_channel.py](../tests/test_video_channel.py)、[test_catalog_preferences.py](../tests/test_catalog_preferences.py) |
 | 在圖集內點標籤或搜尋，結果被限於原本那一本 | 進入圖集搜尋，只帶點選條件，按本計數，返回後焦點及位置復原 | [test_quick_explore.py](../tests/test_quick_explore.py) |
 | 已下載的作品在書籤詳情或預覽沒有入口 | 用原始作品網址、影片和圖集來源 ID 配對，排除錯配及不可用檔案 | [test_bookmark_media.py](../tests/test_bookmark_media.py) |
 | 本機及 Eagle 影片點進去不能播放 | 從詳情頁取得串流，驗證 HTTP Range、回傳內容與 Chrome 播放 | [test_video_playback.py](../tests/test_video_playback.py)、[test_video_watch_desktop.py](../tests/test_video_watch_desktop.py) |

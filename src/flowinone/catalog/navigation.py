@@ -22,18 +22,18 @@ FLAGS = ('show_sources','show_mode','show_sort','favorite','unviewed','reverse')
 
 def initial(key, name, **overrides):
     return dict({'key':key, 'name':name, 'media':'', 'sources':list(CATALOG_SOURCES),
-                 'mode':'non-h', 'group':'', 'target':'', 'sort':'recently_added', 'view':'masonry',
+                 'mode':'general', 'group':'', 'target':'', 'sort':'recently_added', 'view':'masonry',
                  'columns':'auto', 'show_sources':True, 'show_mode':True, 'show_sort':True,
                  'favorite':False, 'unviewed':False, 'reverse':False}, **overrides)
 
 
 DEFAULTS = {
     'library':initial('library','我的收藏'),
-    'non-h':initial('non-h','non-H'),
+    'general':initial('general','General'),
     'music':initial('music','Music', sources=['bookmarks'], group='@music', view='grid',
                     show_sources=False, show_mode=False),
-    'video':initial('video','影片', media='video', mode='h', sources=['bookmarks','eagle'], view='grid', columns='5'),
-    'album':initial('album','漫畫／圖集', media='album', mode='h', sources=['bookmarks','eagle'], show_mode=False),
+    'video':initial('video','影片', media='video', mode='nsfw', sources=['bookmarks','eagle'], view='grid', columns='5'),
+    'album':initial('album','漫畫／圖集', media='album', mode='nsfw', sources=['bookmarks','eagle'], show_mode=False),
 }
 
 
@@ -92,7 +92,7 @@ def validate(row):
     if row['group'] and ('bookmarks' not in row['sources'] or len(row['group']) > 500
                          or any(not part.strip() for part in row['group'].split('/'))):
         raise ValueError('限定書籤資料夾時請勾選書籤，並填寫有效路徑。')
-    if (row['media'] not in MEDIA_LABELS or row['mode'] not in ('non-h','h') or row['sort'] not in SORTS
+    if (row['media'] not in MEDIA_LABELS or row['mode'] not in ('general','nsfw') or row['sort'] not in SORTS
             or row['view'] not in VIEWS or row['columns'] not in COLUMNS):
         raise ValueError('請確認類型、模式、排序與欄數。')
 

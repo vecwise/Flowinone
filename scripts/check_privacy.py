@@ -28,10 +28,10 @@ def private_path(path):
 
 HOME = re.compile(
     r"[/]Users[/][^/\s]+/|[a-z]:[\\/]+Users[\\/]+[^\\/\s]+[\\/]+"
-    r"|/home/(?!(?:h|non-h|music|collections)/)[a-z0-9_.-]+/[a-z0-9_.-]+",
+    r"|/home/(?!(?:h|non-h|nsfw|general|music|collections)/)[a-z0-9_.-]+/[a-z0-9_.-]+",
     re.I,
 )
-PERSONAL_LIBRARY = re.compile(r"使用者.{0,12}確認.{0,18}(?:主要庫|資源庫).{0,12}歸\s*[Hh]\b")
+PERSONAL_LIBRARY = re.compile(r"使用者.{0,12}確認.{0,18}(?:主要庫|資源庫).{0,12}歸\s*(?:h|non-h|nsfw|general)\b", re.I)
 
 
 def content_issue(raw):

@@ -110,7 +110,7 @@ def test_local_folder_pages_use_index_and_only_list_the_open_directory(covers, m
     assert source.status_code == directory.status_code == 200
     board_cover = _card(source, "Board").select_one(".gallery-card-media img")["src"]
     indexed_cover = _card(directory, "#Indexed").select_one(".gallery-card-media img")["src"]
-    assert _card(directory, "Unindexed").select_one(".gallery-card-media img")["src"] == "/static/collection_non_h.svg"
+    assert _card(directory, "Unindexed").select_one(".gallery-card-media img")["src"] == "/static/collection_general.svg"
     assert board_cover.endswith("?fallback=placeholder")
     for cover in (board_cover, indexed_cover):
         assert client.get(cover).data == thumbnail.read_bytes()
@@ -126,7 +126,7 @@ def test_local_folder_pages_without_item_index_use_placeholder_without_creating_
     app = covers[0]
     response = app.test_client().get("/folders/?src=external")
     assert response.status_code == 200
-    assert _card(response, "Board").select_one(".gallery-card-media img")["src"] == "/static/collection_non_h.svg"
+    assert _card(response, "Board").select_one(".gallery-card-media img")["src"] == "/static/collection_general.svg"
     assert not Path(item_db.ITEM_DB_PATH).exists()
 
 
@@ -152,7 +152,7 @@ def test_local_folder_cover_respects_visibility_of_its_indexed_media(covers):
     path = "/both/Board/?src=external"
     assert _card(client.get(path), "#Owned").select_one(".gallery-card-media img")["src"].startswith("/serve_thumbnail/")
     CatalogService(db).record_event(owner, "hide")
-    assert _card(client.get(path), "#Owned").select_one(".gallery-card-media img")["src"] == "/static/collection_non_h.svg"
+    assert _card(client.get(path), "#Owned").select_one(".gallery-card-media img")["src"] == "/static/collection_general.svg"
 
 
 @pytest.mark.parametrize(("source", "grid", "title", "image_index"), [
@@ -163,7 +163,7 @@ def test_search_and_source_grid_request_existing_thumbnails(covers, source, grid
     app = covers[0]
     original, thumbnail = covers[image_index]
     client = app.test_client()
-    mode = 'h' if source == 'eagle' else 'non-h'
+    mode = 'nsfw' if source == 'eagle' else 'general'
     search = client.get(f"/navigator/?q=Cover&source={source}&scope=all&mode={mode}")
     grid_response = client.get(grid)
     assert search.status_code == grid_response.status_code == 200
@@ -445,25 +445,25 @@ def test_eagle_folder_covers_respect_custom_cover_visibility_and_descendants(cov
     def assert_cover(page, title, key):
         thumbnail = _card(page, title).select_one('.gallery-card-media img')['src']
         if key is None:
-            assert thumbnail == '/static/collection_non_h.svg'
+            assert thumbnail == '/static/collection_general.svg'
         else:
             assert thumbnail.endswith('?fallback=album'), (title, thumbnail)
             assert client.get(thumbnail).data == assets[key][1].read_bytes()
 
-    page = client.get('/EAGLE_folders/?mode=non-h')
+    page = client.get('/EAGLE_folders/?mode=general')
     assert page.status_code == 200
     assert not requests
     for folder, key in [('Parent', 'child-cover'), ('Manual', 'preferred'), ('Broken', 'recovery'), ('Empty', None)]:
         assert_cover(page, folder, key)
-    assert_cover(client.get('/EAGLE_folder/parent/?mode=non-h'), 'Child', 'child-cover')
+    assert_cover(client.get('/EAGLE_folder/parent/?mode=general'), 'Child', 'child-cover')
     assert len(requests) == 1
-    child = BeautifulSoup(client.get('/EAGLE_folder/child/?mode=non-h').data, 'html.parser')
+    child = BeautifulSoup(client.get('/EAGLE_folder/child/?mode=general').data, 'html.parser')
     assert [link['href'] for link in child.select('nav[aria-label="管理路徑"] a')] == [
         '/EAGLE_folders/', '/EAGLE_folder/parent/',
     ]
 
     CatalogService(database).record_event(assets['preferred'][0], 'hide')
-    assert_cover(client.get('/EAGLE_folders/?mode=non-h'), 'Manual', 'auto')
+    assert_cover(client.get('/EAGLE_folders/?mode=general'), 'Manual', 'auto')
     monkeypatch.setattr(eagle_integration.EG, 'EAGLE_get_smart_folders', lambda: {
         'status': 'success', 'data': [{'id': 'smart', 'name': 'Smart'}],
     })
@@ -471,7 +471,7 @@ def test_eagle_folder_covers_respect_custom_cover_visibility_and_descendants(cov
         'status': 'success', 'data': [{'id': key, 'name': f'{title} %20 #+', 'ext': 'jpg'}
                                      for key, title in [('preferred', '02'), ('auto', '01')]],
     })
-    assert_cover(client.get('/EAGLE_smart_folders/?mode=non-h'), 'Smart', 'auto')
+    assert_cover(client.get('/EAGLE_smart_folders/?mode=general'), 'Smart', 'auto')
 
 
 def test_media_thumbnail_routes_keep_literal_percent_and_serve_native_poster_for_shortcuts(covers):

@@ -97,12 +97,12 @@ def filter_source_records(database, records, source, mode, *, mode_only=False):
             item_mode = item_modes[match]
         else:
             item_mode = modes.record_mode(record, source)
-            if mode == 'music' and item_mode == 'non-h' and modes.in_folder(record, 'music'):
+            if mode == 'music' and item_mode == 'general' and modes.in_folder(record, 'music'):
                 item_mode = 'music'
             if not management and item_mode != mode:
                 continue
         if is_navigation:
-            cover = 'non_h' if mode in ('', 'non-h') else mode
+            cover = mode or 'general'
             record = {**record, 'thumbnail_route': f'/static/collection_{cover}.svg'}
         elif management:
             record = {**record, 'browse_mode': item_mode}
