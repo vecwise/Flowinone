@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import text
 from werkzeug.serving import make_server
+from card_menu_checks import check_outside_clicks
 
 from src.eagle_api.client import EagleAdminClient
 from src.flowinone.catalog.sync import CatalogSyncService
@@ -138,6 +139,7 @@ def test_eagle_card_actions_desktop(library, width, ui):
             page.keyboard.press('Escape')
             page.goto(f'{base}/EAGLE_folder/work/?mode=general&ui={ui}')
             card = page.locator('#item-page-1')
+            check_outside_clicks(page, card)
             actions = menu()
             expect(actions).not_to_contain_text('Fixture notes')
             expect(actions.locator('[href*="/EAGLE_folder/child/"]')).to_be_visible()

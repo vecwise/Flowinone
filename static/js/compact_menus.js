@@ -24,10 +24,12 @@
   window.addEventListener('scroll', fitPanels, { passive: true });
   // Cards can arrive in later batches. Their named details group allows one open menu.
   const openCardMenu = () => document.querySelector('details.gallery-card-more[open]');
-  document.addEventListener('click', (event) => {
+  const closeOutsideCardMenu = (event) => {
     const cardMenu = openCardMenu();
     if (cardMenu && !cardMenu.contains(event.target)) cardMenu.open = false;
-  }, true);
+  };
+  document.addEventListener('click', closeOutsideCardMenu, true);
+  document.addEventListener('contextmenu', closeOutsideCardMenu, true);
   document.addEventListener('click', (event) => {
     const example = event.target.closest?.('[data-search-example]');
     const search = example?.form?.querySelector('input[type="search"][name="q"]');

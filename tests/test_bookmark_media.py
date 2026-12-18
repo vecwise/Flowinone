@@ -9,6 +9,7 @@ import pytest
 from bs4 import BeautifulSoup
 from sqlalchemy import text
 from werkzeug.serving import make_server
+from card_menu_checks import check_outside_clicks
 
 from run import create_app
 from src.file_handler import item_db
@@ -417,6 +418,7 @@ def test_desktop_bookmark_download_queue(downloads, downloader, width, ui):
             base = f'http://127.0.0.1:{server.server_port}/navigator/?source=bookmarks&q=Bookmarked&ui={ui}'
             assert page.goto(base).ok
             card = page.locator(f"#item-{ids['video']}")
+            check_outside_clicks(page, card)
             card.hover()
             card.locator('[data-gallery-detail-open]').first.press('Enter')
             page.locator('[data-preview-download]').click()
