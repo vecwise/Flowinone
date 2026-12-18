@@ -251,7 +251,7 @@ def test_desktop_opens_video_and_album_from_both_bookmark_surfaces(downloads, wi
     playwright = pytest.importorskip('playwright.sync_api')
     app, db, ids, info = downloads
     with db.write_transaction() as conn:
-        CatalogSyncService(db)._upsert(conn, identity_key='long-eagle-copy', source_kind='eagle',
+        eagle_copy = CatalogSyncService(db)._upsert(conn, identity_key='long-eagle-copy', source_kind='eagle',
             source_key='long-eagle-copy', item_type='video', title='UnbrokenVideoTitle' * 20,
             original_url=VIDEO_URL, detail_uri='/EAGLE_video/long-eagle-copy/')
     server = make_server('127.0.0.1', 0, app, threaded=True)
@@ -272,7 +272,10 @@ def test_desktop_opens_video_and_album_from_both_bookmark_surfaces(downloads, wi
                 card = page.locator(f"#item-{ids[name]}")
                 badge = card.locator('[data-bookmark-copy]')
                 playwright.expect(badge).to_be_visible()
-                assert urlsplit(badge.get_attribute('href')).path == destination
+                playwright.expect(badge).to_have_text('✓ Eagle')
+                playwright.expect(card.locator('[data-quick-eagle]')).to_be_disabled()
+                expected_copy = f'/watch/{eagle_copy}/' if name == 'video' else destination
+                assert urlsplit(badge.get_attribute('href')).path == expected_copy
                 assert parse_qs(urlsplit(badge.get_attribute('href')).query)['return_to'] == [back]
                 card.hover()
                 assert badge.evaluate('''badge => {
@@ -331,7 +334,7 @@ def downloader(monkeypatch):
     import requests
     from types import SimpleNamespace
 
-    state = SimpleNamespace(library='/test/demo.library', jobs={}, offline=False, requests=[])
+    state = SimpleNamespace(library='/test/demo.library', jobs={}, offline=False, requests=[], preview={})
 
     def send(session, method, url, *, headers, json, timeout, allow_redirects):
         assert not session.trust_env and not allow_redirects
@@ -348,14 +351,20 @@ def downloader(monkeypatch):
             result = dict(eagle_connected=True, eagle_library=state.library, worker_running=True,
                           local_root='/test/local')
         elif path == 'preview':
-            result = {'items': [dict(supported='id=11' not in json['text'], site='Test site')]}
+            item = dict(supported='id=11' not in json['text'], site='Test site', url=json['text'],
+                        kind='images' if '/gallery/' in json['text'] else 'video',
+                        destination=json['destination'], source_key=json['text'])
+            result = {'items': [{**item, **state.preview}]}
+        elif path.startswith('jobs?'):
+            assert method == 'GET'
+            result = {'jobs': list(state.jobs.values())}
         elif path == 'jobs':
             dest = json['destination']
             target = state.library if dest == 'eagle' else '/test/local'
             assert json.get('expected_eagle_library' if dest == 'eagle' else 'local_root') == target
             job_id = f'{len(state.jobs) + 1:032x}'
             state.jobs[job_id] = dict(id=job_id, status='queued', destination=dest,
-                                      destination_path=target, url=json['text'])
+                                      destination_path=target, url=json['text'], source_key=json['text'])
             result = {'jobs': [state.jobs[job_id]]}
         else:
             job = state.jobs[path.split('/')[1]]
@@ -489,3 +498,144 @@ def test_batch_download_links_match_single_and_respect_visibility(downloads):
         conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind='local'"))
     remaining = client.post(endpoint, json={'item_ids': selection, 'mode': 'general'}).json['links']
     assert set(remaining) == {ids['album']}
+
+
+@pytest.fixture
+def quick_library(downloads, downloader, monkeypatch):
+    from src.flowinone.catalog import eagle_library
+
+    app, db, ids, _ = downloads
+    live = {'identity': 'test-quick', 'path': downloader.library}
+    monkeypatch.setattr(eagle_library, 'get_eagle_catalog_source', lambda **kwargs: dict(live))
+    eagle_library.EagleLibraryService(db).pin(live['identity'])
+    return live
+
+
+def test_quick_requires_pinned_library(downloads, downloader, monkeypatch):
+    app, db, ids, _ = downloads
+    monkeypatch.setattr('src.flowinone.catalog.eagle_library.get_eagle_catalog_source',
+                        lambda **kw: {'identity': 'unconfirmed', 'path': downloader.library})
+    response = app.test_client().post(f"/api/catalog/items/{ids['video']}/download",
+        json={'action': 'quick', 'destination': 'eagle'})
+    assert response.status_code == 409 and '主要庫' in response.json['error']
+    assert not downloader.jobs
+
+
+def test_quick_guards_and_reuse(downloads, downloader, quick_library):
+    app, db, ids, _ = downloads
+    client = app.test_client()
+
+    def quick(name='video', dest='eagle'):
+        return client.post(f"/api/catalog/items/{ids[name]}/download", json=dict(action='quick', destination=dest))
+
+    with db.write_transaction() as conn:
+        for name, url in [('reserved', 'https://www.comic.test/photos-index-aid-1.html'),
+                          ('page', 'https://example.com/author')]:
+            ids[name] = CatalogSyncService(db)._upsert(conn, identity_key=name, source_kind='bookmarks',
+                source_key=name, item_type='bookmark', title=name, original_url=url, detail_uri=url)
+    assert quick('page').status_code == quick(dest='local').status_code == 409
+    assert quick('reserved').status_code == 409
+    assert client.post(f"/api/catalog/items/{ids['reserved']}/download",
+                       json=dict(action='preview', destination='eagle')).status_code == 409
+    page = BeautifulSoup(client.get('/navigator/?source=bookmarks&mode=general').data, 'html.parser')
+    reserved = page.select_one(f"#item-{ids['reserved']}")
+    assert reserved and not reserved.select('[data-quick-eagle], [data-download-bookmark], [data-select-download]')
+    assert not page.select_one(f"#item-{ids['page']} [data-quick-eagle]")
+    assert quick('download').status_code == 404
+    assert not downloader.requests
+    assert quick('missing').status_code == 409
+    assert '已收錄' in quick('album').json['error']
+    quick_library['identity'] = 'different'
+    assert quick().status_code == 409
+    quick_library['identity'] = 'test-quick'
+    downloader.library = '/test/switched.library'
+    assert quick().status_code == 409
+    downloader.library = quick_library['path']
+    downloader.preview.update(kind='images')
+    assert quick().status_code == 409
+    downloader.preview.update(kind='video', route='manga:comic')
+    assert quick().status_code == 409
+    assert not downloader.jobs
+    downloader.preview.clear()
+    queued = quick().json
+    job_id = queued['job_id']
+    quick_library['identity'] = 'different'
+    retry = client.post(f"/api/catalog/items/{ids['video']}/download", json=dict(
+        action='retry', destination='eagle', job_id=job_id, proof=queued['proof']))
+    assert retry.status_code == 409 and not any(path.endswith('/retry') for path in downloader.requests)
+    quick_library['identity'] = 'test-quick'
+    assert quick().json['job_id'] == job_id
+    downloader.jobs[job_id]['status'] = 'succeeded'
+    assert '完成紀錄' in quick().json['error']
+    assert len(downloader.jobs) == 1
+    downloader.preview.update(supported=True)
+    assert quick('missing').json['status'] == 'queued'
+    assert len(downloader.jobs) == 2
+
+
+@pytest.mark.parametrize('width,ui', [(1280, 'workbench'), (1440, 'baseline')])
+def test_desktop_quick_eagle_and_badge(downloads, downloader, quick_library, width, ui):
+    from playwright.sync_api import expect, sync_playwright
+    app, db, ids, _ = downloads
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.set_default_timeout(7500)
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?source=bookmarks&q=Bookmarked&ui={ui}')
+            card = page.locator(f"#item-{ids['video']}")
+            badge = card.locator('[data-bookmark-copy]')
+            expect(badge).to_have_text('✓ 本機')
+            card.hover()
+            card.locator('details.gallery-card-more summary').click()
+            card.get_by_role('button', name='下載至 Eagle').click()
+            expect(page.locator('[data-download-dialog]')).to_be_hidden()
+            expect(badge).to_contain_text('等待下載')
+            expect(page.locator('.card-notice')).to_contain_text('Eagle')
+            assert len(downloader.jobs) == 1
+            job = next(iter(downloader.jobs.values()))
+            job.update(status='running', completed=1, total=4)
+            page.reload()
+            expect(badge).to_contain_text('25%', timeout=7500)
+            job.update(status='failed', error='test failure')
+            expect(badge).to_contain_text('下載失敗')
+            assert 'test failure' in badge.get_attribute('title')
+            badge.press('Enter')
+            dialog = page.locator('[data-download-dialog]')
+            dialog.get_by_role('button', name='重試').click()
+            expect(dialog).to_contain_text('等待下載')
+            dialog.get_by_role('button', name='關閉').click()
+            job.update(status='succeeded')
+            expect(badge).to_contain_text('下載完成')
+            with db.write_transaction() as conn:
+                copy = CatalogSyncService(db)._upsert(conn, identity_key='synced', source_kind='eagle',
+                    source_key='synced', item_type='video', title='Synced', original_url=VIDEO_URL,
+                    detail_uri='/EAGLE_video/synced/')
+            expect(badge).to_have_text('✓ Eagle', timeout=10000)
+            assert urlsplit(badge.get_attribute('href')).path == f'/watch/{copy}/'
+            # Exercise an album from the compact information list as well.
+            downloader.preview.update(supported=True)
+            page.goto(page.url + '&view=list')
+            album = page.locator(f"#item-{ids['missing']}")
+            album.hover()
+            album.locator('.gallery-card-more summary').click()
+            album.get_by_role('button', name='下載至 Eagle').click()
+            status = album.locator('[data-bookmark-copy]')
+            expect(status).to_contain_text('等待下載')
+            assert len(downloader.jobs) == 2
+            assert status.evaluate('''badge => {
+                const rect = badge.getBoundingClientRect();
+                const cover = badge.closest('.gallery-card').querySelector('.gallery-card-media').getBoundingClientRect();
+                return rect.left >= cover.left && rect.right <= cover.right && rect.top >= cover.top && rect.bottom <= cover.bottom;
+            }''')
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+        server.server_close()

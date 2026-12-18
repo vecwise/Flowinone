@@ -340,7 +340,7 @@
       }
       const download = dialog.querySelector("[data-preview-download]");
       if (download) {
-        download.hidden = !item.has_bookmark_origin;
+        download.hidden = !item.has_bookmark_origin || Boolean(item.download_reserved);
         download.dataset.downloadBookmark = item.id;
       }
       if (bookmarkMedia) {

@@ -36,6 +36,11 @@ def library(albums, monkeypatch):
         if endpoint == 'item/get':
             return {'status': 'success', 'data': {'data': [row] if row else []}}
         assert endpoint == 'item/update' and method == 'POST'
+        if 'folders' in payload:
+            assert payload == {'id': row['id'], 'folders': [key for key in row['folders'] if key != 'work']}
+            writes.append(('detach', row['id']))
+            row.update(folders=payload['folders'])
+            return {'status': 'success', 'data': dict(row)}
         assert payload == {'id': row['id'], 'isDeleted': True}
         writes.append(row['id'])
         if flags.get('reject'):
@@ -64,15 +69,21 @@ def test_trash_checks_scope_confirmation_and_sync_failure(library, monkeypatch):
     ticket = soup.select_one('#item-page-1 [data-trash-ticket]')['data-trash-ticket']
     csrf = soup.select_one('[data-trash-dialog] [name=csrf_token]')['value']
 
-    def post(phase, value, folder='work'):
+    def post(phase, value, folder='work', action='trash'):
         return client.post(f'/EAGLE_folder/{folder}/trash', data={
-            'phase': phase, 'ticket': value, 'csrf_token': csrf})
+            'phase': phase, 'ticket': value, 'csrf_token': csrf, 'action': action})
 
     assert client.post(url + 'trash', data={'phase': 'preview', 'ticket': ticket}).status_code == 403
     assert post('confirm', ticket).status_code == 400
     assert post('preview', ticket, 'other').status_code == 400
     assert post('preview', 'invalid').status_code == 409
     checked = post('preview', ticket).get_json()['ticket']
+    assert post('confirm', checked, action='detach').status_code == 409
+    detach = post('preview', ticket, action='detach').get_json()['ticket']
+    assert post('confirm', detach).status_code == 409
+    assert post('preview', ticket, action='other').status_code == 400
+    assert client.post('/EAGLE_item/trash', data={
+        'phase': 'preview', 'ticket': ticket, 'csrf_token': csrf}).status_code == 400
     target['ext'] = 'pdf'
     assert post('confirm', checked).status_code == 409
     target['ext'] = 'jpg'
@@ -93,6 +104,23 @@ def test_trash_checks_scope_confirmation_and_sync_failure(library, monkeypatch):
     assert result.status_code == 502 and result.get_json()['synced'] is False
     assert post('confirm', checked).status_code == 409
     assert writes == ['page-1', 'page-1']
+
+
+def test_detach_last_folder_keeps_asset(library):
+    _, client, db, catalog, _, target, writes, _ = library
+    target['folders'] = ['work']
+    soup = BeautifulSoup(client.get('/EAGLE_folder/work/').data, 'html.parser')
+    data = dict(phase='preview', action='detach',
+                ticket=soup.select_one('#item-page-1 [data-detach-ticket]')['data-detach-ticket'],
+                csrf_token=soup.select_one('[data-trash-dialog] [name=csrf_token]')['value'])
+    preview = client.post('/EAGLE_folder/work/trash', data=data).get_json()
+    assert preview['count'] == 1 and not writes
+    data.update(phase='confirm', ticket=preview['ticket'])
+    assert client.post('/EAGLE_folder/work/trash', data=data).json == {'synced': True}
+    assert target['folders'] == [] and writes == [('detach', 'page-1')]
+    assert image_count(catalog) == 99
+    with db.engine.connect() as conn:
+        assert conn.scalar(text("SELECT stale FROM catalog_origins WHERE source_key='page-1'")) == 0
 
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
@@ -182,6 +210,64 @@ def test_eagle_card_actions_desktop(library, width, ui):
             assert writes == ['page-1', 'video']
             expect(card).to_have_count(0)
             assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=3)
+        server.server_close()
+
+
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
+def test_desktop_detach_then_catalog_trash_and_restore(library, albums, width, ui):
+    app, _, db, catalog, _, target, writes, _ = library
+    sync, items = albums[3], albums[7]
+    with db.write_transaction() as conn:
+        ident = conn.scalar(text("SELECT catalog_item_id FROM catalog_origins WHERE source_key='page-1'"))
+        bookmark = sync._upsert(conn, identity_key='retained', source_kind='bookmarks', source_key='retained',
+            item_type='bookmark', title='Saved', original_url=target['original_url'], detail_uri=target['original_url'])
+        sync._sync_local_rows(conn, [{'item_id': 'retained-file', 'item_type': 'video', 'name': 'Local copy',
+                                    'relative_path': 'saved.mp4', 'source_url': target['original_url']}])
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f'http://127.0.0.1:{server.server_port}'
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.set_default_timeout(8000)
+            page.goto(f'{base}/EAGLE_folder/work/?mode=general&ui={ui}')
+            card = page.locator('#item-page-1')
+            card.hover()
+            card.locator('.gallery-card-more summary').click()
+            card.get_by_role('button', name='移出目前資料夾').click()
+            dialog = page.locator('[data-trash-dialog]')
+            expect(dialog).to_contain_text('保留 Eagle 素材及其他 1 個資料夾')
+            assert not writes
+            with page.expect_navigation():
+                dialog.get_by_role('button', name='移出資料夾', exact=True).click()
+            expect(card).to_have_count(0)
+            assert target['folders'] == ['child'] and writes == [('detach', 'page-1')]
+            assert image_count(catalog) == 99
+            page.goto(f'{base}/navigator/?source=eagle&media=image&q=1.jpg&mode=general&ui={ui}')
+            card = page.locator(f'#item-{ident}')
+            card.hover()
+            card.locator('.gallery-card-more summary').click()
+            expect(card.locator('[data-detach-ticket]')).to_have_count(0)
+            card.get_by_role('button', name='移至 Eagle 垃圾桶').click()
+            expect(dialog).to_contain_text('1 個 Eagle 資料夾')
+            with page.expect_navigation():
+                dialog.get_by_role('button', name='移至垃圾桶').click()
+            expect(card).to_have_count(0)
+            assert writes == [('detach', 'page-1'), 'page-1']
+            with db.engine.connect() as conn:
+                assert conn.scalar(text("SELECT count(*) FROM catalog_origins WHERE stale=0 AND "
+                                        "(catalog_item_id=:bookmark OR source_key='retained-file')"),
+                                   {'bookmark': bookmark}) == 2
+            items.append(target)
+            assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+            page.reload()
+            expect(card).to_be_visible()
             browser.close()
     finally:
         server.shutdown()

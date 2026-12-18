@@ -23,7 +23,7 @@
     document.querySelectorAll('[data-select-download]').forEach(button => {
       const chosen = selected.has(button.dataset.selectDownload);
       button.setAttribute('aria-pressed', String(chosen));
-      button.textContent = chosen ? '移出批次下載' : '加入批次下載';
+      button.querySelector('span').textContent = chosen ? '移出批次下載' : '加入批次下載';
     });
   }
 
@@ -45,6 +45,21 @@
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '下載器未回應');
     return data;
+  }
+
+  function track(item, data) {
+    item.active = ['running', 'queued', 'cancel_requested'].includes(data.status);
+    item.ticket = {proof: data.proof, job_id: data.job_id};
+    try {
+      if (data.status !== 'cancelled') {
+        sessionStorage.setItem(key(item), JSON.stringify({...item.ticket, status: data.status}));
+      } else sessionStorage.removeItem(key(item));
+    } catch { /* The current page still has the receipt. */ }
+    const percent = data.total > 0 && Number.isFinite(data.completed) ? ' ' + Math.round(100 * data.completed / data.total) + '%' : '';
+    const label = (labels[data.status] || data.status) + (data.status === 'running' ? percent : '');
+    document.dispatchEvent(new CustomEvent('flowinone:job', {
+      detail: {id: item.id, dest: item.dest, label, status: data.status, message: data.message},
+    }));
   }
 
   async function run(item, action) {
@@ -71,11 +86,7 @@
         item.path.textContent = data.url + ' → ' + data.target;
         return;
       }
-      item.ticket = {proof: data.proof, job_id: data.job_id};
-      if (action === 'enqueue') {
-        try { sessionStorage.setItem(key(item), JSON.stringify(item.ticket)); }
-        catch { /* Keep tracking in memory when browser storage is disabled. */ }
-      }
+      track(item, data);
       if (batch && action === 'enqueue') {
         selected.delete(item.id);
         updateTray();
@@ -83,11 +94,7 @@
       const progress = data.total > 0 ? ' ' + data.completed + '/' + data.total : '';
       item.status.textContent = (labels[data.status] || data.status) + progress +
         (data.message ? ' · ' + data.message : '');
-      if (data.status === 'succeeded') {
-        document.dispatchEvent(new CustomEvent('flowinone:download-complete', {detail: item.id}));
-      }
-      const active = ['running', 'queued', 'cancel_requested'].includes(data.status);
-      item.active = active;
+      const active = item.active;
       if (active) item.timer = setTimeout(() => run(item, 'status'), 2000);
       if (active && data.status !== 'cancel_requested') {
         actionButton(item, '取消下載', () => run(item, 'cancel'));
@@ -116,18 +123,26 @@
   function follow(item) {
     if (!item.active || !item.ticket.job_id || background.has(key(item))) return;
     const poll = async () => {
-      background.delete(key(item));
-      if (!document.getElementById('item-' + item.id)) return;
+      if (!document.getElementById('item-' + item.id)) {
+        background.delete(key(item));
+        return;
+      }
       try {
         const job = await request(item, 'status');
-        if (job.status === 'succeeded') {
-          document.dispatchEvent(new CustomEvent('flowinone:download-complete', {detail: item.id}));
-        } else if (['queued', 'running', 'cancel_requested'].includes(job.status)) {
-          follow(item);
-        }
-      } catch { /* Reopen the card to reconnect after a service restart. */ }
+        if (background.get(key(item)) !== item) return;
+        track(item, job);
+        background.delete(key(item));
+        follow(item);
+      } catch (error) {
+        if (background.get(key(item)) !== item) return;
+        background.delete(key(item));
+        document.dispatchEvent(new CustomEvent('flowinone:job', {detail: {
+          id: item.id, dest: item.dest, label: '狀態未知', status: 'unknown', message: error.message,
+        }}));
+      }
     };
-    background.set(key(item), setTimeout(poll, 8000));
+    item.timer = setTimeout(poll, 2500);
+    background.set(key(item), item);
   }
 
   function reset() {
@@ -150,11 +165,11 @@
       list.append(row);
       const item = {id, title, dest: destination.value, generation, path: row.querySelector('small'),
         status: row.querySelector('[role=status]'), button: row.querySelector('button')};
-      clearTimeout(background.get(key(item)));
+      clearTimeout(background.get(key(item))?.timer);
       background.delete(key(item));
       item.ticket = {};
       if (!fresh) {
-        try { item.ticket = JSON.parse(sessionStorage.getItem(key(item)) || '{}'); }
+        try { item.ticket = savedTicket(item); }
         catch { /* Preview again if the saved receipt cannot be read. */ }
       }
       return item;
@@ -177,12 +192,52 @@
     preview(entries);
   }
 
+  function savedTicket(item, resume = false) {
+    const saved = JSON.parse(sessionStorage.getItem(key(item)) || '{}');
+    if (!saved?.job_id || (resume && saved.status === 'succeeded')) return {};
+    return {job_id: saved.job_id, proof: saved.proof};
+  }
+
+  document.addEventListener('flowinone:resume-job', event => {
+    for (const dest of ['eagle', 'local']) {
+      const item = {id: event.detail, dest, active: true};
+      try { item.ticket = savedTicket(item, true); }
+      catch { continue; }
+      if (item.ticket?.job_id && !items.some(row => dialog.open && key(row) === key(item))) follow(item);
+    }
+  });
+
+  async function quick(button) {
+    const item = {id: button.dataset.quickEagle, dest: 'eagle'};
+    button.disabled = true;
+    button.dataset.pending = 'true';
+    let message;
+    try {
+      const job = await request(item, 'quick');
+      delete button.dataset.pending;
+      track(item, job);
+      follow(item);
+      message = 'Eagle · ' + (labels[job.status] || job.status);
+    } catch (error) {
+      delete button.dataset.pending;
+      button.disabled = false;
+      message = error.message;
+    }
+    document.dispatchEvent(new CustomEvent('flowinone:notice', {detail: message}));
+  }
+
   document.addEventListener('click', event => {
-    const button = event.target.closest('[data-download-bookmark],[data-select-download]');
+    const button = event.target.closest('[data-download-bookmark],[data-select-download],[data-quick-eagle],[data-bookmark-copy][data-job-dest]');
     if (!button) return;
     const menu = button.closest('details');
     if (menu) menu.open = false;
-    const id = button.dataset.downloadBookmark || button.dataset.selectDownload;
+    if (button.dataset.quickEagle) {
+      menu.querySelector('summary').focus({preventScroll: true});
+      quick(button);
+      return;
+    }
+    if (button.dataset.jobDest) destination.value = button.dataset.jobDest;
+    const id = button.dataset.downloadBookmark || button.dataset.selectDownload || button.dataset.bookmarkCopy;
     const title = button.closest('.gallery-card')?.querySelector('h3')?.textContent.trim()
       || document.querySelector('[data-gallery-detail-title]')?.textContent || document.title;
     if (button.hasAttribute('data-select-download')) {

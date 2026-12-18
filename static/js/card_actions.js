@@ -14,6 +14,8 @@
     timeout = setTimeout(() => { notice.hidden = true; }, restore ? 12000 : 4000);
   }
 
+  document.addEventListener('flowinone:notice', event => notify(event.detail));
+
   function closeMenu(menu) {
     menu.open = false;
     menu.querySelector('summary').focus({preventScroll: true});
@@ -113,7 +115,7 @@
     const title = card.querySelector('h3').textContent.trim();
     const thumb = card.querySelector('.gallery-card-media img');
     if (button.matches('[data-card-preview]') && card.hasAttribute('data-navigator-item')) return;
-    if (!button.matches('a, [data-card-preview], [data-card-related], [data-card-copy], [data-card-favorite], [data-card-hide], [data-trash-ticket], [data-catalog-similar-item]')) return;
+    if (!button.matches('a, [data-card-preview], [data-card-related], [data-card-copy], [data-card-favorite], [data-card-hide], [data-trash-ticket], [data-detach-ticket], [data-catalog-similar-item]')) return;
     closeMenu(menu);
     if (button.matches('[data-card-preview]')) {
       show(title);
@@ -138,8 +140,9 @@
     } else if (button.dataset.cardHide) {
       try { await hide(button.dataset.cardHide, card, true); }
       catch (_) { notify('無法隱藏，請再試一次。'); }
-    } else if (button.dataset.trashTicket) {
-      previewTrash(button.dataset.trashTicket, title, thumb);
+    } else if (button.dataset.trashTicket || button.dataset.detachTicket) {
+      previewTrash(button.dataset.trashTicket || button.dataset.detachTicket, title, thumb,
+        button.dataset.detachTicket ? 'detach' : 'trash');
     }
   });
 
@@ -150,6 +153,7 @@
   const cancel = form.querySelector('[type=button]');
   const confirm = form.querySelector('[type=submit]');
   let ticket;
+  let action;
   let busy = false;
   let generation = 0;
   cancel.onclick = () => trash.close();
@@ -157,12 +161,17 @@
   async function send(phase, value) {
     const body = new FormData(form);
     body.set('phase', phase);
+    body.set('action', action);
     body.set('ticket', value);
     const response = await fetch(form.action, {method: 'POST', body});
     if (!response.headers.get('Content-Type')?.includes('application/json')) throw new Error();
     return response.json();
   }
-  async function previewTrash(value, title, thumb) {
+  async function previewTrash(value, title, thumb, operation) {
+    action = operation;
+    const detach = action === 'detach';
+    trash.querySelector('h2').textContent = detach ? '移出目前資料夾？' : '移至 Eagle 垃圾桶？';
+    confirm.textContent = detach ? '移出資料夾' : '移至垃圾桶';
     const current = ++generation;
     ticket = null;
     confirm.disabled = true;
@@ -177,7 +186,9 @@
       effect.textContent = data?.error || '無法核對 Eagle 素材，請重新整理。';
       return;
     }
-    effect.textContent = '這個素材會從 ' + data.count + ' 個 Eagle 資料夾及 Flowinone 的 Eagle 來源移除。可在 Eagle 垃圾桶復原。';
+    effect.textContent = detach
+      ? '只移出目前資料夾，保留 Eagle 素材及其他 ' + (data.count - 1) + ' 個資料夾的關聯。Flowinone 會同步更新。'
+      : '這個素材會從 ' + data.count + ' 個 Eagle 資料夾及 Flowinone 的 Eagle 來源移除。可在 Eagle 垃圾桶復原。';
     ticket = data.ticket;
     confirm.disabled = false;
   }
@@ -185,7 +196,7 @@
     event.preventDefault();
     if (!ticket || busy) return;
     busy = cancel.disabled = confirm.disabled = true;
-    effect.textContent = '正在移至垃圾桶並同步 Flowinone…';
+    effect.textContent = action === 'detach' ? '正在移出資料夾並同步 Flowinone…' : '正在移至垃圾桶並同步 Flowinone…';
     const result = await send('confirm', ticket).catch(() => null);
     ticket = null;
     busy = cancel.disabled = false;
@@ -193,7 +204,7 @@
       location.reload();
       return;
     }
-    effect.textContent = result?.error || '連線中斷，請先確認 Eagle 垃圾桶和同步狀態。';
+    effect.textContent = result?.error || '連線中斷，請先確認 Eagle 素材和同步狀態。';
     cancel.textContent = '關閉';
   };
 })();

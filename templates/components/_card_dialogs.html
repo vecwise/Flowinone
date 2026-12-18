@@ -3,9 +3,9 @@
   <div data-card-content></div>
 </dialog>
 <div class="card-notice" role="status" hidden><span></span><button type="button" hidden>復原</button></div>
-{% if eagle_management and eagle_management.id %}
+{% if (eagle_management and eagle_management.id) or (browse and browse.kind == 'catalog') %}
 <dialog class="card-dialog trash-dialog" data-trash-dialog aria-labelledby="trash-title" aria-describedby="trash-effect">
-  <form method="post" action="{{ url_for('eagle.trash_item', eagle_folder_id=eagle_management.id) }}">
+  <form method="post" action="{{ url_for('eagle.trash_item', eagle_folder_id=eagle_management.id if eagle_management else none) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <h2 id="trash-title">移至 Eagle 垃圾桶？</h2>
     <div class="trash-target"><img alt=""><strong></strong></div>

@@ -35,6 +35,16 @@ def media_links_by_bookmark(service, item_ids, mode, *, return_to=None):
     """Resolve a page of cards in one pass, with one visibility check per media type/source."""
     if not item_ids or mode == 'music':
         return {}
+    matches = _matches(service, item_ids)
+    return _visible_links(service, matches, mode, return_to)
+
+
+def has_eagle_copy(service, item_id):
+    # A hidden copy or a copy in another mode must still prevent duplicate writes.
+    return any(source == 'eagle' and rows for (_, source), rows in _matches(service, [item_id], eagle_only=True).items())
+
+
+def _matches(service, item_ids, *, eagle_only=False):
     by_item = defaultdict(dict)
     by_work = defaultdict(set)
     by_metric = defaultdict(set)
@@ -67,7 +77,7 @@ def media_links_by_bookmark(service, item_ids, mode, *, return_to=None):
             by_metric[key].add(ident)
         if not by_work:
             return {}
-        for source_key, url in local_video_source_urls():
+        for source_key, url in (() if eagle_only else local_video_source_urls()):
             if (target := _work_target(url)) and target[0] in by_work:
                 local_keys[source_key].update(by_work[target[0]])
         indexes = {}
@@ -107,6 +117,8 @@ def media_links_by_bookmark(service, item_ids, mode, *, return_to=None):
 
     matches = defaultdict(dict)
     for row in candidates:
+        if eagle_only and row.source_kind != 'eagle':
+            continue
         owners = set(by_metric.get(row.metric_key, ()))
         owners.update(album_ids.get(row.id, ()))
         owners.update(video_origins.get(row.origin_id, ()))
@@ -118,6 +130,10 @@ def media_links_by_bookmark(service, item_ids, mode, *, return_to=None):
         if owners:
             matches[row.item_type, row.source_kind].setdefault(row.id, (row, set()))[1].update(owners)
 
+    return matches
+
+
+def _visible_links(service, matches, mode, return_to):
     links = defaultdict(list)
     for (kind, source), media in matches.items():
         if source == 'eagle' and not get_feature_flags().get('eagle'):
@@ -135,6 +151,6 @@ def media_links_by_bookmark(service, item_ids, mode, *, return_to=None):
                                       source=source, return_to=return_to))
                 label = '瀏覽已下載相簿'
             for owner in owners:
-                links[owner].append((url, label, row.title, SOURCE_LABELS[source]))
-    return {ident: [{'url': url, 'label': f'{label} · {title}（{source}）' if len(rows) > 1 else label}
+                links[owner].append((url, label, row.title, source))
+    return {ident: [{'url': url, 'source': source, 'label': f'{label} · {title}（{SOURCE_LABELS[source]}）' if len(rows) > 1 else label}
                     for url, label, title, source in rows] for ident, rows in links.items()}

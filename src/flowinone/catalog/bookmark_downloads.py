@@ -4,15 +4,17 @@ import hmac
 import json
 import re
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import requests
 from flask import current_app
 from pydantic import Field
 from sqlalchemy import text
 
+from src.allinone_core.providers import PROFILE
 from src.allinone_core.sites import ROUTES
 from src.allinone_core.works import work_target
+from src.file_handler.models import ExternalServiceError
 from src.flowinone.web.api import ApiInput
 
 
@@ -22,7 +24,7 @@ class BookmarkLookup(ApiInput):
 
 
 class DownloadAction(ApiInput):
-    action: Literal['preview', 'enqueue', 'status', 'cancel', 'retry']
+    action: Literal['quick', 'preview', 'enqueue', 'status', 'cancel', 'retry']
     destination: Literal['eagle', 'local']
     proof: str = Field(default='', max_length=64)
     job_id: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')
@@ -32,19 +34,31 @@ class DownloadError(RuntimeError):
     pass
 
 
+def reserved_bookmark(url):
+    try:
+        host = (urlsplit(url).hostname or '').rstrip('.').lower()
+    except ValueError:
+        return True
+    return any(host == domain or host.endswith('.' + domain)
+               for domain in PROFILE.get('comic_hosts', ()))
+
+
 def bookmark_url(database, item_id):
     with database.engine.connect() as conn:
         urls = conn.execute(text("""
-            SELECT DISTINCT COALESCE(NULLIF(o.original_url,''),o.detail_uri)
+            SELECT DISTINCT COALESCE(NULLIF(o.original_url,''),o.detail_uri), i.media_category
             FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
             WHERE i.id=:item AND i.is_deleted=0 AND o.stale=0 AND o.source_kind='bookmarks'
-        """), {'item': item_id}).scalars().all()
-    if len(urls) != 1 or not urls[0] or re.search(r'[\s<>\\"]', urls[0]):
+        """), {'item': item_id}).all()
+    if len(urls) != 1:
+        raise LookupError
+    url, category = urls[0]
+    if not url or re.search(r'[\s<>\\"]', url):
         raise LookupError
     try:
-        parsed = urlsplit(urls[0])
+        parsed = urlsplit(url)
         if parsed.scheme in {'http', 'https'} and parsed.hostname and parsed.username is None:
-            return urls[0]
+            return url, category
     except ValueError:
         pass
     raise LookupError
@@ -96,12 +110,56 @@ def _target(session, destination):
     return path
 
 
+def _require_primary(database, target):
+    from . import eagle_library
+
+    library = eagle_library.EagleLibraryService(database)
+    try:
+        live = eagle_library.get_eagle_catalog_source(force=True)
+        library.require_source(live, require_pin=True)
+    except (eagle_library.EagleLibraryError, ExternalServiceError) as exc:
+        raise DownloadError('請先確認 Eagle 已開啟並固定主要庫。') from exc
+    if live.get('path') != target:
+        raise DownloadError('下載器的目的地與 Eagle 主要庫不符。')
+
+
+def _quick_job(database, session, item_id, category, item, target):
+    from .bookmark_media import has_eagle_copy
+    from .browse import CatalogService
+
+    if (item.get('destination') != 'eagle' or not item.get('source_key') or not item.get('url')
+            or item.get('kind') not in {'video': {'video'}, 'album': {'images', 'manga'}}[category]):
+        raise DownloadError('下載器判定的媒體類型與書籤不符，請使用進階下載。')
+    _require_primary(database, target)
+    if has_eagle_copy(CatalogService(database), item_id):
+        raise DownloadError('Eagle 已收錄此作品，已略過下載。')
+
+    # The downloader can deliberately re-import successful jobs. Never do that
+    # from a shortcut while the catalog is still catching up.
+    history = _call(session, 'jobs?' + urlencode({'search': item['url'], 'limit': 100})).get('jobs')
+    if not isinstance(history, list) or not all(isinstance(job, dict) for job in history):
+        raise DownloadError('無法核對下載紀錄。')
+    for job in history:
+        if (job.get('source_key') == item['source_key'] and job.get('destination') == 'eagle'
+                and job.get('destination_path') == target):
+            if job.get('status') == 'succeeded':
+                raise DownloadError('已有完成紀錄，請先同步 Eagle。要重新下載請用進階下載。')
+            if job.get('status') in {'queued', 'running', 'cancel_requested'}:
+                return job
+    return None
+
+
 def download(database, item_id, data):
-    url = bookmark_url(database, item_id)
+    url, category = bookmark_url(database, item_id)
     dest = data.destination
+    quick = data.action == 'quick'
+    if quick and (dest != 'eagle' or category not in {'album', 'video'}):
+        raise DownloadError('快速下載僅適用於圖集或影片書籤。')
+    if data.action not in {'status', 'cancel'} and reserved_bookmark(url):
+        raise DownloadError('此來源保留給獨立資料庫。')
     with requests.Session() as session:
         session.trust_env = False
-        if data.action in {'preview', 'enqueue'}:
+        if data.action in {'quick', 'preview', 'enqueue'}:
             body = {'text': url, 'destination': dest}
             items = _call(session, 'preview', body).get('items')
             if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
@@ -109,6 +167,8 @@ def download(database, item_id, data):
             item = items[0]
             if not item.get('supported'):
                 raise DownloadError('不支援此書籤。' + str(item.get('reason', '')))
+            if item.get('route') in {'manga:wnacg', 'manga:' + PROFILE.get('comic_key', '')}:
+                raise DownloadError('此來源保留給獨立資料庫。')
             target = _target(session, dest)
             proof = _proof('preview', item_id, url, dest, target, item.get('source_key'))
             if data.action == 'preview':
@@ -117,27 +177,39 @@ def download(database, item_id, data):
                 return {'proof': proof, 'target': target, 'site': item.get('site'), 'url': url,
                         'work_key': item.get('work_key') or (target_work[0] if target_work else None),
                         'capabilities': item.get('capabilities') or (spec.capabilities() if spec else {})}
-            _check(data.proof, proof)
-            body['expected_eagle_library' if dest == 'eagle' else 'local_root'] = target
-            jobs = _call(session, 'jobs', body, write=True).get('jobs')
-            if not isinstance(jobs, list) or len(jobs) != 1 or not isinstance(jobs[0], dict):
-                raise DownloadError('無法確認排程，請查看下載器。')
-            job = jobs[0]
+            job = None
+            if quick:
+                job = _quick_job(database, session, item_id, category, item, target)
+            else:
+                _check(data.proof, proof)
+            if job is None:
+                body['expected_eagle_library' if dest == 'eagle' else 'local_root'] = target
+                jobs = _call(session, 'jobs', body, write=True).get('jobs')
+                if not isinstance(jobs, list) or len(jobs) != 1 or not isinstance(jobs[0], dict):
+                    raise DownloadError('無法確認排程，請查看下載器。')
+                job = jobs[0]
+            if job.get('destination') != dest or job.get('destination_path') != target:
+                raise DownloadError('排程目的地不符，請查看下載器。')
         else:
             if not data.job_id:
                 raise DownloadError('缺少任務編號。')
-            _check(data.proof, _proof('job', item_id, url, dest, data.job_id))
+            # Preserve the shortcut's stronger library guard across status, cancellation and retry.
+            quick = hmac.compare_digest(data.proof.encode(), _proof('quick-job', item_id, url, dest, data.job_id).encode())
+            if not quick:
+                _check(data.proof, _proof('job', item_id, url, dest, data.job_id))
             path = 'jobs/' + data.job_id
             job = _call(session, path)
             if job.get('destination') != dest or job.get('id') != data.job_id:
                 raise DownloadError('下載任務不符。')
             if data.action == 'retry' and _target(session, dest) != job.get('destination_path'):
                 raise DownloadError('請先切回原本的下載目的地。')
+            if quick and data.action == 'retry':
+                _require_primary(database, job['destination_path'])
             if data.action != 'status':
                 job = _call(session, path + '/' + data.action, {}, write=True)
         job_id = job.get('id')
         if not isinstance(job_id, str) or not re.fullmatch('[0-9a-f]{32}', job_id) or not job.get('status'):
             raise DownloadError('無法確認任務，請查看下載器。')
-        return dict(job_id=job_id, proof=_proof('job', item_id, url, dest, job_id),
+        return dict(job_id=job_id, proof=_proof('quick-job' if quick else 'job', item_id, url, dest, job_id),
                     status=job['status'], message=job.get('error') or job.get('message'),
                     completed=job.get('completed'), total=job.get('total'), target=job.get('destination_path'))

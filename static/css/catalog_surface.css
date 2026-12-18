@@ -202,4 +202,17 @@ html[data-ui] :is(.video-browse, .album-browse, .mixed-browse) .channel-filter-b
   }
 }
 .gallery-grid[data-gallery-view="list"] .gallery-card [data-bookmark-copy]:not([hidden]) { top: 6px; }
+.mixed-browse .gallery-grid[data-gallery-view="list"] .gallery-card [data-bookmark-copy]:not([hidden]) {
+  top: 14px; left: 4px; padding: 3px 6px; max-width: 104px;
+}
+.mixed-browse .gallery-grid[data-gallery-view="list"] [data-bookmark-copy] > span { display: none; }
 .gallery-card:has(.gallery-card-more[open]) [data-bookmark-copy] { visibility: hidden; }
+
+.gallery-card [data-bookmark-copy][data-state="eagle"]:not([hidden]) { background: #125644f5; }
+.gallery-card [data-bookmark-copy][role="button"]:not([hidden]) {
+  cursor: pointer; background: #24446df5; max-width: calc(100% - 16px);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.gallery-card [data-bookmark-copy]:is([data-state="failed"],[data-state="partial"],[data-state="interrupted"]):not([hidden]) { background: #8b3427; }
+.gallery-card [data-bookmark-copy]:focus-visible { outline: 3px solid var(--fo-ring); }
+.gallery-card-more-actions > [data-quick-eagle]:disabled { opacity: .65; cursor: default; }

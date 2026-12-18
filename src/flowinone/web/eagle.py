@@ -287,6 +287,7 @@ def view_eagle_image(item_id: str):
     return _render_eagle_detail(item_id, "image")
 
 
+@bp.post('/EAGLE_item/trash', defaults={'eagle_folder_id': None})
 @bp.post('/EAGLE_folder/<eagle_folder_id>/trash')
 @require_feature('eagle')
 def trash_item(eagle_folder_id):

@@ -97,11 +97,19 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         browse_return = request.full_path.rstrip('?')
         if query.channel and query.mode and 'mode' not in request.args:
             browse_return += ('&' if '?' in browse_return else '?') + urlencode({'mode': query.mode})
+    primary = None
+    if has_request_context() and not query.album_reading and any('eagle' in row for row in origins_by_item.values()):
+        from .eagle_library import EagleLibraryService
+        primary = EagleLibraryService(service.database).primary()
     bookmark_thumbnails: list[tuple[dict, str]] = []
     for item in payload["items"]:
         available = origins_by_item.get(item["id"], {})
         if query.mode == 'music':
             available = {source: origin for source, origin in available.items() if source == 'bookmarks'}
+        if 'bookmarks' in available:
+            from .bookmark_downloads import reserved_bookmark
+            bookmark = available['bookmarks']
+            item['download_reserved'] = reserved_bookmark(bookmark.get('original_url') or bookmark.get('detail_uri'))
         item['bookmark_archived'] = any(origin.get('bookmark_archived') for origin in available.values())
         item['has_bookmark_origin'] = item['bookmark_archived'] or 'bookmarks' in available
         origins = []
@@ -183,6 +191,11 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         item['menu_original'] = original if site_domain_from_url(original) else None
         if source == 'eagle':
             item['eagle_key'] = metadata.get('folder_id') or chosen['source_key']
+            if primary and item['item_type'] in {'image', 'video'}:
+                from src.flowinone.web.eagle_trash import management_ticket, supported_asset
+                if supported_asset(metadata):
+                    item['trash_ticket'] = management_ticket(primary['signature'], None, {
+                        'id': chosen['source_key'], 'title': item['title']})
             item['menu_folders'] = [metadata['folder_id']] if metadata.get('folder_id') else _extract_folder_ids(metadata.get('folders'))
         item["is_eagle_album"] = source == "eagle" and metadata.get("source_object") == "folder" and item["item_type"] == "album"
         if item["is_eagle_album"]:

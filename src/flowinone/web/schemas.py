@@ -439,6 +439,7 @@ class CatalogBrowseTargetOutput(ApiOutput):
 
 
 class BookmarkMediaLinkOutput(ApiOutput):
+    source: str
     url: str
     label: str
 
