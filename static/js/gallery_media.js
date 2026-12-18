@@ -5,6 +5,7 @@
   if (!gallery) return;
   const initialUrl = new URL(global.location.href);
   const albumReader = initialUrl.pathname.startsWith('/albums/') || initialUrl.searchParams.has('album_reading');
+  const mixedBrowse = Boolean(gallery.closest('.mixed-browse'));
   const sharedMediaGallery = Boolean(gallery.closest('.media-gallery'));
   const detailPath = /^\/(?:watch|image|EAGLE_image|EAGLE_video|albums)\/|^\/catalog\/items\/[^/]+\/resume\//;
   const singleAlbum = root.querySelector('[data-single-album-reader]');
@@ -149,7 +150,7 @@
   function acceptsMedia(media) {
     const twoColumnImage = sharedMediaGallery && gallery.dataset.galleryColumns === '2'
       && media.matches('.gallery-image-inline > img');
-    return (continuous() || twoColumnImage) && !media.getAttribute('src');
+    return ((continuous() && !mixedBrowse) || twoColumnImage) && !media.getAttribute('src');
   }
   const queuedMedia = new Set();
   const activeMedia = new Set();

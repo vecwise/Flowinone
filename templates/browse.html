@@ -78,7 +78,7 @@
       <h1>{{ gallery_heading }}</h1>
       {% if mixed_browse %}
       <div class="collection-shortcuts">
-        {% if browse['items'] %}<button type="button" class="action-button" data-list-toggle aria-pressed="{{ 'true' if view == 'list' else 'false' }}" title="網頁顯示資訊清單，影音和圖片連續閱讀">資訊清單</button>{% endif %}
+        {% if browse['items'] %}<button type="button" class="action-button" data-list-toggle aria-pressed="{{ 'true' if view == 'list' else 'false' }}" title="每列顯示一筆收藏的縮圖與資訊">資訊清單</button>{% endif %}
         <button type="button" class="action-button primary" data-quick-add aria-haspopup="dialog">＋ 新增</button>
       </div>
       {% endif %}

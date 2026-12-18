@@ -188,6 +188,30 @@ def test_first_toggle_reflows_cards_without_losing_search(desktop, query):
         expect(draft).to_have_value('draft')
 
 
+def test_mixed_info_list_has_uniform_thumbnail_rows(desktop):
+    page, width = desktop
+    page.goto('/navigator/?mode=general&sort=title&limit=60')
+    page.get_by_role('button', name='資訊清單').click()
+    grid = page.locator('[data-gallery-view="list"]')
+    rows = grid.locator('.gallery-card').evaluate_all("""cards => cards.map(card => {
+        const box = selector => card.querySelector(selector).getBoundingClientRect();
+        const thumb = box('.gallery-card-media');
+        const title = box('h3');
+        return {kind: card.dataset.mediaCategory, top: card.getBoundingClientRect().top,
+                bottom: card.getBoundingClientRect().bottom, x: thumb.x,
+                size: [thumb.width, thumb.height], titleBeside: title.width > 0 && title.x >= thumb.right};
+    })""")
+    assert {row['kind'] for row in rows} >= {'page', 'image', 'video', 'album'}
+    assert {tuple(row['size']) for row in rows} == {(112, 68)}
+    assert len({row['x'] for row in rows}) == 1
+    expect(grid.locator("[data-media-src][src]")).to_have_count(0)
+    assert all(row['titleBeside'] for row in rows)
+    assert all(a['bottom'] <= b['top'] for a, b in zip(rows, rows[1:]))
+    expect(grid.locator('[data-continuous-media]:visible')).to_have_count(0)
+    frame(page)
+    capture(page, width, 'mixed-list')
+
+
 def test_bookmark_list_shows_title_without_thumbnail(desktop):
     page, width = desktop
     page.goto('/navigator/?mode=general&source=bookmarks')
