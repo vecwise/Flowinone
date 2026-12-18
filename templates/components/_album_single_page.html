@@ -7,9 +7,12 @@
   <header class="album-reader-toolbar">
     <a class="detail-back" data-album-return href="{{ album_detail.back|ui_href }}">← 返回列表</a>
     <h1 id="album-title">{{ album_detail.item.title }}</h1>
-    <button class="action-button album-overview-button" type="button" data-album-overview-open aria-haspopup="dialog">
-      <span class="album-overview-icon" aria-hidden="true"></span>縮圖總覽
-    </button>
+    <div class="album-heading media-tools">
+      {{ original_action }}
+      <button class="action-button album-overview-button" type="button" data-album-overview-open aria-haspopup="dialog">
+        <span class="album-overview-icon" aria-hidden="true"></span>縮圖總覽
+      </button>
+    </div>
   </header>
   <div class="album-reader-stage">
     <button class="action-button album-reader-step" type="button" data-album-page-step="-1" aria-label="上一頁"

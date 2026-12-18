@@ -81,7 +81,7 @@
     }
   }
 
-  document.addEventListener('toggle', async event => {
+  document.addEventListener('toggle', event => {
     const menu = event.target;
     if (!menu.matches('details.gallery-card-more[open]')) return;
     const panel = menu.querySelector('.gallery-card-more-actions');
@@ -95,16 +95,6 @@
       panel.style.top = 'auto';
       panel.style.bottom = 'calc(100% + 6px)';
     }
-    const original = menu.querySelector('[data-album-origin]');
-    if (!original || original.href) return;
-    try {
-      const response = await fetch(original.dataset.albumOrigin);
-      if (!response.ok) return;
-      const {url} = await response.json();
-      if (!url) return;
-      original.href = url;
-      original.hidden = menu.querySelector('[data-card-copy]').hidden = false;
-    } catch (_) { /* Leave unknown source actions hidden. */ }
   }, true);
 
   document.addEventListener('click', async event => {

@@ -883,6 +883,32 @@ def test_large_album_original_link_loads_after_gallery(albums, monkeypatch, widt
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
+            base = f'http://127.0.0.1:{server.server_port}'
+            page.context.route('https://publisher.test/**', lambda route: route.fulfill(body='Fixture'))
+            page.goto(f'{base}/navigator/?channel=album&mode=general&source=eagle&ui={ui}')
+            card = page.locator(f'#item-{book}')
+            card.hover()
+            original = card.locator('.album-source-link')
+            expect(card.locator('.gallery-original-link')).to_be_hidden()
+            expect(original).to_have_attribute('href', gallery)
+            with page.expect_popup() as popup:
+                original.click()
+            expect(popup.value).to_have_url(gallery)
+            popup.value.close()
+            card.locator('.gallery-card-more summary').press('Enter')
+            expect(card.locator('.gallery-card-open')).to_have_attribute('href', gallery)
+            expect(card.locator('[data-card-copy]')).to_be_visible()
+            page.evaluate('''Object.defineProperty(navigator, 'clipboard', {
+                value: {writeText: async url => { window.copiedUrl = url; }}
+            })''')
+            card.locator('[data-card-copy]').click()
+            assert page.evaluate('window.copiedUrl') == gallery
+            expect(page.get_by_text('無原站連結', exact=True).first).to_be_visible()
+            page.goto(page.url + '&names=hide')
+            card.hover()
+            expect(original).to_be_hidden()
+            expect(card.locator('.gallery-original-link')).to_have_attribute('href', gallery)
+            expect(card.locator('.gallery-original-link')).to_have_css('opacity', '1')
             pending = []
             page.route('**/albums/*/original?*', lambda route: pending.append(route))
             url = f'http://127.0.0.1:{server.server_port}/albums/{book}/?mode=general&source=eagle&ui={ui}'
@@ -894,6 +920,11 @@ def test_large_album_original_link_loads_after_gallery(albums, monkeypatch, widt
             pending.pop().continue_()
             expect(link).to_have_attribute('href', gallery)
             expect(link).to_have_attribute('target', '_blank')
+            page.unroute('**/albums/*/original?*')
+            page.goto(url + '&reader=1')
+            reader_link = page.locator('.album-reader-toolbar .media-origin')
+            expect(reader_link).to_have_attribute('href', gallery)
+            expect(reader_link).to_be_in_viewport()
             browser.close()
     finally:
         server.shutdown()

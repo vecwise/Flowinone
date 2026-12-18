@@ -1,4 +1,5 @@
 <article id="item-{{ item.id }}" class="gallery-card" {% if item.catalog_item %}data-navigator-item="{{ item.id }}"{% endif %} data-name="{{ item.title|lower }}"{% if item.thumbnail_id %} data-thumbnail-id="{{ item.thumbnail_id }}" data-thumbnail-status="{{ item.thumbnail_status }}" data-thumbnail-provider="{{ item.thumbnail_provider or '' }}"{% endif %} data-card-type="{{ item.item_type }}" data-card-source="{{ item.launch_source }}" data-media-category="{{ item.media_category or 'page' }}">
+  {% set album_link = item.album_detail_uri and (album_browse or mixed_browse) %}
   {% set direct_open = item.catalog_item and (item.launch_source in ['bookmarks', 'eagle'] or (item.launch_source == 'local' and item.item_type == 'image')) %}
   {% set preview_on_click = item.catalog_item and not item.album_detail_uri and not direct_open and not item.watch_uri %}
   {% set cover_url = item.watch_uri or ((item.album_detail_uri|ui_href) if item.album_detail_uri else item.launch_uri or '#') %}
@@ -65,8 +66,12 @@
       {% if mixed_browse and video_progress_label %} · <a class="reading-resume-link" href="{{ cover_url }}">{{ video_progress_label }}</a>{% endif %}{% if album_progress or item.image_count %} · {% endif %}
       {% if album_progress %}<a class="reading-resume-link" href="{{ url_for('catalog.reading_resume', item_id=item.id, return_to=item.album_list_uri) }}">{% if album_progress.completed %}已讀完{% elif item.image_count %}讀到 {{ '{:,}'.format([album_progress.position|int, item.image_count]|min) }}／{{ '{:,}'.format(item.image_count) }} 張{% else %}{{ item.reading_label }}{% endif %}</a>
       {% elif item.image_count %}{{ '{:,}'.format(item.image_count) }} 張{% endif %}
+      {% if album_link %}
+        · {% if item.original_uri %}<a class="album-source-link" href="{{ item.original_uri }}" target="_blank" rel="noopener noreferrer" aria-label="開啟原站：{{ item.title }}">開啟原站 ↗</a>{% else %}<span>無原站連結</span>{% endif %}
+      {% endif %}
     </p>
     {% endif %}
+    {% if item.album_detail_uri and not album_link and not item.original_uri %}<p class="gallery-album-count">無原站連結</p>{% endif %}
     {% if item.is_eagle_album and not album_index and not mixed_browse %}<p class="gallery-album-count">{{ item.image_count }} 張圖片</p>{% endif %}
     {% if item.reading_progress and not video_browse and not album_browse and not mixed_browse %}<p class="gallery-album-count"><a class="reading-resume-link" href="{{ url_for('catalog.reading_resume',item_id=item.id,return_to=item.album_list_uri or (request.full_path.rstrip('?') ~ '#item-' ~ item.id if item.watch_uri else request.full_path.rstrip('?'))) }}">{{ item.reading_label }}</a></p>{% endif %}
     {% if item.catalog_item and query and query.sort == 'website_views' %}

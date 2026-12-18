@@ -667,6 +667,7 @@ def _album_related_fragment(service, query, effective_query, album):
 
 def _decorate_navigator_items(service, query, effective_query, payload):
     payload["items"] = visible_items(service, payload, effective_query)
+    _album_detail.decorate_album_originals(service, payload['items'])
     ReadingService(_database()).decorate(payload['items'])
     return_url = _navigator_url(query, cursor=query.cursor, keep_view=True)
     for item in payload["items"]:

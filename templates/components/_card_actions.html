@@ -13,9 +13,9 @@
   {% if item.catalog_item %}
   <button type="button" data-card-favorite>{{ icon('M12 21 4 13C-3 6 7 0 12 7c5-7 15-1 8 6Z') }}<span>{{ '移出最愛' if item.favorite else '加入最愛' }}</span></button>
   {% endif %}
-  {% if original or item.is_eagle_album %}
-  <a class="gallery-card-open" data-ui-fixed {% if original %}href="{{ original }}"{% else %}hidden data-album-origin="{{ url_for('catalog.album_original', item_id=item.id, mode=mode) }}"{% endif %} target="_blank" rel="noopener noreferrer">{{ icon('M14 4h6v6M20 4 10 14M10 5H4v15h15v-6') }}開啟原站</a>
-  <button type="button" data-card-copy {% if not original %}hidden{% endif %}>{{ icon('M9 9h11v11H9zM15 5V3H3v12h2') }}複製原網址</button>
+  {% if original %}
+  <a class="gallery-card-open" data-ui-fixed href="{{ original }}" target="_blank" rel="noopener noreferrer">{{ icon('M14 4h6v6M20 4 10 14M10 5H4v15h15v-6') }}開啟原站</a>
+  <button type="button" data-card-copy>{{ icon('M9 9h11v11H9zM15 5V3H3v12h2') }}複製原網址</button>
   {% endif %}
   {% if item.launch_source == 'eagle' %}
     {% if item.item_type in ['image','video'] or item.is_eagle_album or (item.item_type == 'folder' and eagle_management and metadata.category != 'smart-collections') %}

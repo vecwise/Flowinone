@@ -62,6 +62,12 @@ html[data-ui] :is(.album-browse, .mixed-browse) .gallery-card h3 {
 }
 :is(.album-browse, .mixed-browse) .gallery-card h3 a { overflow-wrap: anywhere; }
 :is(.album-browse, .mixed-browse) .gallery-card .album-card-meta { margin: 0; font-size: .76rem; line-height: 1.4; }
+/* Keep the cover action available when the user hides card text. */
+:is(.album-browse, .mixed-browse) .gallery-grid:not([data-gallery-names="hide"]) .gallery-card[data-media-category="album"] .gallery-original-link {
+  display: none;
+}
+.album-card-meta .album-source-link { color: var(--fo-primary); white-space: nowrap; }
+.album-card-meta .album-source-link:hover { text-decoration: underline; }
 :is(.album-browse, .mixed-browse) .album-card-meta .reading-resume-link { color: inherit; }
 :is(.album-browse, .mixed-browse) .album-card-meta .reading-resume-link:not(:hover) { text-decoration: none; }
 :is(.album-browse, .mixed-browse) .album-cover-progress { height: 3px; color: var(--fo-accent); }

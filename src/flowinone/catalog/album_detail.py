@@ -3,10 +3,11 @@
 from collections import defaultdict
 from dataclasses import replace
 import json
+import re
 from urllib.parse import urlencode, urlsplit
 
 from flask import request, url_for
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from .albums import album_detail_link
 from .classification import labelled_values
@@ -250,30 +251,63 @@ def _album_original(service, item, *, infer=True):
     for origin in item.get('origins', ()):
         if origin['source_kind'] == 'eagle' and not origin['stale'] and (url := _page_url(origin['original_url'])):
             return url
+    # Browse rows carry the selected origin without loading the full origins list.
+    if url := _page_url(item.get('menu_original')):
+        return url
     if url := _annotation_page(item.get('description')):
         return url
     if not infer:
         return None
-    # A folder often stores its source on the downloaded pages. Never turn
-    # a shared host or an arbitrary first cover into a link to the whole work.
+    return _member_originals(service, [item['id']]).get(item['id'])
+
+
+def _photo_work(url):
+    # Only collapse numbered photo routes under the very same numbered work.
+    parts = urlsplit(url)
+    if not parts.query and not parts.fragment and re.fullmatch(
+            r'/[^/]+/[^/]+/[0-9]+/photo/[0-9]+/?', parts.path):
+        return url.rsplit('/photo/', 1)[0]
+    return url
+
+
+def _member_originals(service, album_ids):
+    if not album_ids:
+        return {}
+    candidates = defaultdict(set)
     with service.database.engine.connect() as conn:
         rows = conn.execute(text("""
-            SELECT DISTINCT COALESCE(NULLIF(o.original_url,''), i.original_url) AS url,
+            SELECT DISTINCT m.album_id, COALESCE(NULLIF(o.original_url,''), i.original_url) AS url,
                    n.raw_description AS note
             FROM catalog_album_members m
             CROSS JOIN catalog_items i ON i.id=m.member_id AND i.item_type='image'
                 AND i.is_deleted=0 AND i.availability='available'
             CROSS JOIN catalog_origins o ON o.catalog_item_id=i.id AND o.source_kind='eagle' AND o.stale=0
             LEFT JOIN catalog_metadata_inputs n ON n.catalog_item_id=i.id AND n.source='eagle:'||o.source_key
-            WHERE m.album_id=:album
-        """), {'album': item['id']})
-        source = None
+            WHERE m.album_id IN :albums
+        """).bindparams(bindparam('albums', expanding=True)), {'albums': album_ids})
         for row in rows:
-            candidate = _annotation_page(row.note) or _page_url(row.url)
-            if candidate and source and candidate != source:
-                return None
-            source = candidate or source
-        return source
+            if candidate := _annotation_page(row.note) or _page_url(row.url):
+                candidates[row.album_id].add(candidate)
+    result = {}
+    for key, urls in candidates.items():
+        if len(urls) == 1:
+            result[key] = next(iter(urls))
+        elif len(works := {_photo_work(url) for url in urls}) == 1:
+            result[key] = next(iter(works))
+    return result
+
+
+def decorate_album_originals(service, items):
+    pending = {}
+    for item in items:
+        if not item.get('is_eagle_album'):
+            continue
+        url = _album_original(service, item, infer=False)
+        item['original_uri'] = item['menu_original'] = url
+        if not url:
+            pending[item['id']] = item
+    for key, url in _member_originals(service, list(pending)).items():
+        pending[key]['original_uri'] = pending[key]['menu_original'] = url
 
 
 def _site_domain(service, item):
@@ -331,9 +365,10 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
     if external and item.get('launch_source') in {'bookmarks', 'resources'}:
         from .bookmark_media import bookmark_media_links
         links = bookmark_media_links(service, item['id'], query.mode, return_to=back)
+    original = item.get('original_uri') if external else _album_original(service, item, infer=not defer_related)
     metadata = _metadata(item, search, domain) + _face_group_metadata(service, item, scope)
     return {'item': item, 'metadata': metadata, 'search_url': _browse_url(search),
-            'original_page': _album_original(service, item, infer=not defer_related) if not external else None,
+            'original_page': original,
             'topic_collections': topic_cards(service, item['id'], query),
             'back': back, 'external': external, 'eagle_paths': eagle_paths, 'eagle_folder_url': eagle_folder_url,
             'bookmark_media_links': links,

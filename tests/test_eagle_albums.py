@@ -275,7 +275,7 @@ def test_album_card_opens_images_and_videos_without_outer_filters_and_returns_to
     assert '成員包含：nature 1／101' in card.get_text(' ', strip=True)
     assert card.select_one('a[href^="/library/items/"]') is not None
     assert card.select_one('[data-gallery-detail-open]') is None
-    assert ' '.join(card.select_one('.gallery-album-count').text.split()) == "圖集 · EAGLE · 100 張"
+    assert ' '.join(card.select_one('.gallery-album-count').text.split()) == "圖集 · EAGLE · 100 張 · 無原站連結"
     target = card.select_one('.gallery-card-media')["href"]
     params = parse_qs(urlsplit(target).query)
     assert not {"q", "tags", "favorite", "cursor", "type"} & params.keys()
@@ -794,3 +794,28 @@ def test_downloaded_album_original_link_uses_only_a_known_work_page(albums):
         conn.execute(text("UPDATE catalog_items SET original_url=:url WHERE id=:id"),
                      {'url': 'https://publisher.test/album/9', 'id': book})
     assert original() == 'https://publisher.test/album/9'
+
+
+def test_album_photo_pages_require_one_work(albums):
+    _, client, db, _, catalog, *_ = albums
+    book = album(catalog)['id']
+    api = f'/albums/{book}/original?mode=general'
+    work = 'https://publisher.test/en/works/71'
+    with db.engine.connect() as conn:
+        ids = conn.execute(text('SELECT member_id FROM catalog_album_members WHERE album_id=:id LIMIT 2'),
+                           {'id': book}).scalars().all()
+
+    def update(first, second):
+        with db.write_transaction() as conn:
+            conn.execute(text('UPDATE catalog_origins SET original_url=:url WHERE catalog_item_id=:id'),
+                         [{'url': url, 'id': key} for key, url in zip(ids, (first, second))])
+        return client.get(api).json['url']
+
+    assert update(work + '/photo/1', work + '/photo/2') == work
+    listing = client.get('/navigator/?channel=album&mode=general&source=eagle')
+    card = BeautifulSoup(listing.data, 'html.parser').select_one(f'#item-{book}')
+    assert card.select_one('.album-source-link')['href'] == card.select_one('.gallery-card-open')['href'] == work
+    assert update(work + '/photo/1', work + '/photo/2?other=1') is None
+    assert update(work + '/photo/1', work.replace('71', '72') + '/photo/2') is None
+    assert update(work + '/photo/1', work.replace('publisher', 'other') + '/photo/2') is None
+    assert '無原站連結' in client.get(f'/albums/{book}/?mode=general&source=eagle').get_data(as_text=True)

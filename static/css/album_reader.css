@@ -5,7 +5,7 @@ html[data-ui] .album-reader-page {
 .album-single-reader { min-height: calc(100vh - var(--bar)); }
 .album-reader-toolbar {
   display: grid;
-  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  grid-template-columns: 1fr minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   gap: 16px;
   min-height: 66px;
@@ -27,6 +27,14 @@ html[data-ui] .album-reader-page {
   white-space: nowrap;
 }
 .album-reader-toolbar .detail-back:hover { color: var(--fo-text); }
+.album-reader-toolbar .album-heading {
+  justify-self: end;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  gap: 8px;
+}
 .album-reader-toolbar .album-overview-button {
   justify-self: end;
   gap: 8px;

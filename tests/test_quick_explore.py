@@ -571,7 +571,10 @@ def test_album_detail_metadata_recommendations_and_resume_keep_scope(album_detai
     assert book not in {link['data-related-album'] for link in recommendations}
     website = page(client, recommendations[0]['href'])
     assert website.select_one('[data-album-detail] h1').text == 'Photo essay 0'
-    assert website.select_one('.album-external a').text == '開啟原站'
+    original = website.select_one('.album-heading .media-origin')
+    assert original.get_text(strip=True) == '開啟原站'
+    assert original['href'] == 'https://publisher.test/galleries/photo-essay-0'
+    assert results.select_one(f'#item-{related[0]} .album-source-link')['href'] == original['href']
     assert website.select_one('[data-album-return]')['href'] == detail.select_one('[data-album-return]')['href']
     assert client.get(f'/albums/{related[0]}/?source=eagle').status_code == 404
     web_result = page(client, '/navigator/?channel=album&source=bookmarks&q=Website+Album')

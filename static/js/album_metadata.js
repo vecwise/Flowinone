@@ -10,7 +10,11 @@
         return response.json();
       })
       .then(({url}) => {
-        if (!url || !/^https?:\/\//i.test(url)) return;
+        if (!url) {
+          original.replaceWith('無原站連結');
+          return;
+        }
+        if (!/^https?:\/\//i.test(url)) throw new Error('Invalid album source');
         link.href = link.title = url;
         original.replaceWith(link);
       })
