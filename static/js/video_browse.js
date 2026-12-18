@@ -133,13 +133,37 @@
   }
 
   const playlist = watch.querySelector('[data-video-playlist-cards]');
-  const current = playlist?.querySelector('[aria-current="true"]');
-  if (current) {
-    const viewport = playlist.getBoundingClientRect();
-    const card = current.getBoundingClientRect();
-    if (card.bottom > viewport.bottom) {
-      playlist.scrollTop = card.top - viewport.top - (playlist.clientHeight - card.height) / 2;
-    }
+  const expand = watch.querySelector('[data-playlist-offset]');
+  if (playlist && expand) {
+    const status = watch.querySelector('.video-watch-playlist-status');
+    expand.addEventListener('click', async () => {
+      if (expand.disabled) return;
+      expand.disabled = true;
+      expand.textContent = '載入中…';
+      status.textContent = '';
+      try {
+        const url = new URL(location.href);
+        url.searchParams.set('playlist_offset', expand.dataset.playlistOffset);
+        const response = await fetch(url, {headers: {'X-Flowinone-Fragment': 'video-playlist'}});
+        if (!response.ok) throw new Error();
+        const fragment = document.createElement('template');
+        fragment.innerHTML = await response.text();
+        const batch = fragment.content.querySelector('[data-video-playlist-cards]');
+        const first = batch?.querySelector('a');
+        if (!first) throw new Error();
+        const next = fragment.content.querySelector('[data-playlist-offset]');
+        playlist.append(...batch.children);
+        if (next) expand.dataset.playlistOffset = next.dataset.playlistOffset;
+        else expand.remove();
+        first.focus({preventScroll: true});
+        first.scrollIntoView({block: 'nearest'});
+      } catch {
+        status.textContent = '載入失敗，請再試一次。';
+      } finally {
+        expand.disabled = false;
+        expand.textContent = 'Show more';
+      }
+    });
   }
 
   const back = watch.querySelector('.video-watch-back');

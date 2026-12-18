@@ -1,0 +1,22 @@
+<ul class="video-watch-playlist-cards" id="video-playlist-cards" data-video-playlist-cards>
+  {% for card in playlist_navigation.cards %}
+  {% set current = card.id == item.id %}
+  {% set element = 'div' if current else 'a' %}
+  <li>
+    <{{ element }} class="video-watch-playlist-card" data-playlist-video="{{ card.id }}"{% if current %} aria-current="true"{% else %} href="{{ card.watch_uri }}" data-video-leave{% endif %}>
+      <span class="detail-recommendation-cover">
+        <img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="320" height="180" loading="lazy" decoding="async">
+        {% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}
+      </span>
+      <span>
+        <strong>{{ card.title }}</strong>
+        <small>{{ '目前播放' if current else card.launch_source_label }}</small>
+      </span>
+    </{{ element }}>
+  </li>
+  {% endfor %}
+</ul>
+{% if playlist_navigation.next_offset %}
+<button type="button" class="video-watch-playlist-more" aria-controls="video-playlist-cards"
+        data-playlist-offset="{{ playlist_navigation.next_offset }}">Show more</button>
+{% endif %}

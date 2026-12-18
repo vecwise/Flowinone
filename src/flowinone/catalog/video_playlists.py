@@ -16,7 +16,7 @@ from .video_playback import video_watch_url
 from .video_durations import video_duration_label
 
 
-PLAYLIST_WINDOW = 12
+PLAYLIST_WINDOW = 6
 
 
 def _playlist_cards(catalog, ids, query, return_to):
@@ -34,7 +34,7 @@ def _playlist_cards(catalog, ids, query, return_to):
     return cards
 
 
-def playlist_navigation(catalog, item_id, query, return_to):
+def playlist_navigation(catalog, item_id, query, return_to, offset=0):
     """Keep stepping in the ordered Navigator results that opened this video."""
     if (not return_to or urlsplit(return_to).path.rstrip('/') != '/navigator'
             or (query.sort == 'random' and not query.seed)):
@@ -48,10 +48,11 @@ def playlist_navigation(catalog, item_id, query, return_to):
         if collection.mode and collection.mode != query.mode:
             return None
         label = collection.label
-    position = catalog.ordered_neighbors(query, item_id, PLAYLIST_WINDOW)
+    position = catalog.ordered_neighbors(query, item_id, PLAYLIST_WINDOW, offset)
     if not position:
         return None
     return {
+        'next_offset': offset + PLAYLIST_WINDOW if position['first'] + PLAYLIST_WINDOW <= position['total'] else None,
         'label': label, 'position': position['position'], 'total': position['total'],
         'previous': video_watch_url(position['previous'], query.mode, return_to) if position['previous'] else None,
         'next': video_watch_url(position['next'], query.mode, return_to) if position['next'] else None,
@@ -60,12 +61,13 @@ def playlist_navigation(catalog, item_id, query, return_to):
     }
 
 
-def series_playlist_navigation(catalog, item_id, scope, series):
+def series_playlist_navigation(catalog, item_id, scope, series, offset=0):
     entries = series['entries']
     index = next(i for i, entry in enumerate(entries) if entry['id'] == item_id)
-    start = max(0, min(index - PLAYLIST_WINDOW // 2, len(entries) - PLAYLIST_WINDOW))
+    start = (max(0, index - 1) if len(entries) > PLAYLIST_WINDOW else 0) + offset
     ids = [entry['id'] for entry in entries[start:start + PLAYLIST_WINDOW]]
     return {
+        'next_offset': offset + PLAYLIST_WINDOW if start + PLAYLIST_WINDOW < len(entries) else None,
         'label': series['label'], 'position': index + 1, 'total': len(entries),
         'previous': series['previous']['url'] if series['previous'] else None,
         'next': series['next']['url'] if series['next'] else None,

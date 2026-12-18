@@ -74,6 +74,7 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 | Eagle 管理無法從第一層回到根目錄，深層路徑及後續批次的子資料夾消失 | 在兩種桌面尺寸以鍵盤回到根目錄，直達後續批次，確認祖先順序、上一層、模式及來源，從圖集返回原始資料夾 | [test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_eagle_management_desktop`、[test_cover_thumbnails.py](../tests/test_cover_thumbnails.py) 的 `test_eagle_folder_covers_respect_custom_cover_visibility_and_descendants` |
 | Eagle 直式資料夾封面上下被裁掉，單檔與資料夾難以辨識 | 解碼 320×480 合成封面並確認完整等比例顯示，檢查資料夾與檔案分區、搜尋、影片篩選及圖集捷徑的庫別和可見性 | [test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_eagle_management_desktop`、[test_eagle_albums.py](../tests/test_eagle_albums.py) 的 `test_management_album_shortcuts_respect_library_mode_and_visibility` |
 | 圖集內頁太寬，縮圖間隔過大 | 開啟圖集、四欄切到五欄、重新載入再切回，量測置中、欄距及寬度，點圖後才保存進度 | [test_reading_desktop.py](../tests/test_reading_desktop.py) 的 `test_single_page_reader_saves_loaded_pages_and_returns_to_appended_cover` |
+| 影片右側播放清單攔截滾輪，無法原地展開 | 在兩種桌面尺寸將滑鼠移到縮圖上捲動，確認整頁移動且清單無內部捲軸。用滑鼠及 Enter 操作無框 Show more，驗證失敗重試、依序展開 6 → 12 → 14 部及選片 | [test_video_watch_desktop.py](../tests/test_video_watch_desktop.py) 的 `test_watch_playlist_page_scroll_and_show_more` |
 | 影片推薦縮圖太小，標題擠在右側 | 驗證窄欄播放清單的封面寬度、播放器下方四欄、標題位置及選片導覽 | [test_series_confirmation.py](../tests/test_series_confirmation.py) 的 `test_confirmed_series_desktop_collection_and_both_readers` |
 | Eagle 資料夾首開只有佔位圖，重整後才出現 | 第一次請求就能取到封面，包含改名、原生縮圖及替代來源 | [test_cover_thumbnails.py](../tests/test_cover_thumbnails.py) |
 | 大圖背景產生縮圖後，總覽沒有更新 | 等兩筆工作入列後執行 Worker，檢查圖集預設頁、網格和總覽原地換圖、既有圖片及捲動位置不變 | [test_reading_desktop.py](../tests/test_reading_desktop.py) |

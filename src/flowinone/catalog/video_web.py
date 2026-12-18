@@ -134,6 +134,26 @@ def _render_watch(catalog, item_id, query, *, raw=None):
         item['thumbnail_ref'] = raw['poster']
     parent = raw['back'] if raw else _watch_back(query)
     series = series_navigation(catalog, item_id, visibility)
+    explicit_sources = request.args.getlist('source') if request.endpoint == 'catalog.video_watch' else []
+    fragment = request.headers.get('X-Flowinone-Fragment')
+    if fragment != 'video-related':
+        playlist_offset = request.args.get('playlist_offset', 0, type=int) if fragment == 'video-playlist' else 0
+        if not 0 <= playlist_offset <= 2**31:
+            abort(400)
+        origin = browse_return()
+        playlist_scope = query
+        if explicit_sources and origin:
+            playlist_scope = replace(detail_query(), channel='video', media='video', mode=query.mode, album_reading=False)
+        navigation = playlist_navigation(catalog, item_id, playlist_scope, origin, playlist_offset)
+        if not navigation and series:
+            navigation = series_playlist_navigation(catalog, item_id, visibility, series, playlist_offset)
+        if not navigation and not origin:
+            navigation = playlist_navigation(catalog, item_id, query, parent, playlist_offset)
+        if fragment == 'video-playlist':
+            if not navigation:
+                abort(404)
+            return render_template('components/_video_playlist_cards.html', item=item,
+                                   playlist_navigation=navigation)
     related_scope = query
     if query.target.startswith(f'collection:{SERIES_PREFIX}'):
         # The episode list already provides the contents of this collection.
@@ -152,7 +172,6 @@ def _render_watch(catalog, item_id, query, *, raw=None):
         pairs += [('mode', query.mode), ('related_page', related_page + 1)]
         path = url_for(request.endpoint, **request.view_args)
         related_next_url = f'{path}?{urlencode(pairs)}#related'
-    explicit_sources = request.args.getlist('source') if request.endpoint == 'catalog.video_watch' else []
     for card in related:
         card['watch_uri'] = video_watch_url(card['id'], query.mode, parent,
                                            sources=query.sources if explicit_sources else None)
@@ -160,7 +179,7 @@ def _render_watch(catalog, item_id, query, *, raw=None):
     prepare_cards(related, related_scope, item_id, 'video', 'watch_uri', rank_offset=offset)
     recommendations = {'related': related, 'related_next_url': related_next_url,
                        'related_scope_key': related_scope.filter_signature()}
-    if request.headers.get('X-Flowinone-Fragment') == 'video-related':
+    if fragment == 'video-related':
         return render_template('components/_video_related.html', **recommendations)
     targets = BrowseTargetService(catalog.database).for_item(
         item_id, sources=query.sources, eagle_allowed=catalog._eagle_allowed(), context=query,
@@ -168,15 +187,6 @@ def _render_watch(catalog, item_id, query, *, raw=None):
     folder_ids = [BrowseTarget.parse(entry['target']).reference for entry in targets if entry['kind'] == 'eagle_folder']
     if raw and raw['folder_ids']:
         folder_ids = raw['folder_ids']
-    origin = browse_return()
-    playlist_scope = query
-    if explicit_sources and origin:
-        playlist_scope = replace(detail_query(), channel='video', media='video', mode=query.mode, album_reading=False)
-    navigation = playlist_navigation(catalog, item_id, playlist_scope, origin)
-    if not navigation and series:
-        navigation = series_playlist_navigation(catalog, item_id, visibility, series)
-    if not navigation and not origin:
-        navigation = playlist_navigation(catalog, item_id, query, parent)
     progress = None
     if option['source'] and item['item_type'] == 'video':
         progress = {

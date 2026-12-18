@@ -680,7 +680,7 @@ class CatalogService(BrowseHistoryMixin):
         id_direction = "DESC" if query.reverse else "ASC"
         return sort_expression, direction, secondary_expression, id_direction
 
-    def ordered_neighbors(self, query: CatalogQuery, item_id: str, window: int) -> dict | None:
+    def ordered_neighbors(self, query: CatalogQuery, item_id: str, window: int, offset: int = 0) -> dict | None:
         """Find the current position and a bounded slice of the same ordered list."""
         profile = None
         if query.sort == 'personalized':
@@ -702,17 +702,18 @@ class CatalogService(BrowseHistoryMixin):
                     FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}
                     WINDOW ordered AS (ORDER BY ({sort}) {direction}, {tie}i.id {id_direction})
                 ), anchor AS (
-                    SELECT *, max(1, min(position - :window / 2, total - :window + 1)) AS first
+                    SELECT *, CASE WHEN total <= :window THEN 1 ELSE max(1, position - 1) END
+                              + :playlist_offset AS first
                     FROM ranked WHERE id=:current_item_id
                 )
-                SELECT ranked.id AS entry_id, anchor.id, anchor.previous, anchor.next, anchor.position, anchor.total
+                SELECT ranked.id AS entry_id, anchor.id, anchor.previous, anchor.next, anchor.position, anchor.total, anchor.first
                 FROM anchor JOIN ranked ON ranked.position >= anchor.first
                     AND ranked.position < anchor.first + :window
                 ORDER BY ranked.position
-            """), {**params, 'current_item_id': item_id, 'window': window}).mappings().all()
+            """), {**params, 'current_item_id': item_id, 'window': window, 'playlist_offset': offset}).mappings().all()
         if not rows:
             return None
-        return {**{key: rows[0][key] for key in ('id', 'previous', 'next', 'position', 'total')},
+        return {**{key: rows[0][key] for key in ('id', 'previous', 'next', 'position', 'total', 'first')},
                 'entries': [row['entry_id'] for row in rows]}
 
     def list(

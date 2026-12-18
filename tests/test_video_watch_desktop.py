@@ -877,3 +877,55 @@ def test_same_face_candidates_show_tiers_and_seek_both_videos(channel_library, t
         page.wait_for_url(f'**/watch/{current}/?**')
         page.wait_for_function(time,arg=4.25)
         browser.close()
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+@pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
+def test_watch_playlist_page_scroll_and_show_more(channel_library, tmp_path, monkeypatch, width, ui):
+    playwright = pytest.importorskip('playwright.sync_api')
+    app, database, *_ = channel_library
+    sync = CatalogSyncService(database)
+    with database.write_transaction() as conn:
+        ids = [sync._upsert(
+            conn, identity_key=title, source_kind='local', source_key=title, item_type='video',
+            title=title, detail_uri=f'/video/{title}.mp4', tags=[('wetlands', 'user')],
+            thumbnail_ref='/static/collection_general.svg',
+        ) for title in (f'Wetlands {i:02}' for i in range(14))]
+    back = '/navigator/?channel=video&mode=general&source=local&tags=wetlands&sort=title'
+    with watch_test_server(app, tmp_path, monkeypatch) as base, playwright.sync_playwright() as p:
+        browser = p.chromium.launch(channel='chrome', headless=True)
+        page = browser.new_page(viewport={'width': width, 'height': 900})
+        url = f'{base}/watch/{ids[1]}/?ui={ui}&return_to={quote(back, safe="")}'
+        assert page.goto(url).ok
+        rail = page.get_by_role('navigation', name='播放清單導覽')
+        queue = rail.locator('ul')
+        cards = queue.locator('[data-playlist-video]')
+        more = rail.get_by_role('button', name='Show more')
+        if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
+            page.screenshot(path=str(Path(review) / f'rail-{width}.png'))
+        cards.first.hover()
+        page.mouse.wheel(0, 450)
+        page.wait_for_function('window.scrollY > 200', timeout=3000)
+        assert queue.evaluate('el => el.scrollHeight <= el.clientHeight && !el.scrollTop')
+        playwright.expect(cards).to_have_count(6)
+        assert more.evaluate("el => getComputedStyle(el).borderTopWidth === '0px'")
+        more.scroll_into_view_if_needed()
+        if review:
+            page.screenshot(path=str(Path(review) / f'rail-more-{width}.png'))
+        page.route('**/*playlist_offset=6', lambda route: route.fulfill(status=503))
+        more.click()
+        playwright.expect(rail.get_by_role('status')).to_contain_text('載入失敗')
+        page.unroute('**/*playlist_offset=6')
+        more.click()
+        playwright.expect(cards).to_have_count(12)
+        playwright.expect(cards.nth(6)).to_be_focused()
+        more.press('Enter')
+        playwright.expect(cards).to_have_count(14)
+        playwright.expect(more).to_have_count(0)
+        assert cards.evaluate_all('els => els.map(el => el.dataset.playlistVideo)') == ids
+        assert queue.evaluate('el => el.scrollHeight <= el.clientHeight')
+        assert page.url == url
+        cards.last.click()
+        playwright.expect(rail.locator('[aria-current]')).to_have_attribute('data-playlist-video', ids[-1])
+        playwright.expect(rail.locator('[aria-current]')).to_be_in_viewport()
+        browser.close()

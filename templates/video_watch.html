@@ -54,7 +54,7 @@
       <nav class="video-watch-playlist-navigation" aria-label="播放清單導覽">
         <div class="video-watch-playlist-header">
           <div class="video-watch-playlist-heading">
-            <h2>{{ playlist_navigation.label }}</h2>
+            <h2><a href="{{ playlist_navigation.url }}" title="查看完整列表" data-video-leave>{{ playlist_navigation.label }}</a></h2>
             <p>第 {{ playlist_navigation.position }}／{{ playlist_navigation.total }} 部</p>
           </div>
           <div class="video-watch-playlist-steps">
@@ -68,27 +68,8 @@
             {% endfor %}
           </div>
         </div>
-        <ul class="video-watch-playlist-cards" data-video-playlist-cards>
-          {% for card in playlist_navigation.cards %}
-          {% set current = card.id == item.id %}
-          {% set element = 'div' if current else 'a' %}
-          <li>
-            <{{ element }} class="video-watch-playlist-card" data-playlist-video="{{ card.id }}"{% if current %} aria-current="true"{% else %} href="{{ card.watch_uri }}" data-video-leave{% endif %}>
-              <span class="detail-recommendation-cover">
-                <img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="320" height="180" loading="lazy" decoding="async">
-                {% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}
-              </span>
-              <span>
-                <strong>{{ card.title }}</strong>
-                <small>{{ '目前播放' if current else card.launch_source_label }}</small>
-              </span>
-            </{{ element }}>
-          </li>
-          {% endfor %}
-        </ul>
-        {% if playlist_navigation.total > playlist_navigation.cards|length %}
-        <a class="video-watch-playlist-all" href="{{ playlist_navigation.url }}" data-video-leave>查看完整列表</a>
-        {% endif %}
+        {% include 'components/_video_playlist_cards.html' %}
+        <span class="video-watch-playlist-status" role="status"></span>
       </nav>
     </aside>
     {% endif %}
