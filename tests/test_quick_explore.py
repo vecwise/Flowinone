@@ -376,7 +376,6 @@ def test_site_domain_uses_only_the_http_hostname(value, expected):
 
 
 def open_album_filters(tab):
-    tab.locator('.catalog-result-options > summary').click()
     tab.locator('.navigator-advanced > summary').click()
 
 
@@ -412,17 +411,16 @@ def test_album_website_desktop(album_website_library, width, ui):
             panel = tab.get_by_role('navigation', name='快速探索')
             website = panel.locator('[data-explore-choice="publisher.test"]')
             expect(website).to_be_visible()
-            with tab.expect_navigation(wait_until='load'):
-                website.press('Enter')
+            website.press('Enter')
             expect(website).to_have_attribute('aria-current', 'true')
             expect(website).to_be_focused()
             panel.locator('[data-explore-choice="outdoors"]').click()
             expect(tab.locator('#navigator-results-heading')).to_have_text('1 本圖集')
             expect(panel.locator('[data-explore-choice="outdoors"]')).to_have_attribute('aria-current', 'true')
             panel.locator('[data-explore-choice="reader.test"]').click()
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text('另一章')
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text(['另一章'])
             panel.locator('[data-explore-choice="publisher.test"]').click()
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text(TITLE)
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text([TITLE])
             tab.locator('[data-navigator-item] .gallery-card-media').click()
             expect(tab.locator('#navigator-results-heading')).to_have_text('101 個項目')
             tab.locator('[data-album-return]').click()
@@ -460,7 +458,7 @@ def test_quick_explore_desktop(video_library, width, ui):
             expect(street).to_have_attribute('aria-current', 'true')
             expect(street).to_be_focused()
             panel.locator('[data-explore-choice="A"]').click()
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text('Street A')
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text(['Street A'])
             panel.get_by_role('link', name='清除快選').click()
             expect(tab.locator('[data-navigator-item]')).to_have_count(4)
             panel.get_by_label('更多標籤').click()
@@ -468,21 +466,20 @@ def test_quick_explore_desktop(video_library, width, ui):
             expect(search).to_be_focused()
             search.fill('collection label 8')
             panel.get_by_role('link', name='collection label 8 1').press('Enter')
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text('Studio B')
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text(['Studio B'])
 
             tab.goto(video_url)
             open_album_filters(tab)
             website = panel.locator('[data-explore-choice="example.test"]')
             website.focus()
             expect(website).to_be_focused()
-            with tab.expect_navigation(wait_until='load'):
-                tab.keyboard.press('Enter')
+            tab.keyboard.press('Enter')
             expect(website).to_have_attribute('aria-current', 'true')
             expect(website).to_be_focused()
             panel.locator('[data-explore-choice="street"]').click()
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text('Street A')
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text(['Street A'])
             panel.locator('[data-explore-choice="stream.test"]').click()
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text('Street B')
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text(['Street B'])
 
             db = get_resource_database(Path(video_library.config['FLOWINONE_RESOURCE_DB_PATH']))
             sync = CatalogSyncService(db)
@@ -499,7 +496,7 @@ def test_quick_explore_desktop(video_library, width, ui):
             expect(site_search).to_be_focused()
             site_search.fill('site6.test')
             panel.get_by_role('link', name='site6.test 1').press('Enter')
-            expect(tab.locator('[data-navigator-item] h3')).to_have_text('Additional video 6')
+            expect(tab.locator('[data-navigator-item] h3')).to_have_text(['Additional video 6'])
             assert parse_qs(urlsplit(tab.url).query)['site_domain'] == ['site6.test']
             assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
@@ -857,12 +854,13 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
 
             tab.goto(browse_url)
             open_album_filters(tab)
+            tab.locator('.filter-section > summary').click()
             topic.select_option('topics=Browser topic')
-            tab.get_by_role('button', name='套用篩選').click()
             expect(topic).to_have_value('topics=Browser topic')
             expect(count).to_have_text('1 本圖集')
             expect(results).to_have_count(1)
             expect(results).to_have_attribute('data-navigator-item', book)
+            expect(topic).to_be_visible()
             assert not errors
     finally:
         server.shutdown()

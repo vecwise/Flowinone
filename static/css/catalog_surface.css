@@ -35,7 +35,7 @@ html[data-ui] .catalog-surface .app-nav {
 html[data-ui] .catalog-surface .nav-links { flex: none; gap: 2px; }
 .catalog-surface .nav-links a { min-height: 34px; padding: 5px 7px; font-size: .81rem; font-weight: 550; }
 /* Keep artwork, thumbnails and metadata independent from navigation colors. */
-.catalog-surface :is(.app-nav, #app-sidebar, .collection-shortcuts, #quick-add, .catalog-result-options) {
+.catalog-surface :is(.app-nav, #app-sidebar, .collection-shortcuts, #quick-add, .catalog-result-options, .navigator-advanced) {
   --fo-primary: var(--fo-selection);
   --fo-primary-soft: var(--fo-selection-soft);
   --fo-on-primary: #241c14;

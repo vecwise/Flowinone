@@ -10,38 +10,45 @@
     const page = root?.querySelector('[data-navigator-query-payload]');
     if (!dialog || !page) return null;
 
-    const query = JSON.parse(page.dataset.navigatorQueryPayload || '{}');
     const albumSearchUrl = page.dataset.albumSearchUrl;
-    const params = new URLSearchParams();
-    if (query.mode) params.set('mode', query.mode);
-    if (query.channel) params.set('channel', query.channel);
-    if (query.album_reading) {
-      params.set('album_reading', '1');
-    }
-    if (query.album_reading || query.target?.startsWith('collection:topic-')) params.set('target', query.target);
-    (query.sources || []).forEach((source) => params.append('source', source));
-    if (query.bookmark_group) params.set('bookmark_group', query.bookmark_group);
-    if (query.folder) params.set('folder', query.folder);
-    if (query.archive === 'archived') params.set('archive', 'archived');
-    const itemSuffix = params.toString() ? `?${params}` : '';
-    const relatedParams = new URLSearchParams(params);
-    ['q', 'scope', 'type', 'media', 'target', 'tag_mode', 'site_domain', 'copy_status', 'duration_min', 'duration_max', 'added_from', 'added_to'].forEach((key) => {
-      if (query[key] !== null && query[key] !== undefined && query[key] !== '') {
-        relatedParams.set(key, query[key]);
+    function detailScope() {
+      const query = JSON.parse(page.dataset.navigatorQueryPayload || '{}');
+      const params = new URLSearchParams();
+      if (query.mode) params.set('mode', query.mode);
+      if (query.channel) params.set('channel', query.channel);
+      if (query.album_reading) {
+        params.set('album_reading', '1');
       }
-    });
-    (query.tags || []).forEach((tag) => relatedParams.append('tags', tag));
-    (query.attribute || []).forEach((value) => relatedParams.append('attribute', value));
-    if (query.attribute_scope) relatedParams.set('attribute_scope', query.attribute_scope);
-    if (query.country_mode) relatedParams.set('country_mode', query.country_mode);
-    if (query.favorite) relatedParams.set('favorite', '1');
-    if (query.unviewed) relatedParams.set('unviewed', '1');
-    const careerPreview = query.target === 'collection:career' && query.mode === 'general';
-    if (careerPreview) {
-      relatedParams.set('surface', 'career-preview');
-      if (query.presentation) relatedParams.set('presentation', query.presentation);
+      if (query.album_reading || query.target?.startsWith('collection:topic-')) params.set('target', query.target);
+      (query.sources || []).forEach((source) => params.append('source', source));
+      if (query.bookmark_group) params.set('bookmark_group', query.bookmark_group);
+      if (query.folder) params.set('folder', query.folder);
+      if (query.archive === 'archived') params.set('archive', 'archived');
+      const itemSuffix = params.toString() ? `?${params}` : '';
+      const relatedParams = new URLSearchParams(params);
+      ['q', 'scope', 'type', 'media', 'target', 'tag_mode', 'site_domain', 'copy_status', 'duration_min', 'duration_max', 'added_from', 'added_to'].forEach((key) => {
+        if (query[key] !== null && query[key] !== undefined && query[key] !== '') {
+          relatedParams.set(key, query[key]);
+        }
+      });
+      (query.tags || []).forEach((tag) => relatedParams.append('tags', tag));
+      (query.attribute || []).forEach((value) => relatedParams.append('attribute', value));
+      if (query.attribute_scope) relatedParams.set('attribute_scope', query.attribute_scope);
+      if (query.country_mode) relatedParams.set('country_mode', query.country_mode);
+      if (query.favorite) relatedParams.set('favorite', '1');
+      if (query.unviewed) relatedParams.set('unviewed', '1');
+      const careerPreview = query.target === 'collection:career' && query.mode === 'general';
+      if (careerPreview) {
+        relatedParams.set('surface', 'career-preview');
+        if (query.presentation) relatedParams.set('presentation', query.presentation);
+      }
+      const relatedSuffix = relatedParams.toString() ? `?${relatedParams}` : '';
+      return {query, itemSuffix, relatedSuffix, careerPreview};
     }
-    const relatedSuffix = relatedParams.toString() ? `?${relatedParams}` : '';
+    let {query, itemSuffix, relatedSuffix, careerPreview} = detailScope();
+    root.addEventListener?.('flowinone:results-replaced', () => {
+      ({query, itemSuffix, relatedSuffix, careerPreview} = detailScope());
+    });
     const status = dialog.querySelector('[data-gallery-detail-status]');
     const content = dialog.querySelector('[data-gallery-detail-content]');
     const image = dialog.querySelector('[data-gallery-detail-image]');

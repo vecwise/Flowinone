@@ -4,6 +4,10 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 收藏篩選面板
+
+[桌面分類測試](../tests/test_classification_ui.py) 的 `test_country_multiselect_desktop_inventory_and_navigator` 從工具列直接開啟篩選，檢查面板寬度不超過 420px、沒有水平捲動，展開更多條件並捲動後底列仍在原位。兩種桌面尺寸都會多選國家、切換規則、清空國家、輸入標籤、勾選最愛和清除篩選，驗證結果自動更新、面板保持開啟、焦點還原和 Esc 關閉。[書籤測試](../tests/test_bookmark_media.py) 模擬請求失敗、重試和連續切換收錄狀態，驗證使用背景請求、原面板節點和座標不變，失敗時保留原清單。[集合測試](../tests/test_collection_home.py) 將結果篩到空白再清除，確認仍能載入下一批並開啟預覽。[圖集測試](../tests/test_quick_explore.py) 驗證進階分類即時生效。
+
 ## 書籤收錄狀態
 
 [書籤測試](../tests/test_bookmark_media.py) 的 `test_desktop_copy_status` 在兩種桌面尺寸套用、切換、清除收錄狀態，並驗證影片頁的本機副本。`test_copy_status_before_pagination` 驗證五個選項的總數與逐頁結果，`test_copy_status_saved_search_tracks_eagle_sync` 驗證模擬 Eagle 索引更新後，已儲存的待收錄清單會排除新副本。實機可用保留原始網址的影片手動匯入 Eagle，同步後重新整理待收錄清單。CI 使用合成索引，未連線到真實 Eagle 庫。

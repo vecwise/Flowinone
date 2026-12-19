@@ -17,8 +17,8 @@
   const autoGrid = () => videoChannel && !continuous();
   const usesMasonry = () => gallery.dataset.galleryView === 'masonry';
   const names = root.querySelector('[data-gallery-names-option]');
-  const next = root.querySelector('[data-browse-next]');
-  const status = root.querySelector('[data-browse-load-status]');
+  let next = root.querySelector('[data-browse-next]');
+  let status = root.querySelector('[data-browse-load-status]');
   const loadedCount = root.querySelector('[data-gallery-loaded-count]');
   const empty = root.querySelector('[data-gallery-empty]');
   const knownCards = new Set();
@@ -280,9 +280,11 @@
       positionIdentity = `catalog:${catalogPage.dataset.navigatorQuery}:${catalogQuery.limit}:${catalogQuery.cursor || ''}`;
     } catch (_) { /* Source pages and malformed payloads keep their URL identity. */ }
   }
-  const canPrefetch = catalogQuery && !catalogQuery.favorite && !catalogQuery.unviewed
+  let generation = 0;
+  const canPrefetchQuery = () => catalogQuery && !catalogQuery.favorite && !catalogQuery.unviewed
     && ['recently_added', 'title', 'relevance', 'random', 'page_order', 'series_order'].includes(catalogQuery.sort);
-  const storageKey = `flowinone-gallery-batches:${positionIdentity}`;
+  let canPrefetch = canPrefetchQuery();
+  let storageKey = `flowinone-gallery-batches:${positionIdentity}`;
   let savedPosition;
   try {
     savedPosition = JSON.parse(global.sessionStorage.getItem(storageKey) || 'null');
@@ -340,7 +342,9 @@
 
   function loadNext(options) {
     if (!next || next.hidden) return Promise.resolve(false);
+    const batchGeneration = generation;
     loading ??= appendNext(options).finally(() => {
+      if (batchGeneration !== generation) return;
       loading = null;
       if (!restoring) global.requestAnimationFrame(maybeLoad);
     });
@@ -348,6 +352,7 @@
   }
 
   async function appendNext({keyboard = false} = {}) {
+    const batchGeneration = generation;
     failed = false;
     next.setAttribute('aria-disabled', 'true');
     gallery.setAttribute('aria-busy', 'true');
@@ -359,12 +364,14 @@
         && (prefetched.readyAt === undefined || global.performance.now() - prefetched.readyAt < 5000);
       const prepared = recent ? prefetched : null;
       let html = prepared ? await prepared.body : null;
+      if (batchGeneration !== generation) return false;
       if (!recent) discardPrefetch();
       if (prepared?.controller.signal.aborted) {
         status.textContent = '';
         return false;
       }
       if (next.href === url.href && html === null) html = await fetchBatch(url);
+      if (batchGeneration !== generation) return false;
       if (next.href !== url.href) {
         status.textContent = '';
         return false;
@@ -413,13 +420,16 @@
       if (keyboard && root.activeElement === next) cards[0]?.querySelector('.gallery-card-media')?.focus();
       return true;
     } catch (_) {
+      if (batchGeneration !== generation) return false;
       failed = true;
       status.textContent = '載入失敗，按「載入下一批」重試。';
       return false;
     } finally {
-      discardPrefetch();
-      next.removeAttribute('aria-disabled');
-      gallery.removeAttribute('aria-busy');
+      if (batchGeneration === generation) {
+        discardPrefetch();
+        next.removeAttribute('aria-disabled');
+        gallery.removeAttribute('aria-busy');
+      }
     }
   }
   function maybeLoad() {
@@ -447,11 +457,13 @@
     });
   }
   const nextObserver = new global.IntersectionObserver(scheduleLoad, {rootMargin: '800px 0px'});
-  if (next) {
+  const nextChanges = new global.MutationObserver(() => {
+    if (prefetched && (next.hidden || prefetched.url !== next.href)) discardPrefetch();
+  });
+  function bindNext() {
+    if (!next) return;
     nextObserver.observe(next);
-    new global.MutationObserver(() => {
-      if (prefetched && (next.hidden || prefetched.url !== next.href)) discardPrefetch();
-    }).observe(next, {attributes: true, attributeFilter: ['href', 'hidden']});
+    nextChanges.observe(next, {attributes: true, attributeFilter: ['href', 'hidden']});
     next.addEventListener('click', (event) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
@@ -460,6 +472,37 @@
       else void loadNext({keyboard: autoGrid() && event.detail === 0});
     });
   }
+  bindNext();
+  root.addEventListener('flowinone:results-replaced', () => {
+    generation++;
+    discardPrefetch();
+    loading = pendingRestore = selectedCard = null;
+    failed = restoring = retryRestore = false;
+    readyToLoad = true;
+    gallery.removeAttribute('aria-busy');
+    loadedPages.length = 0;
+    rememberedRatios.clear();
+    for (const card of knownCards) resize.unobserve(card);
+    knownCards.clear();
+    dirtyCards.clear();
+    cardIds.clear();
+    mediaObserver.disconnect();
+    queuedMedia.clear();
+    activeMedia.clear();
+    nextObserver.disconnect();
+    nextChanges.disconnect();
+    next = root.querySelector('[data-browse-next]');
+    status = root.querySelector('[data-browse-load-status]');
+    catalogQuery = JSON.parse(catalogPage.dataset.navigatorQueryPayload);
+    storageKey = `flowinone-gallery-batches:catalog:${catalogPage.dataset.navigatorQuery}:${catalogQuery.limit}:${catalogQuery.cursor || ''}`;
+    canPrefetch = canPrefetchQuery();
+    const cards = [...gallery.children];
+    bindCards(cards);
+    bindNext();
+    root.dispatchEvent(new global.CustomEvent('flowinone:items-added', {detail: {cards, next}}));
+    flushLayout();
+    scheduleLoad();
+  });
   function observeMedia() {
     queuedMedia.clear();
     gallery.querySelectorAll('[data-media-src]').forEach((media) => {
@@ -507,6 +550,7 @@
 
   async function restore() {
     if (restoring) return;
+    const restoreGeneration = generation;
     const saved = pendingRestore;
     const url = new URL(global.location.href);
     if (saved) {
@@ -518,6 +562,7 @@
       await new Promise((resolve) => global.requestAnimationFrame(resolve));
       layout();
       await new Promise((resolve) => global.requestAnimationFrame(resolve));
+      if (restoreGeneration !== generation) return;
       if (!returningToMetadata) {
         const anchor = root.getElementById(saved.anchor);
         const align = () => global.scrollTo({

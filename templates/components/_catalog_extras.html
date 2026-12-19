@@ -74,11 +74,11 @@
 (() => {
   const page = document.querySelector('[data-navigator-query]');
   if (!page) return;
-  const stateKey = `flowinone-navigator-scroll:${page.dataset.navigatorQuery}`;
-  const sessionKey = `flowinone-navigator-session:${page.dataset.navigatorQuery}`;
-  const focusKey = `flowinone-navigator-focus:${page.dataset.navigatorQuery}`;
+  let stateKey = `flowinone-navigator-scroll:${page.dataset.navigatorQuery}`;
+  let sessionKey = `flowinone-navigator-session:${page.dataset.navigatorQuery}`;
+  let focusKey = `flowinone-navigator-focus:${page.dataset.navigatorQuery}`;
   const saved = sessionStorage.getItem(stateKey);
-  const query = {{ query.public_dict()|tojson }};
+  let query = {{ query.public_dict()|tojson }};
   const target = location.hash.startsWith('#item-') ? document.getElementById(location.hash.slice(1)) : null;
   let focusedItemId = target?.dataset.navigatorItem || sessionStorage.getItem(focusKey);
   if (focusedItemId && !document.getElementById(`item-${focusedItemId}`)) {
@@ -99,13 +99,15 @@
   let browseSession = sessionStorage.getItem(sessionKey);
   let pendingSave = Promise.resolve();
   const saveSession = (payload) => {
+    const owner = sessionKey;
     const values = {...payload, cursor: query.cursor, focused_item_id: focusedItemId};
-    pendingSave = pendingSave.then(() => fetch(
+    pendingSave = pendingSave.then(() => owner === sessionKey && fetch(
       browseSession ? `/api/catalog/sessions/${browseSession}` : '/api/catalog/sessions',
       {method: browseSession ? 'PATCH' : 'POST', headers: {'Content-Type': 'application/json'}, keepalive: true, body: JSON.stringify(values)},
     )).then(async (response) => {
-      if (response.ok) {
+      if (response.ok && owner === sessionKey) {
         const value = await response.json();
+        if (owner !== sessionKey) return;
         browseSession = value.id;
         sessionStorage.setItem(sessionKey, value.id);
       }
@@ -136,6 +138,15 @@
   });
 
   let scrollTimer;
+  document.addEventListener('flowinone:results-replaced', () => {
+    clearTimeout(scrollTimer);
+    query = JSON.parse(page.dataset.navigatorQueryPayload);
+    stateKey = `flowinone-navigator-scroll:${page.dataset.navigatorQuery}`;
+    sessionKey = `flowinone-navigator-session:${page.dataset.navigatorQuery}`;
+    focusKey = `flowinone-navigator-focus:${page.dataset.navigatorQuery}`;
+    focusedItemId = null;
+    browseSession = sessionStorage.getItem(sessionKey);
+  });
   window.addEventListener('scroll', () => {
     window.clearTimeout(scrollTimer);
     scrollTimer = window.setTimeout(() => {

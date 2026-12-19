@@ -298,10 +298,34 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
             base = f'http://127.0.0.1:{server.server_port}'
             for path, count_selector, apply_name in [('/library/', '[data-inventory-item]', '套用'),
                     ('/navigator/?source=local&mode=general', '[data-navigator-item]', '套用篩選')]:
+                live = path.startswith('/navigator/')
                 page.goto(base + path + ('&' if '?' in path else '?') + 'ui=' + ui, wait_until='networkidle')
-                if path.startswith('/navigator/'):
-                    page.locator('.catalog-result-options > summary').click()
+                if live:
                     page.locator('.navigator-advanced > summary').click()
+                    panel = page.locator('.catalog-filter-panel')
+                    assert panel.bounding_box()['width'] <= 420
+                    assert panel.evaluate('(el) => el.scrollWidth <= el.clientWidth')
+                    assert not panel.get_by_role('button', name=apply_name, exact=True).count()
+                    footer = panel.locator('.navigator-query-actions')
+                    panel.locator('.filter-section > summary').press('Enter')
+                    page.locator('#navigator-duration-max').wait_for(state='visible')
+                    bottom = footer.bounding_box()['y']
+                    assert bottom + footer.bounding_box()['height'] <= 900
+                    panel.locator('.navigator-explore > summary').scroll_into_view_if_needed()
+                    assert footer.bounding_box()['y'] == bottom
+                    duration = panel.locator('#navigator-duration-max')
+                    duration.fill('20')
+                    panel.locator('#navigator-duration-min').fill('40')
+                    playwright.expect(footer).to_contain_text('最短秒數不能大於最長秒數')
+                    assert 'duration_max' not in parse_qs(urlsplit(page.url).query)
+                    duration.fill('60')
+                    page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('duration_max') == ['60'])
+                    playwright.expect(duration).to_be_focused()
+                    panel.locator('#navigator-duration-min').fill('')
+                    duration.fill('')
+                    page.wait_for_url(lambda url: 'duration_max' not in parse_qs(urlsplit(url).query))
+                    playwright.expect(duration).to_be_focused()
+                    panel.locator('.filter-section > summary').click()
                 picker = page.locator('[data-country-filter]')
                 summary = picker.locator('summary')
                 container = page.locator('.catalog-filter-panel' if path.startswith('/navigator/') else '#inventory-query')
@@ -310,6 +334,10 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
                 assert container.bounding_box()['height'] <= container_height + 1
                 picker.get_by_role('checkbox', name='日本', exact=True).check()
                 picker.get_by_role('checkbox', name='台灣', exact=True).check()
+                if live:
+                    playwright.expect(page.locator(count_selector)).to_have_count(3)
+                    playwright.expect(picker.locator('details[open]')).to_be_visible()
+                    playwright.expect(picker.get_by_role('checkbox', name='台灣', exact=True)).to_be_focused()
                 assert '日本' in summary.inner_text() and '台灣' in summary.inner_text()
                 assert picker.locator('[name="country_mode"]').input_value() == 'any'
                 panel = picker.locator('.country-filter-panel').bounding_box()
@@ -317,36 +345,59 @@ def test_country_multiselect_desktop_inventory_and_navigator(classification_app,
                 page.keyboard.press('Escape')
                 assert not picker.locator('details').evaluate('(e) => e.open')
                 assert summary.evaluate('(e) => e === document.activeElement')
-                if path.startswith('/navigator/'):
+                if live:
                     assert page.locator('.navigator-advanced').evaluate('(e) => e.open')
-                page.get_by_role('button', name=apply_name, exact=True).click()
-                page.wait_for_load_state('networkidle')
+                if not live:
+                    page.get_by_role('button', name=apply_name, exact=True).click()
+                    page.wait_for_load_state('networkidle')
                 assert page.locator(count_selector).count() == 3
                 params = parse_qs(urlsplit(page.url).query)
                 assert set(params['attribute']) == {'country=日本', 'country=台灣'}
                 assert params['country_mode'] == ['any']
                 page.reload(wait_until='networkidle')
-                if path.startswith('/navigator/'):
-                    page.locator('.catalog-result-options > summary').click()
+                if live:
                     page.locator('.navigator-advanced > summary').click()
                 summary.click()
                 assert picker.locator('input:checked').count() == 2
                 picker.get_by_role('combobox', name='國家篩選規則').select_option('all')
-                page.get_by_role('button', name=apply_name, exact=True).click()
-                page.wait_for_load_state('networkidle')
-                assert page.locator(count_selector).count() == 1
-                if path.startswith('/navigator/'):
-                    page.locator('.catalog-result-options > summary').click()
-                    page.locator('.navigator-advanced > summary').click()
-                summary.click()
+                if not live:
+                    page.get_by_role('button', name=apply_name, exact=True).click()
+                    page.wait_for_load_state('networkidle')
+                playwright.expect(page.locator(count_selector)).to_have_count(1)
+                if not live:
+                    summary.click()
                 picker.get_by_role('button', name='清空選擇').click()
                 assert picker.locator('input:checked').count() == 0
-                assert '不限' in summary.inner_text()
-                page.get_by_role('button', name=apply_name, exact=True).click()
-                page.wait_for_load_state('networkidle')
-                assert page.locator(count_selector).count() == 4
+                playwright.expect(summary).to_contain_text('不限')
+                if not live:
+                    page.get_by_role('button', name=apply_name, exact=True).click()
+                    page.wait_for_load_state('networkidle')
+                playwright.expect(page.locator(count_selector)).to_have_count(4)
+                if live:
+                    playwright.expect(picker.locator('details[open]')).to_be_visible()
+                    page.keyboard.press('Escape')
+                    tags = page.locator('#navigator-tags')
+                    tags.fill('synthetic-no-match')
+                    playwright.expect(page.locator(count_selector)).to_have_count(0)
+                    playwright.expect(tags).to_be_focused()
+                    tags.fill('')
+                    playwright.expect(page.locator(count_selector)).to_have_count(4)
+                    playwright.expect(tags).to_be_focused()
+                    favorite = page.locator('.filter-toggle input[name=favorite]')
+                    favorite.check()
+                    page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('favorite') == ['1'])
+                    playwright.expect(favorite).to_be_checked()
+                    playwright.expect(page.locator(count_selector)).to_have_count(0)
+                    page.locator('.navigator-query-actions a').click()
+                    playwright.expect(page.locator(count_selector)).to_have_count(4)
+                    playwright.expect(favorite).to_be_visible()
+                    playwright.expect(favorite).not_to_be_checked()
+                    playwright.expect(page.locator('.filter-feedback')).to_have_text('4 個項目')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-                page.screenshot(path=f'/tmp/flowinone-country-{ui}-{width}-' + ('navigator' if 'navigator' in path else 'inventory') + '.png')
+                page.screenshot(path=f'/tmp/flowinone-country-{ui}-{width}-' + ('navigator' if live else 'inventory') + '.png')
+                if live:
+                    page.keyboard.press('Escape')
+                    playwright.expect(page.locator('.catalog-filter-panel')).to_be_hidden()
             assert not errors
             browser.close()
     finally:

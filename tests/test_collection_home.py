@@ -232,7 +232,14 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             assert panel['y'] >= 0 and panel['y'] + panel['height'] <= 900
             if review_dir:
                 page.screenshot(path=str(review_dir / f'filters-{ui}-{width}.png'))
-            page.locator('#navigator-tags').focus()
+            tags = page.locator('#navigator-tags')
+            tags.fill('no-matches-for-paging')
+            playwright.expect(page.locator('[data-navigator-item]')).to_have_count(0)
+            playwright.expect(page.locator('[data-browse-next]')).to_have_count(0)
+            tags.fill('')
+            playwright.expect(page.locator('[data-navigator-item]')).to_have_count(4)
+            playwright.expect(page.locator('[data-browse-next]')).to_be_visible()
+            playwright.expect(tags).to_be_focused()
             page.keyboard.press('Escape')
             assert not page.locator('.navigator-advanced[open]').count()
             assert filter_menu.evaluate('(node) => node === document.activeElement')

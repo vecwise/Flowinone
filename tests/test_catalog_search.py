@@ -434,10 +434,8 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             expect(page.locator(f'[data-navigator-item="{ids["local"]}"]')).to_be_visible()
             expect(page.locator(f'[data-navigator-item="{ids["split"]}"]')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            options.click()
             page.locator('.navigator-advanced > summary').click()
-            with page.expect_navigation():
-                page.locator('a.catalog-clear').click()
+            page.locator('a.catalog-clear').click()
             expect(search).to_have_value('')
             page.go_back()
             expect(search).to_have_value(keywords)

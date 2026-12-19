@@ -748,14 +748,31 @@ def test_desktop_copy_status(downloads, width, ui):
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.set_default_timeout(4000)
             page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?source=bookmarks&ui={ui}')
+            page.locator('.navigator-advanced > summary').click()
+            panel = page.locator('.catalog-filter-panel')
+            panel.evaluate('(node) => { window.originalFilterPanel = node; }')
+            position = panel.bounding_box()
+            # A failed request must leave both the existing cards and the menu intact.
+            previous = page.locator('[data-navigator-item]').all_text_contents()
+            page.route('**/navigator/?*', lambda route: route.fulfill(status=503), times=1)
+            page.get_by_label('收錄狀態', exact=True).select_option('missing_eagle')
+            retry = panel.get_by_role('button', name='重試', exact=True)
+            expect(retry).to_be_visible()
+            assert page.locator('[data-navigator-item]').all_text_contents() == previous
+            with page.expect_response(lambda response: response.request.headers.get('x-flowinone-fragment') == 'catalog-filters') as update:
+                retry.click()
+            assert update.value.request.resource_type == 'fetch'
+            assert '<html' not in update.value.text().lower()
             for status, names in [('missing_eagle', {'video', 'missing'}), ('eagle', {'album'}),
                                   ('', {'video', 'album', 'missing'})]:
-                if not page.locator('.navigator-advanced > summary:visible').count():
-                    page.locator('.catalog-result-options > summary').click()
-                page.locator('.navigator-advanced > summary:visible').click()
-                page.get_by_label('收錄狀態', exact=True).select_option(status)
-                with page.expect_navigation():
-                    page.get_by_role('button', name='套用篩選').click()
+                if status != 'missing_eagle':
+                    page.get_by_label('收錄狀態', exact=True).select_option(status)
+                page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('copy_status', ['']) == [status])
+                expect(page.locator('.navigator-advanced[open] .catalog-filter-panel')).to_be_visible()
+                assert panel.evaluate('(node) => node === window.originalFilterPanel')
+                assert panel.bounding_box()['y'] == position['y']
+                assert panel.bounding_box()['x'] == position['x']
+                expect(page.get_by_role('button', name='套用篩選')).to_have_count(0)
                 expect(page.locator('select[name=copy_status]')).to_have_value(status)
                 for name in ('video', 'album', 'missing'):
                     expect(page.locator(f"#item-{ids[name]}")).to_have_count(int(name in names))

@@ -9,7 +9,6 @@
     const queryNode = root.querySelector('[data-navigator-query]');
     if (!palette || !saveDialog || !search || !queryNode) return null;
 
-    const query = JSON.parse(queryNode.dataset.navigatorQueryPayload || '{}');
     const paletteInput = palette.querySelector('[data-command-palette-input]');
     const commandItems = [...palette.querySelectorAll('[data-command-item]')];
     const empty = palette.querySelector('[data-command-palette-empty]');
@@ -94,7 +93,7 @@
         const response = await global.fetch('/api/catalog/saved-searches', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({label: name, query}),
+          body: JSON.stringify({label: name, query: JSON.parse(queryNode.dataset.navigatorQueryPayload || '{}')}),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || '無法儲存條件');

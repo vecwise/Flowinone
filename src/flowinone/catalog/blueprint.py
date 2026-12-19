@@ -944,14 +944,16 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     album_context_args = _album_page_context(
         service, query, effective_query, album, cover_album, large_inventory, classification_error,
     )
+    filter_fragment = fragment == "catalog-filters" and not album and not video_browse
     renderer = render_album_detail if album else render_catalog_browse
     album_index = query.channel == 'album' and not query.album_reading
     return renderer(
         **album_context_args,
+        filter_fragment=filter_fragment,
         **filters,
         **(sidebar_context(_database(), sidebar_query, eagle_allowed=eagle_available,
                            defer=request.args.get('folders') != '1' and large_inventory) if not collection
-           and not album and not video_browse else {'workbench_nav': [], 'workbench_sections': []}),
+           and not album and not video_browse and not filter_fragment else {'workbench_nav': [], 'workbench_sections': []}),
         collection=collection,
         view=view,
         video_browse=video_browse,
@@ -973,7 +975,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
         next_url=next_url,
         search_mode_links=_search_mode_links(query)
         if query.q and not payload['items'] and not query.target and not album else (),
-        recent_sessions=_navigator_recent_sessions(service, query),
+        recent_sessions=[] if filter_fragment else _navigator_recent_sessions(service, query),
         saved_searches=_navigator_saved_searches(service, query),
         quick_filter_urls={
             "all": _quick_filter_url(query, favorite=False, unviewed=False),

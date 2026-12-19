@@ -32,7 +32,7 @@
               : `圖片原比例 · 影片 16:9 · ${albumHint}`
           : '不影響篩選';
       }
-      const links = batch ? [batch.next, ...batch.cards.flatMap(card => [...card.querySelectorAll('a[href]')])]
+      const links = batch ? [batch.next, ...batch.cards.flatMap(card => [...card.querySelectorAll('a[href]')])].filter(Boolean)
         : root.querySelectorAll('a[href]');
       links.forEach((link) => {
         if (link.hasAttribute('data-entry') || link.hasAttribute('data-ui-fixed') || link.hasAttribute('data-album-return') || link.hasAttribute('data-album-resume')) return;

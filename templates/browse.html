@@ -1,4 +1,4 @@
-{% extends "base_template.html" %}
+{% extends "components/_filter_fragment.html" if filter_fragment else "base_template.html" %}
 {% block custom_style %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/gallery.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/topic_collections.css') }}">
@@ -82,6 +82,7 @@
         <button type="button" class="action-button primary" data-quick-add aria-haspopup="dialog">＋ 新增</button>
       </div>
       {% endif %}
+      {% if masonry_browse %}{% include 'components/_catalog_advanced_filters.html' %}{% endif %}
       {% include 'components/_catalog_result_options.html' %}
     </div>
     {% include 'components/_catalog_channel_toolbar.html' %}
@@ -202,12 +203,14 @@
   {% endif %}
 {% endif %}
 </main>
+{% if not filter_fragment %}
 {% include 'components/_card_dialogs.html' %}
 {% if mixed_browse %}{% include 'components/_quick_add.html' %}{% endif %}
 <script>{% include 'components/_browse_paths.js' %}</script>
 {% if browse.kind == 'catalog' %}{% include 'components/_catalog_extras.html' %}{% endif %}
 <script src="{{ url_for('static', filename='js/gallery_columns.js') }}"></script>
 {% if browse.kind == 'catalog' %}<script src="{{ url_for('static', filename='js/workbench.js') }}"></script>{% endif %}
+{% if browse.kind == 'catalog' and not video_browse %}<script src="{{ url_for('static', filename='js/catalog_filters.js') }}"></script>{% endif %}
 {% if browse.kind == 'catalog' and not video_browse %}<script src="{{ url_for('static', filename='js/catalog_quick_explore.js') }}" defer></script>{% endif %}
 {% if browse.kind != 'catalog' %}<script src="{{ url_for('static', filename='js/navigator_view.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/browse_controls.js') }}"></script>
@@ -216,4 +219,5 @@
 <script src="{{ url_for('static', filename='js/gallery_media.js') }}"></script>
 {% if media_gallery %}{% include 'components/_gallery_image_dialog.html' %}{% endif %}
 {% if query and query.channel == 'video' %}<script src="{{ url_for('static', filename='js/video_browse.js') }}" defer></script>{% endif %}
+{% endif %}
 {% endblock %}

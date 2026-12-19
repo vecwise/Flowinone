@@ -3,10 +3,10 @@
   function createPreferenceControls(root = global.document) {
     const page = root.querySelector('[data-navigator-query-payload]');
     if (!page) return null;
-    const query = JSON.parse(page.dataset.navigatorQueryPayload);
     root.addEventListener('click', async (event) => {
       const button = event.target.closest('[data-preference-value]');
       if (!button || button.disabled) return;
+      const query = JSON.parse(page.dataset.navigatorQueryPayload);
       const group = button.closest('[data-preference-controls]');
       const item = button.closest('[data-navigator-item]');
       if (!group || !item) return;
@@ -50,7 +50,7 @@
         controls.forEach(control => { control.disabled = false; });
       }
     });
-    return {mode: query.mode};
+    return {mode: JSON.parse(page.dataset.navigatorQueryPayload).mode};
   }
   global.FlowinonePreferences = {createPreferenceControls};
   if (global.document) createPreferenceControls();

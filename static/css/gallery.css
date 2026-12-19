@@ -802,14 +802,6 @@
     font-size: .7rem;
 }
 
-.navigator-advanced-grid {
-    display: grid;
-    grid-template-columns: minmax(220px, 1.4fr) minmax(130px, .7fr) repeat(4, minmax(120px, .65fr));
-    gap: 10px;
-    align-items: end;
-    padding: 8px 0 4px;
-}
-
 .navigator-favorite[aria-pressed="true"] {
     border-color: var(--fo-primary);
     background: var(--fo-primary-soft);
@@ -881,7 +873,6 @@
 
 @media (max-width: 1180px) {
     .gallery-query { grid-template-columns: minmax(240px, 1fr) repeat(2, minmax(140px, .6fr)); }
-    .navigator-advanced-grid { grid-template-columns: repeat(3, minmax(140px, 1fr)); }
     .navigator-query-actions { grid-column: 1 / -1; }
 }
 

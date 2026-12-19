@@ -320,7 +320,7 @@ def test_shared_ui_links_counts_reset_and_lazy_folders_stay_in_channel(channel_l
         assert params(reset['href'])['channel'] == ['video']
         assert 'favorite' not in params(reset['href'])
     else:
-        assert page.select_one('.catalog-result-options [data-quick-explore] [data-explore-choice]')
+        assert page.select_one('.navigator-advanced [data-quick-explore] [data-explore-choice]')
         assert not page.select_one('.catalog-result-options[open]')
         assert page.select_one('.album-browse [data-gallery-view=masonry]')
         assert page.select_one('[data-workbench-range=all] small').text == '5'

@@ -1,6 +1,7 @@
 <nav class="catalog-quick-explore" aria-labelledby="catalog-quick-explore-heading" data-quick-explore>
   <div class="catalog-quick-explore-heading">
     <h3 id="catalog-quick-explore-heading" tabindex="-1">快速探索</h3>
+    {% if masonry_browse %}<small>點選即套用</small>{% endif %}
     {% if explore_clear_url %}<a class="catalog-quick-explore-clear" href="{{ explore_clear_url }}" data-explore-clear>清除快選</a>{% endif %}
   </div>
   {% for row in explore_rows %}

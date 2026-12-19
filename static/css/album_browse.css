@@ -1,6 +1,6 @@
 :is(.album-browse, .mixed-browse) .channel-results-title > .catalog-result-options > .compact-menu-panel { width: 540px; }
 :is(.album-browse, .mixed-browse) .channel-results-title :is(.navigator-advanced, .navigator-theme-entry) { padding: 0; border: 0; }
-:is(.album-browse, .mixed-browse) .channel-results-title :is(.catalog-filter-panel, .navigator-theme-entry > .compact-menu-panel) {
+:is(.album-browse, .mixed-browse) .channel-results-title .navigator-theme-entry > .compact-menu-panel {
   position: static;
   width: 100%;
   max-height: none;

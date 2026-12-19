@@ -115,7 +115,6 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
             item_ids = lambda: page.locator('[data-navigator-item]').evaluate_all('(items) => items.map(item => item.dataset.navigatorItem)')
             initial_ids = item_ids()
             assert len(initial_ids) == 8
-            page.locator('.catalog-result-options > summary').click()
             page.locator('.navigator-advanced > summary').click()
             page.locator('.catalog-source-picker > summary').click()
             sources = page.locator('#global-source-form')

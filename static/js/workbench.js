@@ -27,14 +27,14 @@
     const message = root.querySelector('[data-bookmark-archive-message]');
     const undo = root.querySelector('[data-bookmark-archive-undo]');
     let notice = null;
-    const draftKey = `flowinone-archive-draft:${page.dataset.navigatorQuery}`;
+    const draftKey = () => `flowinone-archive-draft:${page.dataset.navigatorQuery}`;
     const writeStorage = (key, value) => { try { global.sessionStorage.setItem(key, value); } catch (_) {} };
     const clearStorage = (key) => { try { global.sessionStorage.removeItem(key); } catch (_) {} };
     try {
       notice = JSON.parse(global.sessionStorage.getItem(NOTICE_KEY) || 'null');
-      const draft = global.sessionStorage.getItem(draftKey);
+      const draft = global.sessionStorage.getItem(draftKey());
       if (draft !== null) search.value = draft;
-      clearStorage(draftKey);
+      clearStorage(draftKey());
     } catch (_) { /* Optional per-tab feedback. */ }
     const showNotice = () => {
       if (!feedback || !notice) return;
@@ -53,7 +53,7 @@
         if (!response.ok) throw new Error(result.error || '無法更新書籤封存狀態');
         notice = {id, archived, message: archived ? '已封存書籤來源；其他來源與 Chrome 原書籤保留。' : '已還原書籤來源。'};
         writeStorage(NOTICE_KEY, JSON.stringify(notice));
-        writeStorage(draftKey, search.value);
+        writeStorage(draftKey(), search.value);
         writeStorage(`flowinone-navigator-scroll:${page.dataset.navigatorQuery}`, String(global.scrollY));
         global.location.reload();
       } catch (error) {

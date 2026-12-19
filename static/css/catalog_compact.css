@@ -86,10 +86,52 @@ html[data-ui] .navigator-page .navigator-query input[type='search'] { min-height
 html[data-ui] .navigator-page .catalog-media-select select { min-height: 40px; }
 html[data-ui] .catalog-quick-bar > .navigator-advanced { position: static; grid-column: auto; margin-inline-start: auto; padding: 0; border: 0; }
 html[data-ui] .catalog-quick-bar > .navigator-advanced > summary { min-height: 36px; }
-.catalog-filter-panel { width: 720px; }
-html[data-ui] .navigator-page .navigator-advanced-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; padding: 8px 0; }
-html[data-ui] .navigator-page .navigator-advanced-grid > * { grid-column: auto; min-width: 0; }
-html[data-ui] .navigator-page .navigator-advanced-grid > .navigator-scope-note { grid-column: 1 / -1; }
+.album-browse .channel-results-title .navigator-advanced { margin-inline-start: auto; }
+.navigator-advanced > .catalog-filter-panel {
+  box-sizing: border-box; width: 400px; padding: 0; gap: 0;
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
+  font-size: .875rem;
+}
+.filter-body { overflow: auto; overscroll-behavior: contain; padding: 18px 18px 8px; }
+.filter-fields, .filter-duration {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start; gap: 12px; margin-bottom: 12px;
+}
+.filter-duration { grid-column: 1 / -1; margin: 0; }
+.filter-fields > *, .filter-duration > * { min-width: 0; }
+.filter-fields .country-filter > span { color: var(--fo-muted-text); font-weight: 500; }
+.filter-fields #navigator-tags::placeholder { color: var(--fo-muted-text); }
+.filter-fields .navigator-scope-note { grid-column: 1 / -1; }
+.filter-fields :is(.gallery-search-field, .gallery-select-field) { display: grid; gap: 5px; }
+.filter-fields :is(input:not([type=checkbox]), select, .country-filter-picker > summary) {
+  box-sizing: border-box; height: 36px; min-height: 36px; padding: 5px 9px;
+  font-size: .875rem; background: var(--fo-bg); color: var(--fo-text);
+}
+.filter-fields .filter-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 38px; border: 1px solid var(--fo-border); border-radius: 7px;
+  color: var(--fo-text); cursor: pointer;
+}
+.filter-toggle input { margin: 0; accent-color: var(--fo-primary); width: 15px; height: 15px; }
+.filter-toggle:hover { background: var(--fo-surface-2); }
+.filter-toggle:has(:checked) { background: var(--fo-primary-soft); color: var(--fo-primary); border-color: currentColor; }
+.filter-bookmarks .gallery-select-field { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 12px; margin-bottom: 14px; }
+.filter-bookmarks small { grid-column: 1 / -1; color: var(--fo-muted-text); }
+.filter-body > details { border: 0; border-top: 1px solid var(--fo-border); border-radius: 0; padding: 0; }
+.filter-body > details > summary { display: list-item; padding: 11px 0; font-weight: 600; color: var(--fo-text); min-height: 0; }
+.filter-body :is(.catalog-quick-explore-row, .catalog-quick-explore):not(:has([data-explore-choice], [data-explore-more])) { display: none; }
+.filter-body .catalog-quick-explore { border-bottom: 0; padding: 14px 0; }
+.filter-body .catalog-quick-explore-choice { min-height: 32px; padding: 4px 8px; }
+.filter-body .catalog-quick-explore-row > span { padding-block: 6px; }
+.catalog-filter-panel .navigator-query-actions {
+  display: flex; align-items: center; justify-content: space-between; padding: 12px 18px;
+  border-top: 1px solid var(--fo-border); background: var(--fo-surface);
+}
+.catalog-filter-panel .filter-feedback { color: var(--fo-muted-text); font-size: .82rem; }
+.catalog-filter-panel .navigator-query-actions button[hidden] { display: none; }
+.catalog-filter-panel .navigator-query-actions button { min-width: 126px; }
+.catalog-filter-panel .navigator-query-actions a { color: var(--fo-muted-text); border: 0; background: transparent; padding-inline: 0; }
+.catalog-filter-panel .navigator-query-actions a:hover { color: var(--fo-text); }
 .catalog-source-picker { border-bottom: 1px solid var(--fo-border); padding-bottom: 8px; }
 .catalog-source-picker > summary { font-weight: 650; }
 .catalog-source-picker small { margin-left: 12px; font-weight: 400; }

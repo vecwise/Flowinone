@@ -1,4 +1,4 @@
-<details class="compact-menu catalog-result-options"{% if not query %} data-grid-options{% endif %}>
+<details name="catalog-tools" class="compact-menu catalog-result-options"{% if not query %} data-grid-options{% endif %}>
   <summary>{{ '檢視選項' if video_browse or masonry_browse else '更多' }}</summary>
   <div class="compact-menu-panel">
     {% if video_browse or masonry_browse %}
@@ -16,7 +16,6 @@
     {% include 'components/_catalog_media_select.html' %}
     {% include 'components/_search_syntax.html' %}
     {% endif %}
-    {% include 'components/_catalog_advanced_filters.html' %}
     {% endif %}
     {% if album_detail %}
       {% include 'components/_catalog_sort.html' %}

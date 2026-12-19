@@ -1,70 +1,96 @@
     {% set filter_form = 'navigator-query' %}
-    <details class="navigator-advanced{% if not masonry_browse %} compact-menu{% endif %}">
-      <summary>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}</summary>
+    <details class="navigator-advanced compact-menu" name="catalog-tools">
+      <summary><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m6 0h8M3 17h8m6 0h4"/><circle cx="10" cy="7" r="3"/><circle cx="14" cy="17" r="3"/></svg>篩選{% if filter_count %}<span>{{ filter_count }}</span>{% endif %}</summary>
       <div class="compact-menu-panel catalog-filter-panel">
-      {% if masonry_browse %}
-      {% include 'components/_catalog_context.html' %}
-      <div data-fragment-part="explore">{% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}</div>
-      {% endif %}
-      {% if not nav_entry or nav_entry.show_sources %}<details class="catalog-source-picker">
-        <summary>來源：{{ source_summary }} <small>記住並套用至後續瀏覽</small></summary>
-        {% include 'components/_browse_sources.html' %}
-      </details>{% endif %}
-      {% if video_duration_presets %}
-      <nav class="video-duration-filters" aria-label="影片片長">
-        {% for preset in video_duration_presets %}
-        <a href="{{ preset.url }}"{% if preset.active %} aria-current="true"{% endif %}>{{ preset.label }}</a>
-        {% endfor %}
-      </nav>
-      {% endif %}
-      <div class="navigator-advanced-grid">
-        {% include 'components/_copy_status.html' %}
-        {% for field in classification_fields %}{% if field.key == 'country' %}
-          {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form=filter_form %}{% include 'components/_country_filter.html' %}{% endwith %}
-        {% else %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="{{ filter_form }}" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endif %}{% endfor %}
-        <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="{{ filter_form }}" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
-        <div class="gallery-select-field">
-          <label for="navigator-type">精確類型</label>
-          <select form="{{ filter_form }}" id="navigator-type" name="type" data-fragment-part="item-types">
-            {% include 'components/_catalog_type_options.html' %}
-          </select>
-        </div>
-        {% if query.scope == 'gallery' %}<p class="navigator-scope-note">目前連結只包含本機、Eagle 與書籤。<a href="{{ all_sources_url }}">包含所有收藏</a></p>{% endif %}
-        <div class="gallery-search-field">
-          <label for="navigator-tags">標籤（逗號分隔）</label>
-          <input form="{{ filter_form }}" id="navigator-tags" name="tags" value="{{ query.tags|join(',') }}" placeholder="例如：reference, motion">
-        </div>
-        <div class="gallery-select-field">
-          <label for="navigator-tag-mode">標籤規則</label>
-          <select form="{{ filter_form }}" id="navigator-tag-mode" name="tag_mode"><option value="any" {% if query.tag_mode == 'any' %}selected{% endif %}>符合任一</option><option value="all" {% if query.tag_mode == 'all' %}selected{% endif %}>符合全部</option></select>
-        </div>
-        <label class="source-option"><input form="{{ filter_form }}" type="checkbox" name="favorite" value="1" {% if query.favorite %}checked{% endif %}><span><strong>只看最愛</strong></span></label>
-        <label class="source-option"><input form="{{ filter_form }}" type="checkbox" name="unviewed" value="1" {% if query.unviewed %}checked{% endif %}><span><strong>尚未瀏覽</strong></span></label>
-        <div class="gallery-select-field"><label for="navigator-duration-min">最短秒數</label><input form="{{ filter_form }}" id="navigator-duration-min" type="number" min="0" name="duration_min" value="{{ query.duration_min if query.duration_min is not none else '' }}"></div>
-        <div class="gallery-select-field"><label for="navigator-duration-max">最長秒數</label><input form="{{ filter_form }}" id="navigator-duration-max" type="number" min="0" name="duration_max" value="{{ query.duration_max if query.duration_max is not none else '' }}"></div>
-      </div>
-      <div class="navigator-query-actions">
-        <button class="action-button primary" type="submit" form="{{ filter_form }}">套用篩選</button>
-        <a class="action-button" href="{{ reset_url }}">{{ '清除頁內篩選' if collection else '清除篩選' }}</a>
-      </div>
-      <details class="navigator-explore" {% if query.folder %}open{% endif %}>
-        <summary>按 Chrome 資料夾逛{% if query.folder %}<span>目前：{{ query.folder }}</span>{% endif %}</summary>
-        <div class="navigator-explore-content">
-          <section aria-labelledby="navigator-folders-heading">
-            <div class="navigator-explore-heading">
-              <h2 id="navigator-folders-heading">Chrome 書籤資料夾</h2>
-              <a href="{{ folder_clear_url }}">全部資料夾</a>
+        <div class="filter-body">
+          <div class="filter-fields">
+            <label class="filter-toggle"><input id="navigator-only-favorite" form="{{ filter_form }}" type="checkbox" name="favorite" value="1" {% if query.favorite %}checked{% endif %}><span><strong>只看最愛</strong></span></label>
+            <label class="filter-toggle"><input id="navigator-only-unviewed" form="{{ filter_form }}" type="checkbox" name="unviewed" value="1" {% if query.unviewed %}checked{% endif %}><span><strong>尚未瀏覽</strong></span></label>
+            {% for field in classification_fields if field.key == 'country' %}
+              {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form=filter_form %}{% include 'components/_country_filter.html' %}{% endwith %}
+            {% endfor %}
+            <div class="gallery-select-field">
+              <label for="navigator-type">項目類型</label>
+              <select form="{{ filter_form }}" id="navigator-type" name="type" data-fragment-part="item-types">
+                {% include 'components/_catalog_type_options.html' %}
+              </select>
             </div>
-            {% if folder_crumbs %}<nav class="navigator-folder-crumbs" aria-label="資料夾階層">
-              <a href="{{ folder_clear_url }}">全部</a>
-              {% for crumb in folder_crumbs %}<span aria-hidden="true">/</span><a href="{{ crumb.url }}" {% if loop.last %}aria-current="page"{% endif %}>{{ crumb.name }}</a>{% endfor %}
-            </nav>{% endif %}
-            {% if folder_children %}<div class="navigator-folder-grid">
-              {% for folder in folder_children %}<a class="navigator-folder-card" href="{{ folder.url }}"><strong>{{ folder.name }}</strong><small>{{ folder.count }} 個項目</small></a>{% endfor %}
-            </div>{% else %}<p class="navigator-explore-empty">{% if query.folder %}此資料夾沒有子資料夾；仍可瀏覽目前項目。{% else %}同步 Chrome 書籤後，資料夾會顯示在這裡。{% endif %}</p>{% endif %}
-          </section>
+            {% if query.scope == 'gallery' %}<p class="navigator-scope-note">目前連結只包含本機、Eagle 與書籤。<a href="{{ all_sources_url }}">包含所有收藏</a></p>{% endif %}
+            <div class="gallery-search-field">
+              <label for="navigator-tags">標籤（逗號分隔）</label>
+              <input form="{{ filter_form }}" id="navigator-tags" name="tags" value="{{ query.tags|join(',') }}" placeholder="設計, 攝影">
+            </div>
+            <div class="gallery-select-field">
+              <label for="navigator-tag-mode">標籤規則</label>
+              <select form="{{ filter_form }}" id="navigator-tag-mode" name="tag_mode"><option value="any" {% if query.tag_mode == 'any' %}selected{% endif %}>符合任一</option><option value="all" {% if query.tag_mode == 'all' %}selected{% endif %}>符合全部</option></select>
+            </div>
+          </div>
+          <div class="filter-bookmarks">
+            {% include 'components/_copy_status.html' %}
+          </div>
+          {% set advanced = namespace(active=query.attribute_scope == 'members' or query.duration_min is not none or query.duration_max is not none) %}
+          {% for attribute in query.attribute if not attribute.startswith('country=') %}{% set advanced.active = true %}{% endfor %}
+          <details class="filter-section"{% if advanced.active %} open{% endif %}>
+            <summary>更多分類與片長</summary>
+            <div class="filter-fields">
+              {% for field in classification_fields if field.key != 'country' %}
+              <div class="gallery-select-field">
+                <label for="navigator-field-{{ field.key }}">{{ field.label }}</label>
+                <select form="{{ filter_form }}" id="navigator-field-{{ field.key }}" name="attribute">
+                  <option value="">不限</option>
+                  {% for value in field.choices %}
+                  <option value="{{ field.key }}={{ value }}"{% if field.key+'='+value in query.attribute %} selected{% endif %}>{{ value }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              {% endfor %}
+              <div class="gallery-select-field"><label for="navigator-attribute-scope">分類範圍</label><select form="{{ filter_form }}" id="navigator-attribute-scope" name="attribute_scope"><option value="effective">自身／共同／繼承</option><option value="members" {% if query.attribute_scope == 'members' %}selected{% endif %}>成員包含</option></select></div>
+              <div class="filter-duration">
+                <div class="gallery-select-field"><label for="navigator-duration-min">最短秒數</label><input form="{{ filter_form }}" id="navigator-duration-min" type="number" min="0" name="duration_min" value="{{ query.duration_min if query.duration_min is not none else '' }}"></div>
+                <div class="gallery-select-field"><label for="navigator-duration-max">最長秒數</label><input form="{{ filter_form }}" id="navigator-duration-max" type="number" min="0" name="duration_max" value="{{ query.duration_max if query.duration_max is not none else '' }}"></div>
+              </div>
+            </div>
+          </details>
+          {% if masonry_browse %}
+          <div data-fragment-part="explore">{% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}</div>
+          {% endif %}
+          {% if not nav_entry or nav_entry.show_sources %}<details class="catalog-source-picker">
+            <summary>來源：{{ source_summary }} <small>記住並套用至後續瀏覽</small></summary>
+            {% include 'components/_browse_sources.html' %}
+          </details>{% endif %}
+          {% if video_duration_presets %}
+          <nav class="video-duration-filters" aria-label="影片片長">
+            {% for preset in video_duration_presets %}
+            <a href="{{ preset.url }}"{% if preset.active %} aria-current="true"{% endif %}>{{ preset.label }}</a>
+            {% endfor %}
+          </nav>
+          {% endif %}
+          <details class="navigator-explore" {% if query.folder %}open{% endif %}>
+            <summary>Chrome 書籤資料夾{% if query.folder %}<span>目前：{{ query.folder }}</span>{% endif %}</summary>
+            <div class="navigator-explore-content">
+              <section aria-labelledby="navigator-folders-heading">
+                <div class="navigator-explore-heading">
+                  <h2 id="navigator-folders-heading">Chrome 書籤資料夾</h2>
+                  <a href="{{ folder_clear_url }}">全部資料夾</a>
+                </div>
+                {% if folder_crumbs %}<nav class="navigator-folder-crumbs" aria-label="資料夾階層">
+                  <a href="{{ folder_clear_url }}">全部</a>
+                  {% for crumb in folder_crumbs %}<span aria-hidden="true">/</span><a href="{{ crumb.url }}" {% if loop.last %}aria-current="page"{% endif %}>{{ crumb.name }}</a>{% endfor %}
+                </nav>{% endif %}
+                {% if folder_children %}<div class="navigator-folder-grid">
+                  {% for folder in folder_children %}<a class="navigator-folder-card" href="{{ folder.url }}"><strong>{{ folder.name }}</strong><small>{{ folder.count }} 個項目</small></a>{% endfor %}
+                </div>{% else %}<p class="navigator-explore-empty">{% if query.folder %}此資料夾沒有子資料夾；仍可瀏覽目前項目。{% else %}同步 Chrome 書籤後，資料夾會顯示在這裡。{% endif %}</p>{% endif %}
+              </section>
+            </div>
+          </details>
+          <div data-fragment-part="source-status">{% include 'components/_catalog_source_status.html' %}</div>
+          {% if masonry_browse and filter_chips %}{% include 'components/_catalog_context.html' %}{% endif %}
         </div>
-      </details>
-      <div data-fragment-part="source-status">{% include 'components/_catalog_source_status.html' %}</div>
+        <div class="navigator-query-actions">
+          <a class="action-button{% if masonry_browse %} catalog-clear{% endif %}" href="{{ reset_url }}">{{ '清除頁內篩選' if collection else '清除篩選' }}</a>
+          <span class="filter-feedback" role="status" hidden>即時篩選</span>
+          <button type="button" class="action-button" data-filter-retry hidden>重試</button>
+          <button class="action-button primary" type="submit" form="{{ filter_form }}">套用篩選</button>
+        </div>
       </div>
     </details>
