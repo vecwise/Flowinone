@@ -642,3 +642,39 @@ def test_active_local_origin_overrides_general_bookmark(mode_library):
     with db.write_transaction() as conn:
         conn.exec_driver_sql("UPDATE catalog_origins SET stale=1 WHERE source_kind='local' AND source_key='shared-local'")
     assert modes.resolved(item) == 'General'
+
+
+def test_bookmark_domain_or_folder_tracks_rules_and_active_origins(mode_library):
+    _, client, db, ids = mode_library
+    modes = ModeService(db)
+    sync = CatalogSyncService(db)
+    domain = 'listed.example'
+    url = 'https://LISTED.example:443/watch'
+    with db.write_transaction() as conn:
+        for key, address in [('match', url), ('sub', 'https://sub.listed.example/'),
+                             ('path', 'https://other.example/listed.example')]:
+            ids[key] = sync._upsert(conn, identity_key=key, source_kind='bookmarks', source_key=key,
+                item_type='bookmark', title=key, original_url=address, metadata={'folder_path': 'Music'})
+    item = ids['match']
+    assert modes.resolved(item) == 'General'
+    rules = modes.rules()
+    rules['nsfw']['domains'] = [domain]
+    modes.save_rules(rules)
+    assert client.get(f'/api/catalog/items/{item}?mode=general').status_code == 404
+    assert client.get(f'/api/catalog/items/{item}?mode=nsfw').status_code == 200
+    assert modes.record_mode({'url': url}, 'bookmarks') == 'nsfw'
+    assert modes.record_mode({'original_url': url}, 'bookmarks') == 'nsfw'
+    assert modes.resolved(ids['bookmarks-nsfw']) == 'NSFW'
+    assert modes.resolved(ids['sub']) == modes.resolved(ids['path']) == 'General'
+    rules['nsfw']['domains'] = []
+    modes.save_rules(rules)
+    assert modes.resolved(item) == 'General'
+    rules['nsfw']['domains'] = [domain]
+    modes.save_rules(rules)
+    with db.write_transaction() as conn:
+        sync._upsert(conn, identity_key='match', source_kind='bookmarks', source_key='other',
+            item_type='bookmark', title='Other', original_url='https://other.example/')
+    assert modes.resolved(item) == 'NSFW'
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE catalog_origins SET stale=1 WHERE source_kind='bookmarks' AND source_key='match'")
+    assert modes.resolved(item) == 'General'

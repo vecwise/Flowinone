@@ -261,7 +261,9 @@ class ModeService:
             AND eo.source_kind='eagle' AND eo.stale=0) THEN :eagle_policy END"""
         bookmarks = """(SELECT CASE MAX(CASE WHEN
             (CASE WHEN json_valid(bo.metadata_json) THEN json_extract(bo.metadata_json,'$.folder_path') END)
-            REGEXP :bookmark_nsfw_folder THEN 1 ELSE 0 END) WHEN 1 THEN :nsfw_mode WHEN 0 THEN :general_mode END
+            REGEXP :bookmark_nsfw_folder
+            OR flowinone_mode_hostname(bo.original_url) IN (SELECT value FROM json_each(:mode_nsfw_domains))
+            THEN 1 ELSE 0 END) WHEN 1 THEN :nsfw_mode WHEN 0 THEN :general_mode END
             FROM catalog_origins bo WHERE bo.catalog_item_id=i.id AND bo.source_kind='bookmarks' AND bo.stale=0)"""
         return f"""COALESCE({local},{bookmarks},{eagle},{manual},{explicit},{source_mode},{inherited},
             CASE WHEN {nsfw_tags} OR {nsfw_origins} OR {adult_field} THEN :nsfw_mode ELSE :general_mode END)""", params
@@ -303,7 +305,10 @@ class ModeService:
         if source == 'local' and LOCAL_POLICY:
             return LOCAL_POLICY
         if source == 'bookmarks':
-            return 'nsfw' if self.in_folder(record, 'nsfw') else 'general'
+            if self.in_folder(record, 'nsfw'):
+                return 'nsfw'
+            hostname = mode_hostname(record.get('original_url') or record.get('url'))
+            return 'nsfw' if hostname and hostname in self.rules()['nsfw']['domains'] else 'general'
         if source == 'eagle':
             from .targets import BrowseTargetService
             if not hasattr(self, '_policy'):

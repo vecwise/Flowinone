@@ -103,3 +103,32 @@ def test_local_nsfw_backfill_only_changes_active_local_items(tmp_path):
         assert dict(conn.exec_driver_sql("SELECT id,browse_mode FROM catalog_items").all()) == {
             'active': 'nsfw', 'old': 'general', 'other': 'general'}
     engine.dispose()
+
+
+def test_existing_bookmarks_reclassified_by_domain_on_upgrade(tmp_path):
+    from src.flowinone.catalog.modes import DEFAULT_RULES
+
+    path = tmp_path / 'bookmarks.db'
+    config = _alembic_config(path)
+    command.upgrade(config, '0048_local_nsfw')
+    engine = create_engine(sqlite_url(path))
+    rules = {**DEFAULT_RULES, 'nsfw': {**DEFAULT_RULES['nsfw'], 'domains': ['listed.example']}}
+    with engine.begin() as conn:
+        sql = conn.exec_driver_sql
+        sql("INSERT OR REPLACE INTO runtime_state VALUES('browse_mode_rules','now',?)", (json.dumps(rules),))
+        for key, host, folder, stale in [('match', 'listed.example', 'Work', 0),
+                                         ('folder', 'other.example', 'Work / hin', 0),
+                                         ('other', 'other.example', 'Work', 0),
+                                         ('stale', 'listed.example', 'Work', 1)]:
+            sql("""INSERT INTO catalog_items(id,identity_key,item_type,title,indexed_at)
+                VALUES(?,?,'bookmark','Example','now')""", (key, key))
+            sql("""INSERT INTO catalog_origins(id,catalog_item_id,source_kind,source_key,original_url,
+                metadata_json,stale,last_seen_at) VALUES(?,?,'bookmarks',?,?,?,?,'now')""",
+                (key, key, key, 'https://' + host, json.dumps({'folder_path': folder}), stale))
+        sql("DELETE FROM catalog_browse_mode_dirty")
+    command.upgrade(config, 'head')
+    with engine.connect() as conn:
+        assert dict(conn.exec_driver_sql("SELECT id,browse_mode FROM catalog_items").all()) == {
+            'match': 'nsfw', 'folder': 'nsfw', 'other': 'general', 'stale': 'general'}
+        assert conn.exec_driver_sql("SELECT count(*) FROM catalog_browse_mode_dirty").scalar() == 0
+    engine.dispose()
