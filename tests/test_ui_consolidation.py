@@ -172,7 +172,7 @@ def test_navigation_exposes_all_enabled_source_views(ui_client, monkeypatch):
     assert page.select_one('.mode-tabs a[href="/route-guide/"]')
     assert not page.select_one('[data-ui-lab-entry]')
     assert page.select_one('a.app-settings[aria-current="page"]')["href"] == "/library/"
-    expected = {"/folders/", "/chrome/", "/chrome_youtube/", "/EAGLE_folders/", "/EAGLE_tags/",
+    expected = {"/folders/?mode=nsfw", "/chrome/", "/chrome_youtube/", "/EAGLE_folders/", "/EAGLE_tags/",
                 "/EAGLE_smart_folders/", "/EAGLE_stream/", "/resources/", "/item_db", "/catalog/duplicate-review/"}
     assert expected <= {link.get("href") for link in page.select('main a[href], .mode-tabs a[href]')}
     assert ui_client.get("/library/?return_to=//example.com/").status_code == 200
