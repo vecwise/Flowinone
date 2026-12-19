@@ -123,12 +123,21 @@ def _eagle_management(database, metadata, cards, sources, *, excluded):
     if not current and request.endpoint != 'eagle.list_all_eagle_folder':
         return context
     children = [card for card in cards if card['item_type'] == 'folder']
+    from src.flowinone.catalog.eagle_library import EagleLibraryService
+    from .eagle_folder_actions import folder_ticket
+
+    primary = EagleLibraryService(database).primary()
+    if primary:
+        for entry in children:
+            entry['eagle_key'] = entry['id']
+            entry['folder_ticket'] = folder_ticket(primary['signature'], entry['id'], entry['title'])
+        if current:
+            context['folder_ticket'] = folder_ticket(primary['signature'], current, metadata['name'])
+            context['eagle_key'] = current
     if current:
-        from src.flowinone.catalog.eagle_library import EagleLibraryService
         from src.file_handler.eagle_integration import _extract_folder_ids
         from .eagle_trash import management_ticket, supported_asset
 
-        primary = EagleLibraryService(database).primary()
         assets = {card['id']: card for card in cards if card['item_type'] in ('image', 'video')}
         if assets:
             with database.engine.connect() as conn:

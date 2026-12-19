@@ -16,6 +16,12 @@
         }
         if (!/^https?:\/\//i.test(url)) throw new Error('Invalid album source');
         link.href = link.title = url;
+        const menu = document.querySelector('[data-album-menu]');
+        const action = menu?.querySelector('.gallery-card-open');
+        if (action) {
+          action.href = url;
+          action.hidden = menu.querySelector('[data-card-copy]').hidden = false;
+        }
         original.replaceWith(link);
       })
       .catch(() => {

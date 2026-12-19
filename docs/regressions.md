@@ -76,6 +76,9 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 | 各頁設定按鈕行為不一、部分列表缺少資料夾側欄 | 兩種桌面尺寸首次收合與展開檢查卡片位置、欄數、搜尋草稿、資料夾釘選、跨頁狀態、快捷鍵、齒輪、管理分組與頁面測試。影片浮動側欄按 Esc 先收起，再返回列表。 | [全站導覽](../tests/test_shell_desktop.py)、[影片返回](../tests/test_video_grid_desktop.py)、[舊網址](../tests/test_ui_variants.py) |
 | NSFW 首頁的主題和作品入口難以辨認 | 在兩種桌面尺寸確認首頁顯示主題、影片與圖集。切換四種版面，驗證搜尋、五欄排列、瀑布流暫存與預覽，離開後返回確認版面偏好及整理主題入口。 | [首頁版面](../tests/test_home_discovery_desktop.py) |
 | 書籤快捷下載與副本狀態 | 兩種尺寸檢查本機與 Eagle 優先順序、免確認入列、重新整理後進度、失敗重試、完成與索引連結。API 測試拒絕預留來源、非圖集影片、庫別變更和重複排程。 | [test_bookmark_media.py](../tests/test_bookmark_media.py) 的 `test_desktop_quick_eagle_and_badge`、`test_desktop_opens_video_and_album_from_both_bookmark_surfaces`、`test_quick_guards_and_reuse` |
+| 單筆移除須等待整庫同步 | 禁止前景掃描，連續兩次寫入只排一筆待執行同步。另比對增加五萬筆無關資料前後的 SQLite 指令數。 | [操作測試](../tests/test_eagle_card_actions.py) 和 [效能測試](../tests/test_album_performance.py) 的 `test_single_video_removal_does_not_scan_unrelated_assets` |
+| 圖集管理入口與點擊背景關閉 | 兩種桌面尺寸分別操作整本、右鍵、單頁和總覽。點背景關閉相似作品與確認窗，移出頁面後核對下一張的操作對象。 | [test_eagle_card_actions_desktop](../tests/test_eagle_card_actions.py) |
+| 圖集移除時誤刪共用素材 | 模擬 API 測試三種處理方式、內容變動拒絕、子資料夾保留、操作紀錄與重送。 | [test_direct_membership_policies](../tests/test_eagle_card_actions.py) |
 | 移出資料夾與移至垃圾桶的影響範圍 | 兩種尺寸先從一般資料夾移出，再於 Navigator 移至垃圾桶，檢查其他關聯、來源保留及復原後重新同步。交換確認操作或跨範圍使用票證時拒絕寫入。 | [test_eagle_card_actions.py](../tests/test_eagle_card_actions.py) 的 `test_desktop_detach_then_catalog_trash_and_restore`、`test_trash_checks_scope_confirmation_and_sync_failure` |
 | Eagle 管理頁的單一素材移除與選單 | 用模擬 API 和隔離資料庫驗證兩個桌面尺寸的預覽、複製網址、相似作品、隱藏與復原、取消及確認。核對跨資料夾影響、封面與張數，拒絕庫別或資料夾變更，區分寫入失敗與同步失敗 | [test_eagle_card_actions.py](../tests/test_eagle_card_actions.py) |
 | 書籤與 Eagle 管理頁開啟三點選單後，右鍵點外部仍展開 | 兩種桌面尺寸分別重新開啟選單，用左鍵及右鍵點頁面空白處，確認操作列表消失。 | [共用檢查](../tests/card_menu_checks.py) 由 Linux desktop 的 [test_desktop_bookmark_download_queue](../tests/test_bookmark_media.py) 和 [test_eagle_card_actions_desktop](../tests/test_eagle_card_actions.py) 執行 |
@@ -133,5 +136,6 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 - 實際網站拒絕抓圖、私人提供者規則及個人資料庫的延遲需另驗。公開網站連線與合成效能量測方式見 [README](../README.md#測試)。
 
 - CI 以合成回應隔離下載器及網站。實機需使用獨立測試庫與有權下載的測試作品，啟動下載器，分別將一部影片和一本圖集排入主要庫，核對完成後的素材、來源網址、同步後的卡片與重複點擊。切換到不同庫時應拒絕快捷下載。
+- 在獨立 Eagle 測試庫用合成影片量測確認到卡片消失的時間，並核對背景同步後的結果。分別確認直接成員、共用成員及子資料夾內容。CI 的模擬 API 無法量測 Eagle 原生寫入時間，也無法驗證用戶端對空資料夾的處理。
 - 在測試庫把同一張圖片加到兩個一般資料夾，從其中一個移出，確認另一個仍保留。再從 Navigator 移至垃圾桶、到 Eagle 復原並同步，檢查原圖重新出現。CI 無法驗證原生 Eagle 的資料夾和垃圾桶行為。
 - Eagle 原生連結僅檢查網址。實機驗收需在獨立測試庫用合成圖片開啟 Eagle，核對跳轉、移至垃圾桶及復原後重新同步。CI 不啟動 Eagle，所有寫入只送至模擬 API。

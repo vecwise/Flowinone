@@ -199,7 +199,7 @@ html[data-ui] .album-reader-page {
 .album-overview-dialog > header h2 { margin: 0; font-size: 1.05rem; }
 .album-overview-actions { display: flex; align-items: center; gap: 8px; }
 .album-overview-dialog .browse-display-controls,
-.album-overview-dialog .gallery-card :is(.gallery-continuous-media, .gallery-card-body, .gallery-card-actions) { display: none; }
+.album-overview-dialog .gallery-card :is(.gallery-continuous-media, .gallery-card-body) { display: none; }
 html[data-ui] .album-overview-dialog .media-gallery .gallery-grid[data-gallery-view] {
   display: grid;
   width: 100%;

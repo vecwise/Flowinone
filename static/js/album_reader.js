@@ -97,6 +97,8 @@
     imageFrame.querySelector('img').replaceWith(picture);
     displayed = index;
     reader.dataset.itemId = id;
+    reader.querySelector('[data-reader-menu]').open = false;
+    reader.querySelector('[data-reader-menu]').hidden = false;
     // Reload the displayed page, not the thumbnail that originally opened the reader.
     const url = new URL(location.href);
     url.searchParams.set('resume_page', id);
@@ -106,6 +108,30 @@
     markThumbnail();
     recordPage(id);
   }
+
+  document.addEventListener('flowinone:album-member-removed', event => {
+    const index = pagePositions.get(event.detail);
+    if (index === undefined) return;
+    pages.splice(index, 1);
+    if (!pages.length) return;
+    pagePositions.clear();
+    pages.forEach((id, i) => pagePositions.set(id, i));
+    slider.max = pages.length;
+    const next = pagePositions.get(reader.dataset.itemId) ?? Math.min(index, pages.length - 1);
+    displayed = next;
+    if (reader.dataset.itemId === event.detail) {
+      imageFrame.querySelector('img').hidden = true;
+      reader.querySelector('[data-reader-menu]').hidden = true;
+      void showPage(next, {force: true});
+    } else {
+      request++;
+      requested = next;
+      updateSlider(next);
+      updateSteps();
+      setNotice('');
+      counter.textContent = '第 ' + (next + 1) + '／' + pages.length + ' 頁';
+    }
+  });
 
   for (const step of steps) {
     step.addEventListener('click', () => { void showPage(requested + Number(step.dataset.albumPageStep)); });

@@ -85,6 +85,19 @@
       }
       album.dispatchEvent(new CustomEvent('flowinone:album-progress-saved', {detail: progress.member_id}));
     });
+    root.addEventListener('flowinone:album-member-removed', event => {
+      const index = config.pages.indexOf(event.detail);
+      if (index < 0) return;
+      config.pages.splice(index, 1);
+      album.dataset.albumReader = JSON.stringify(config);
+      if (!config.pages.length) {
+        location.assign(root.querySelector('[data-album-return]').href);
+      } else if (member === event.detail) {
+        clearTimeout(timer);
+        touched = false;
+        member = config.pages[index] || config.pages.at(-1);
+      }
+    });
     const current = () => {
       const middle = innerHeight * .55;
       return [...root.querySelectorAll('[data-navigator-item]')].find(card => {

@@ -161,3 +161,13 @@ html[data-ui] .album-page .media-gallery .gallery-grid:not([data-gallery-view="l
 .album-work-info > .action-button:hover,
 .album-work-info > form[data-album-cover-form] button[aria-disabled="false"]:hover { color: var(--fo-text); text-decoration: underline; }
 .album-work-info > form[data-album-cover-form] button[aria-disabled="true"] { opacity: .65; }
+
+.album-menu, .reader-item-menu { position: relative; font-size: 1rem; }
+.album-menu[open], .reader-item-menu[open] { z-index: 30; }
+.album-menu > summary.gallery-icon-button, .reader-item-menu > summary.gallery-icon-button {
+  color: var(--fo-text); background: var(--fo-surface); border-color: var(--fo-border);
+  width: 36px; height: 36px; font-size: 20px; line-height: 1;
+}
+.album-reader-image .reader-item-menu { position: absolute; right: 10px; top: 10px; }
+html[data-ui] .album-page .media-gallery .gallery-grid[data-gallery-view="list"] .gallery-card-actions { display: flex; }
+html[data-ui] .album-page .media-gallery .gallery-grid[data-gallery-view="list"] .gallery-card-actions > :not(.gallery-card-more) { display: none; }

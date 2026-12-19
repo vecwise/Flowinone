@@ -497,6 +497,24 @@ def _visible_album(service, item_id, query):
     return cards[0] if cards and cards[0]['launch_source'] in scope.sources else None
 
 
+@bp.get('/api/albums/<item_id>/members/<member_id>/menu')
+def reader_menu(item_id, member_id):
+    service = CatalogService(_database())
+    query = CatalogQuery.create(mode=current_mode(), sources=('eagle',), channel='album')
+    album = _visible_album(service, item_id, query)
+    if not album or not album['is_eagle_album']:
+        abort(404)
+    meta = service.get_origins_for_items([item_id])[item_id]['eagle']['metadata']
+    scope = album_content_query(meta['library_signature'], meta['folder_id'], mode=query.mode, item_type='image')
+    if not service.matching_ids(scope, [member_id]):
+        abort(404)
+    cards = visible_items(service, {'items': [service.get(member_id)]}, scope)
+    if not cards:
+        abort(404)
+    return render_template('components/_reader_actions.html', item=dict(cards[0], catalog_item=True),
+                           cover_album=album, query=scope, reader_menu=True)
+
+
 @bp.get('/albums/<item_id>/original')
 def album_original(item_id):
     service = CatalogService(_database())

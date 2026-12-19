@@ -97,34 +97,55 @@ def set_album_cover(database, album_id, member_id):
     return metadata.get(MANUAL_COVER_KEY)
 
 
-def sync_albums(sync, conn, *, folders, library, library_path, scan_id, full_rescan=False):
+def sync_albums(sync, conn, *, folders, library, library_path, scan_id, full_rescan=False, affected_only=False):
     """Use one local image scan, never one Eagle request per folder.
 
-    Run only after the complete asset snapshot has been verified. Membership
-    stays in asset origins; folders without direct images get no album item.
+    Full sync runs on a verified snapshot. For removals, pass affected_only
+    with just the relevant folders to rebuild from their existing members.
+    Folders without direct images get no album item.
     """
     # Serialize the read of manual selections with Web's cover writes.
     if not conn.connection.driver_connection.in_transaction:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
     prefix = album_source_key(library, "")
+    # A verified removal can only shrink existing albums. Read their indexed
+    # members instead of scanning every Eagle origin on the request thread.
+    params = {"prefix": prefix + "%", "scan": scan_id}
+    keys = "source_key LIKE :prefix"
+    origin_table = "catalog_origins o"
+    scope = "o.last_seen_at=:scan"
+    if affected_only:
+        params["keys"] = json.dumps([prefix + key for key in folders])
+        # Drive lookups from the handful of affected keys. With an IN list
+        # SQLite may instead walk every active origin in the source.
+        keys = "source_key=selected.value AND stale=0"
+        origin_table = """(SELECT DISTINCT member_id FROM json_each(:album_ids) selected
+            CROSS JOIN catalog_album_members WHERE album_id=selected.value) members
+            CROSS JOIN catalog_origins o"""
+        scope = "o.catalog_item_id=members.member_id"
     existing = {row["source_key"][len(prefix):]: (row["catalog_item_id"], _json(row["metadata_json"], {}))
                 for row in conn.execute(text(
-        "SELECT source_key,catalog_item_id,metadata_json FROM catalog_origins "
-        "WHERE source_kind='eagle' AND source_key LIKE :prefix"
-    ), {"prefix": prefix + "%"}).mappings()}
+        "SELECT source_key,catalog_item_id,metadata_json FROM "
+        + ("json_each(:keys) selected CROSS JOIN " if affected_only else "")
+        + f"catalog_origins WHERE source_kind='eagle' AND {keys}"
+    ), params).mappings()}
+    if affected_only:
+        if not existing:
+            return 0
+        params['album_ids'] = json.dumps([row[0] for row in existing.values()])
     groups = {}
     eagle_cover_ids = {folder["cover_id"] for folder in folders.values() if folder.get("cover_id")}
     library_root = Path(library_path).expanduser().resolve() if library_path and eagle_cover_ids else None
     eagle_covers = {}
-    rows = conn.execute(text("""
+    rows = conn.execute(text(f"""
         SELECT i.id,i.item_type,i.title,i.thumbnail_ref,i.captured_at,o.source_key,o.metadata_json,
                (SELECT GROUP_CONCAT(name,char(31)) FROM (
                    SELECT DISTINCT t.name FROM catalog_tags t JOIN catalog_item_tags it
                    ON it.tag_id=t.id WHERE it.catalog_item_id=i.id ORDER BY t.name
                )) AS tags
-        FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
-        WHERE o.source_kind='eagle' AND o.last_seen_at=:scan AND o.stale=0 AND i.item_type IN ('image','video')
-    """), {"scan": scan_id}).mappings()
+        FROM {origin_table} JOIN catalog_items i ON i.id=o.catalog_item_id
+        WHERE o.source_kind='eagle' AND {scope} AND o.stale=0 AND i.item_type IN ('image','video')
+    """), params).mappings()
     for row in rows:
         if (row["source_key"] in eagle_cover_ids and row["item_type"] == "image" and library_root
                 and _usable_cover_thumbnail(row["thumbnail_ref"], library_root)):
@@ -185,11 +206,27 @@ def sync_albums(sync, conn, *, folders, library, library_path, scan_id, full_res
             seen_at=scan_id, content_fingerprint=fingerprint,
         )
         _members(conn, album_id, group['members'])
+    if affected_only:
+        for key, (album_id, _) in existing.items():
+            if not groups.get(key, {}).get("count"):
+                _members(conn, album_id, [])
+                retire_origin(conn, prefix + key)
+        return sum(bool(group["count"]) for group in groups.values())
     # A completed snapshot may have removed every image from a former album.
     conn.execute(text("""DELETE FROM catalog_album_members WHERE album_id IN (
         SELECT catalog_item_id FROM catalog_origins WHERE source_kind='eagle'
         AND source_key LIKE 'folder:%' AND last_seen_at<>:scan)"""), {'scan': scan_id})
     return sum(bool(group['count']) for group in groups.values())
+
+
+def retire_origin(conn, key):
+    item = conn.scalar(text("""SELECT catalog_item_id FROM catalog_origins
+        WHERE source_kind='eagle' AND source_key=:key"""), {"key": key})
+    conn.execute(text("""UPDATE catalog_origins SET stale=1 WHERE source_kind='eagle'
+        AND source_key=:key"""), {"key": key})
+    conn.execute(text("""UPDATE catalog_items SET is_deleted=1, availability='missing'
+        WHERE id=:item AND NOT EXISTS (SELECT 1 FROM catalog_origins
+            WHERE catalog_item_id=:item AND stale=0)"""), {"item": item})
 
 
 def _members(conn, album_id, members):

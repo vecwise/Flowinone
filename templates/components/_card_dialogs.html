@@ -3,7 +3,29 @@
   <div data-card-content></div>
 </dialog>
 <div class="card-notice" role="status" hidden><span></span><button type="button" hidden>復原</button></div>
-{% if (eagle_management and eagle_management.id) or (browse and browse.kind == 'catalog') %}
+{% if eagle_management or (browse and browse.kind == 'catalog') or album_detail %}
+<dialog class="card-dialog trash-dialog" data-folder-dialog aria-labelledby="folder-title">
+  <form method="post" action="{{ url_for('eagle.manage_folder') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <h2 id="folder-title">移除圖集與管理素材</h2>
+    <strong></strong>
+    <p>只處理直接收錄的素材。圖集將從 Flowinone 移除，Eagle 會保留資料夾與子資料夾。</p>
+    <label>處理方式
+      <select name="policy">
+        <option value="keep">僅移出資料夾，保留所有素材</option>
+        <option value="exclusive">專屬素材移至垃圾桶，共用素材僅移出</option>
+        <option value="all">全部移至垃圾桶，包含其他資料夾的共用素材</option>
+      </select>
+    </label>
+    <p role="status"></p>
+    <a data-ui-fixed data-open-folder>在 Eagle 開啟資料夾 ↗</a>
+    <footer>
+      <button type="button" class="action-button" autofocus>取消</button>
+      <button type="submit" class="action-button" disabled>確認移除</button>
+    </footer>
+  </form>
+</dialog>
+<script defer src="{{ url_for('static', filename='js/folder_actions.js') }}"></script>
 <dialog class="card-dialog trash-dialog" data-trash-dialog aria-labelledby="trash-title" aria-describedby="trash-effect">
   <form method="post" action="{{ url_for('eagle.trash_item', eagle_folder_id=eagle_management.id if eagle_management else none) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -65,12 +65,19 @@ class EagleLibraryService:
         ), {"component": COMPONENT}).scalar()
         return json.loads(raw) if raw else None
 
-    def queue_sync(self, *, watcher_signature=None):
+    def queue_sync(self, *, watcher_signature=None, after_write=False):
         queue = JobQueue(self.database)
-        for job in queue.list_active("catalog_sync"):
-            if "eagle" in job["payload"].get("sources", []):
-                return job
         payload = {"sources": ["eagle"], "full_rescan": False}
+        for job in queue.list_active("catalog_sync"):
+            if "eagle" not in job["payload"].get("sources", []):
+                continue
+            if after_write and job["status"] == "running":
+                # A running scan may have read the old membership already.
+                # Alternate two durable keys to merge writes during either scan.
+                if job["payload"].get("trigger") != "after_eagle_write":
+                    payload["trigger"] = "after_eagle_write"
+                continue
+            return job
         if watcher_signature:
             payload.update(trigger="source_watcher", source_signature=watcher_signature)
         return queue.queue("catalog_sync", resource_id=None, priority=15, force=True, payload=payload)

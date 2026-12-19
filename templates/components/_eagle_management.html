@@ -20,6 +20,7 @@
       <div class="compact-menu-panel">
         <button type="button" data-copy-folder="{{ eagle_management.id }}">複製資料夾 ID</button>
         <button type="button" data-copy-folder="{{ eagle_management.path }}">複製資料夾路徑</button>
+        {% with item=eagle_management %}{% include 'components/_folder_action.html' %}{% endwith %}
         <span role="status" data-copy-result></span>
       </div>
     </details>

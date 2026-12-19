@@ -9,7 +9,7 @@
   {% if cover_album and item.launch_source == 'eagle' and item.item_type == 'image' %}
     {% with cover_member=item.id %}{% include 'components/_album_cover_form.html' %}{% endwith %}
   {% endif %}
-  <button type="button" data-card-preview aria-haspopup="dialog">{{ icon('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0') }}快速預覽</button>
+  {% if not reader_menu %}<button type="button" data-card-preview aria-haspopup="dialog">{{ icon('M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0') }}快速預覽</button>{% endif %}
   {% if item.catalog_item %}
   <button type="button" data-card-favorite>{{ icon('M12 21 4 13C-3 6 7 0 12 7c5-7 15-1 8 6Z') }}<span>{{ '移出最愛' if item.favorite else '加入最愛' }}</span></button>
   {% endif %}
@@ -54,10 +54,11 @@
   {% if catalog_id %}
   <button type="button" class="card-hide" data-card-hide="{{ catalog_id }}">{{ icon('M3 3l18 18M5 7l-3 5s4 7 10 7l4-1M9 5l3-1c6 0 10 8 10 8l-3 4') }}從 Flowinone 隱藏</button>
   {% endif %}
+  {% include 'components/_folder_action.html' %}
   {% if item.trash_ticket %}
-  {% if eagle_management and eagle_management.id %}
-  <button type="button" data-detach-ticket="{{ item.trash_ticket }}" aria-haspopup="dialog">{{ icon('M2 6h8l2 2h10v12H2ZM8 14h8') }}移出目前資料夾</button>
+  {% if (eagle_management and eagle_management.id) or item.management_folder %}
+  <button type="button" data-management-folder="{{ item.management_folder or '' }}" data-detach-ticket="{{ item.trash_ticket }}" aria-haspopup="dialog">{{ icon('M2 6h8l2 2h10v12H2ZM8 14h8') }}移出目前資料夾</button>
   {% endif %}
-  <button type="button" class="card-trash" data-trash-ticket="{{ item.trash_ticket }}" aria-haspopup="dialog">{{ icon('M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7') }}移至 Eagle 垃圾桶</button>
+  <button type="button" class="card-trash" data-management-folder="{{ item.management_folder or '' }}" data-trash-ticket="{{ item.trash_ticket }}" aria-haspopup="dialog">{{ icon('M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7') }}移至 Eagle 垃圾桶</button>
   {% endif %}
 </div>

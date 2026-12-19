@@ -101,11 +101,6 @@
   dialog.addEventListener('close', () => { if (!dialog.open) stop(); });
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); closePanel(); });
   close.addEventListener('click', closePanel);
-  dialog.addEventListener('click', (event) => {
-    if (event.target !== dialog) return;
-    const bounds = dialog.getBoundingClientRect();
-    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) closePanel();
-  });
   root.addEventListener('click', async (event) => {
     const link = event.target.closest('[data-inventory-detail]');
     if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;

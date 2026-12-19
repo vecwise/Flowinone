@@ -227,3 +227,5 @@ html[data-ui] .gallery-grid .gallery-card[data-media-category="image"] .gallery-
   border-radius: 12px; background: var(--fo-text); color: var(--fo-bg); box-shadow: var(--fo-shadow-md);
 }
 .card-notice button { cursor: pointer; text-decoration: underline; color: inherit; background: none; border: none; }
+[data-folder-dialog] select { display: block; width: 100%; max-width: 100%; margin-block: 8px; padding: 8px; }
+[data-folder-dialog] strong { overflow-wrap: anywhere; }

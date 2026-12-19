@@ -31,6 +31,11 @@
       }
     }
     numberThumbnails(gallery.querySelectorAll('[data-navigator-item]'));
+    document.addEventListener('flowinone:album-member-removed', event => {
+      numbers.delete(event.detail);
+      [...numbers.keys()].forEach((id, i) => numbers.set(id, i + 1));
+      numberThumbnails(gallery.querySelectorAll('[data-navigator-item]'));
+    });
     document.addEventListener('flowinone:items-added', event => numberThumbnails(event.detail.cards));
   }
   const images = new Map();
@@ -44,6 +49,12 @@
   let loadingBatch = false;
   let requestId = 0;
   let opener;
+
+  document.addEventListener('flowinone:album-member-removed', event => {
+    if (config) config.pages = config.pages.filter(id => id !== event.detail);
+    if (sequence) sequence = sequence.filter(id => id !== event.detail);
+    images.delete(event.detail);
+  });
 
   function message(value) {
     status.textContent = value;

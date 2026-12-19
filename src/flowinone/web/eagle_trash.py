@@ -9,7 +9,7 @@ from src.eagle_api.client import EagleAdminClient
 from src.file_handler.eagle_integration import _extract_folder_ids
 from src.file_handler.paths import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from src.file_handler.models import ExternalServiceError
-from src.flowinone.catalog import eagle_library
+from src.flowinone.catalog import albums, eagle_library
 from src.flowinone.catalog.sync import CatalogSyncService
 
 
@@ -25,22 +25,53 @@ def management_ticket(signature, folder, card):
     return _tickets().dumps([signature, folder, card['id'], card['title']])
 
 
-def _synchronize(db, item_id, remaining):
+def _project_changes(db, signature, changes):
+    """Apply verified removals without waiting for an Eagle scan."""
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if (eagle_library.EagleLibraryService(db).primary(conn) or {}).get('signature') != signature:
+            raise ValueError("primary changed")
+        affected = set()
+        for key, remaining in changes.items():
+            raw = conn.scalar(text("""SELECT metadata_json FROM catalog_origins
+                WHERE source_kind='eagle' AND source_key=:key AND stale=0"""), {'key': key})
+            if raw is None:
+                continue
+            metadata = json.loads(raw)
+            affected.update(set(_extract_folder_ids(metadata.get('folders'))) - set(remaining or []))
+            if remaining is None:
+                albums.retire_origin(conn, key)
+            else:
+                metadata.update(folders=remaining)
+                metadata.pop('source_fingerprint', None)
+                conn.execute(text("""UPDATE catalog_origins SET metadata_json=:data
+                    WHERE source_kind='eagle' AND source_key=:key"""),
+                    {'key': key, 'data': json.dumps(metadata)})
+        if affected:
+            snapshot = json.loads(conn.scalar(text("""SELECT metadata_json FROM runtime_state
+                WHERE component='eagle_mode_folders'""")) or '{}')
+            if snapshot.get('library') != signature:
+                raise ValueError("missing folder snapshot")
+            folders = {key: snapshot['folders'][key] for key in affected if key in snapshot['folders']}
+            albums.sync_albums(CatalogSyncService(db), conn, folders=folders, library=signature,
+                               library_path=None, scan_id='pending-reconciliation', affected_only=True)
+
+
+def _synchronize(db, signature, changes):
+    synced = False
     try:
-        result = CatalogSyncService(db).sync(['eagle'])
-        if result['eagle']['status'] == 'complete':
-            with db.engine.connect() as conn:
-                active = conn.execute(text("""SELECT metadata_json FROM catalog_origins
-                    WHERE source_kind='eagle' AND source_key=:key AND stale=0"""), {'key': item_id}).first()
-                if remaining is None and not active:
-                    return {'synced': True}
-                if remaining is not None and active and sorted(_extract_folder_ids(
-                        json.loads(active[0]).get('folders'))) == sorted(remaining):
-                    return {'synced': True}
+        _project_changes(db, signature, changes)
+        synced = True
     except Exception:
-        current_app.logger.exception('Could not reconcile Eagle after an asset update')
-    effect = '已移至 Eagle 垃圾桶' if remaining is None else '已從 Eagle 資料夾移出'
-    return {'synced': False, 'error': effect + '，但 Flowinone 尚未同步完成。請重新同步 Eagle。'}, 502
+        current_app.logger.exception('Could not project Eagle changes')
+    try:
+        eagle_library.EagleLibraryService(db).queue_sync(after_write=True)
+    except Exception:
+        current_app.logger.exception('Could not schedule Eagle reconciliation')
+        return {'synced': synced, 'error': 'Eagle 已更新，請手動同步以核對資料。'}, 502
+    if synced:
+        return {'synced': True}
+    return {'synced': False, 'error': 'Eagle 已更新，Flowinone 正等待背景同步，請勿重複操作。'}, 502
 
 
 def move_to_trash(db, folder):
@@ -99,4 +130,4 @@ def move_to_trash(db, folder):
         elif (updated.get('isDeleted') or not isinstance(updated.get('folders'), list)
               or sorted(_extract_folder_ids(updated['folders'])) != sorted(remaining)):
             return {'error': '無法確認移出結果，請先檢查 Eagle 資料夾。'}, 502
-    return _synchronize(db, item_id, remaining)
+    return _synchronize(db, signature, {item_id: remaining})

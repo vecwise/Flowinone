@@ -48,7 +48,7 @@
       {% endif %}
       {% from 'components/_favorite_button.html' import favorite_button with context %}
       {{ favorite_button(album_detail.item) }}
-      {% if not album_single_page %}{{ original_action }}{% endif %}
+      {% if not album_single_page %}{{ original_action }}{% include 'components/_album_menu.html' %}{% endif %}
     </div>
     {% if album_single_page and can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
     {% with eagle_paths=album_detail.eagle_paths %}{% include 'components/_eagle_folder_paths.html' %}{% endwith %}
@@ -109,13 +109,13 @@
 </main>
 <script src="{{ url_for('static', filename='js/recommendation_activity.js') }}" defer></script>
 {% if album_detail.metadata or infer_original %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
+{% include 'components/_card_dialogs.html' %}
 {% if not album_detail.external %}
 {% if album_single_page %}<script>
   if (location.hash === {{ ('#item-' ~ album_single_page.item_id)|tojson }} && new URLSearchParams(location.search).has('resume_page')) {
     history.replaceState(history.state, '', location.pathname + location.search);
   }
 </script>{% endif %}
-{% include 'components/_card_dialogs.html' %}
 <script>{% include 'components/_browse_paths.js' %}</script>
 {% include 'components/_catalog_extras.html' %}
 <script src="{{ url_for('static', filename='js/gallery_columns.js') }}"></script>

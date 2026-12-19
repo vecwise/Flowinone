@@ -9,6 +9,7 @@
     <h1 id="album-title">{{ album_detail.item.title }}</h1>
     <div class="album-heading media-tools">
       {{ original_action }}
+      {% include 'components/_album_menu.html' %}
       <button class="action-button album-overview-button" type="button" data-album-overview-open aria-haspopup="dialog">
         <span class="album-overview-icon" aria-hidden="true"></span>縮圖總覽
       </button>
@@ -21,6 +22,11 @@
     </button>
     <figure class="album-reader-image">
       <img src="{{ image_url }}" alt="{{ album_detail.item.title }}，第 {{ current.position }} 頁" draggable="false">
+      <details class="gallery-card-more reader-item-menu" name="gallery-card-more"
+               data-reader-menu="{{ url_for('catalog.reader_menu', item_id=album_detail.item.id, member_id='MEMBER_ID', mode=query.mode) }}">
+        <summary class="gallery-icon-button" aria-label="本頁圖片更多操作" title="本頁圖片更多操作">⋯</summary>
+        <div class="gallery-card-more-actions" role="group" aria-label="圖片操作"></div>
+      </details>
       <div class="album-reader-message" data-album-page-message hidden>
         <span role="status"></span>
         <button class="action-button" type="button" data-album-page-retry hidden>重試載入</button>

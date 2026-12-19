@@ -98,7 +98,7 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
         if query.channel and query.mode and 'mode' not in request.args:
             browse_return += ('&' if '?' in browse_return else '?') + urlencode({'mode': query.mode})
     primary = None
-    if has_request_context() and not query.album_reading and any('eagle' in row for row in origins_by_item.values()):
+    if has_request_context() and any('eagle' in row for row in origins_by_item.values()):
         from .eagle_library import EagleLibraryService
         primary = EagleLibraryService(service.database).primary()
     bookmark_thumbnails: list[tuple[dict, str]] = []
@@ -194,11 +194,18 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             if primary and item['item_type'] in {'image', 'video'}:
                 from src.flowinone.web.eagle_trash import management_ticket, supported_asset
                 if supported_asset(metadata):
-                    item['trash_ticket'] = management_ticket(primary['signature'], None, {
+                    folder = None
+                    if query.album_reading and query.target.startswith(f"eagle_folder:{primary['signature']}:"):
+                        folder = query.target.split(':', 2)[2]
+                    item['management_folder'] = folder
+                    item['trash_ticket'] = management_ticket(primary['signature'], folder, {
                         'id': chosen['source_key'], 'title': item['title']})
             item['menu_folders'] = [metadata['folder_id']] if metadata.get('folder_id') else _extract_folder_ids(metadata.get('folders'))
         item["is_eagle_album"] = source == "eagle" and metadata.get("source_object") == "folder" and item["item_type"] == "album"
         if item["is_eagle_album"]:
+            if primary and primary['signature'] == metadata.get('library_signature'):
+                from src.flowinone.web.eagle_folder_actions import folder_ticket
+                item['folder_ticket'] = folder_ticket(primary['signature'], item['eagle_key'], item['title'])
             item["image_count"] = int(metadata.get("image_count") or 0)
             pairs = query_pairs(album_content_query(
                 metadata["library_signature"], metadata["folder_id"], sources=query.sources, mode=query.mode,

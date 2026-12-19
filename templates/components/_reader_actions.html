@@ -1,0 +1,3 @@
+{% from 'components/_favorite_button.html' import favorite_button with context %}
+<div hidden data-member-title="{{ item.title }}">{{ favorite_button(item) }}</div>
+{% include 'components/_card_actions.html' %}

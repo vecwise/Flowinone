@@ -32,7 +32,7 @@
     submit.disabled = busy || previewing || !ready;
     submit.textContent = ready ? '加入下載佇列（' + ready + '）' : '加入下載佇列';
     destination.disabled = refresh.disabled = busy;
-    dialog.querySelector('form button').disabled = busy;
+    dialog.querySelector('form button').textContent = busy ? '收起' : '關閉';
   }
 
   function key(item) { return 'flow-download:' + item.id + ':' + item.dest; }
@@ -187,6 +187,10 @@
   }
 
   function open(entries, multiple) {
+    if (busy) {
+      document.dispatchEvent(new CustomEvent('flowinone:notice', {detail: '仍在送出下載，請稍候。'}));
+      return;
+    }
     batch = multiple;
     dialog.showModal();
     preview(entries);
@@ -249,8 +253,9 @@
   tray.onclick = () => open([...selected.values()], true);
   destination.onchange = () => preview(items);
   refresh.onclick = () => preview(items, true);
-  dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener('close', reset);
+  dialog.addEventListener('close', () => {
+    if (!busy && !dialog.open) reset();
+  });
   submit.onclick = async () => {
     const queue = items.filter(item => item.ready);
     busy = true;
@@ -259,6 +264,10 @@
       for (const item of queue) await run(item, 'enqueue');
     } finally {
       busy = false;
+      if (!dialog.open) {
+        reset();
+        document.dispatchEvent(new CustomEvent('flowinone:notice', {detail: '已完成送出流程，請在卡片查看下載狀態。'}));
+      }
       controls();
     }
   };

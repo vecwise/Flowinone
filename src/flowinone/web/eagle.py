@@ -46,7 +46,7 @@ def protect_primary_library():
     service = EagleLibraryService(request_database())
     if not service.visibility()["allowed"]:
         message = "目前 Eagle 不是主要庫或無法連線；已隱藏 Eagle 內容，請切回主要庫。"
-        if request.path.startswith('/api/') or request.endpoint == 'eagle.trash_item':
+        if request.path.startswith('/api/') or request.endpoint in {'eagle.trash_item', 'eagle.manage_folder'}:
             return {"error": message}, 409
         return render_source_browse(metadata={"name": "Eagle 主要庫保護", "error": message,
                                              "status_code": 409}, data=[])
@@ -295,3 +295,12 @@ def trash_item(eagle_folder_id):
     from .eagle_trash import move_to_trash
 
     return move_to_trash(request_database(), eagle_folder_id)
+
+
+@bp.post('/EAGLE_folder/manage')
+@require_feature('eagle')
+def manage_folder():
+    from .database import request_database
+    from . import eagle_folder_actions
+
+    return eagle_folder_actions.manage_folder(request_database())

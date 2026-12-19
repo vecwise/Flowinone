@@ -38,26 +38,7 @@ def test_open_album_in_large_library(albums):
     book = album(catalog)['id']
     pages, small_work = _membership_work(catalog, signature)
     assert len(pages) == 100
-    now = '2026-10-01'
-    with db.engine.begin() as conn:
-        conn.exec_driver_sql("""
-            WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<50000)
-            INSERT INTO catalog_items(id,identity_key,item_type,title,indexed_at,captured_at,availability,metadata_json)
-            SELECT 'other-'||n,'other-'||n,CASE WHEN n%10=0 THEN 'album' ELSE 'image' END,
-                   'Other',?,?,'available','{}' FROM seq
-        """, (now, now))
-        conn.exec_driver_sql("""
-            INSERT INTO catalog_origins(id,catalog_item_id,source_kind,source_key,last_seen_at,metadata_json)
-            SELECT id,id,'eagle',CASE WHEN item_type='album' THEN ?||id ELSE id END,?,
-                CASE WHEN item_type='album' THEN json_object('source_object','folder','folder_id',id)
-                     ELSE json_object('folders',json_array('other-'||((CAST(substr(id,7) AS INTEGER)+9)/10*10))) END
-            FROM catalog_items WHERE id LIKE 'other-%'
-        """, (f'folder:{signature}:', now))
-        conn.exec_driver_sql("""
-            INSERT INTO catalog_album_members
-            SELECT json_extract(metadata_json,'$.folders[0]'),id FROM catalog_origins
-            WHERE id LIKE 'other-%' AND json_type(metadata_json,'$.folders')='array'
-        """)
+    _add_unrelated(db, signature)
 
     statements = []
 
@@ -90,3 +71,67 @@ def test_open_album_in_large_library(albums):
     domains = [sql for sql in statements if 'with member_domains as materialized' in sql]
     assert domains and all('membership.album_id=?' in sql for sql in domains)
     assert not [pattern for pattern in forbidden if any(pattern in sql for sql in statements)]
+
+
+def _add_unrelated(db, signature):
+    now = '2026-10-01'
+    with db.engine.begin() as conn:
+        conn.exec_driver_sql("""
+            WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<50000)
+            INSERT INTO catalog_items(id,identity_key,item_type,title,indexed_at,captured_at,availability,metadata_json)
+            SELECT 'other-'||n,'other-'||n,CASE WHEN n%10=0 THEN 'album' ELSE 'image' END,
+                   'Other',?,?,'available','{}' FROM seq
+        """, (now, now))
+        conn.exec_driver_sql("""
+            INSERT INTO catalog_origins(id,catalog_item_id,source_kind,source_key,last_seen_at,metadata_json)
+            SELECT id,id,'eagle',CASE WHEN item_type='album' THEN ?||id ELSE id END,?,
+                CASE WHEN item_type='album' THEN json_object('source_object','folder','folder_id',id)
+                     ELSE json_object('folders',json_array('other-'||((CAST(substr(id,7) AS INTEGER)+9)/10*10))) END
+            FROM catalog_items WHERE id LIKE 'other-%'
+        """, (f'folder:{signature}:', now))
+        conn.exec_driver_sql("""
+            INSERT INTO catalog_album_members
+            SELECT json_extract(metadata_json,'$.folders[0]'),id FROM catalog_origins
+            WHERE id LIKE 'other-%' AND json_type(metadata_json,'$.folders')='array'
+        """)
+
+@pytest.mark.performance
+def test_single_video_removal_does_not_scan_unrelated_assets(albums):
+    _, _, db, sync, _, _, _, _, signature, _ = albums
+    small_projection = _remove_work(db, signature, 'video')
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+    _add_unrelated(db, signature)
+    large_projection = _remove_work(db, signature, 'video')
+    print(f'removal instruction blocks: small={small_projection} large={large_projection}')
+    assert large_projection <= small_projection * 2
+    with db.engine.connect() as conn:
+        assert conn.scalar(text("SELECT stale FROM catalog_origins WHERE source_key='video'")) == 1
+
+
+def _remove_work(db, signature, key):
+    from src.flowinone.web.eagle_trash import _project_changes
+    blocks = 0
+
+    def progress():
+        nonlocal blocks
+        blocks += 1
+        return 0
+
+    def start(conn):
+        conn.connection.driver_connection.set_progress_handler(progress, 100)
+
+    def stop(conn):
+        conn.connection.driver_connection.set_progress_handler(None, 0)
+
+    event.listen(db.engine, 'begin', start)
+    event.listen(db.engine, 'commit', stop)
+    event.listen(db.engine, 'rollback', stop)
+    try:
+        before = perf_counter()
+        _project_changes(db, signature, {key: None})
+        print(f'{key} local removal={(perf_counter() - before) * 1000:.1f}ms')
+    finally:
+        event.remove(db.engine, 'begin', start)
+        event.remove(db.engine, 'commit', stop)
+        event.remove(db.engine, 'rollback', stop)
+    return blocks

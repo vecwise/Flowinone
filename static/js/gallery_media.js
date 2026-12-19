@@ -193,6 +193,27 @@
     }
     pumpMedia();
   }, {rootMargin: '350px 0px'});
+  gallery.addEventListener('flowinone:remove-card', event => {
+    const card = event.target;
+    if (!knownCards.delete(card)) return;
+    cardIds.delete(card.id);
+    dirtyCards.delete(card);
+    resize.unobserve(card);
+    const media = card.querySelector('[data-media-src]');
+    if (media) {
+      mediaObserver.unobserve(media);
+      queuedMedia.delete(media);
+    }
+    if (loadedCount) loadedCount.textContent = String(cardIds.size);
+    else {
+      const total = root.querySelector('#navigator-results-heading [data-fragment-part="total"], #navigator-results-heading');
+      if (total && !total.children.length) {
+        total.textContent = total.textContent.replace(/[0-9][0-9,]*/, value =>
+          Math.max(0, Number(value.replaceAll(',', '')) - 1).toLocaleString('zh-TW'));
+      }
+    }
+    scheduleLayout();
+  });
   function bindCards(cards = gallery.querySelectorAll('.gallery-card')) {
     cards.forEach((card) => {
       if (knownCards.has(card)) return;

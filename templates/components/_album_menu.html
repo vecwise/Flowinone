@@ -1,0 +1,19 @@
+{% set item = album_detail.item %}
+<details class="gallery-card-more album-menu" name="gallery-card-more" data-album-menu data-action-title="{{ item.title }}">
+  <summary class="gallery-icon-button" title="圖集更多操作" aria-label="圖集更多操作">⋯</summary>
+  <div class="gallery-card-more-actions" role="group" aria-label="圖集操作">
+    <button type="button" data-card-favorite><span>{{ '移出最愛' if item.favorite else '加入最愛' }}</span></button>
+    {% if album_detail.original_page or infer_original %}
+    <a class="gallery-card-open" {% if infer_original %}hidden{% endif %} data-ui-fixed href="{{ album_detail.original_page or '' }}" target="_blank" rel="noopener noreferrer">開啟原站</a>
+    <button type="button" {% if infer_original %}hidden{% endif %} data-card-copy>複製原網址</button>
+    {% endif %}
+    {% if item.is_eagle_album %}
+    <a data-ui-fixed href="eagle://folder/{{ item.eagle_key|urlencode }}">在 Eagle 中開啟</a>
+    <a href="{{ url_for('eagle.view_eagle_folder', eagle_folder_id=item.eagle_key, source='eagle')|ui_href }}">管理資料夾</a>
+    {% endif %}
+    <button type="button" data-card-related="{{ item.id }}">找相似作品</button>
+    <a href="{{ url_for('local.inventory_detail', item_id=item.id) }}">分類與標籤</a>
+    <button type="button" data-card-hide="{{ item.id }}">從 Flowinone 隱藏</button>
+    {% include 'components/_folder_action.html' %}
+  </div>
+</details>
