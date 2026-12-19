@@ -17,10 +17,32 @@ from .eagle_library import EagleLibraryService, cover_signature, snapshot_key
 from .albums import sync_albums
 from .classification import EAGLE_REFRESH_PREFIX, eagle_refresh_data, import_eagle_refresh
 from .video_cast import restore_cast, split_cast_note
+from .user_state import write_user_action
 
 EAGLE_SYNC_CURSOR_VERSION = 1
 EAGLE_SYNC_FINGERPRINT_VERSION = 5
 EAGLE_SYNC_PAGE_SIZE = 500
+
+
+def _import_five_star_favorites(conn, now: str) -> int:
+    """Include unchanged and resumed pages, respecting all past manual removals."""
+    ids = conn.execute(text("""
+        SELECT DISTINCT o.catalog_item_id
+        FROM catalog_origins o
+        JOIN catalog_items i ON i.id=o.catalog_item_id
+        LEFT JOIN item_user_state u ON u.catalog_item_id=i.id
+        WHERE o.source_kind='eagle' AND o.stale=0 AND i.is_deleted=0
+          AND i.item_type IN ('image','video')
+          AND json_extract(o.metadata_json,'$.star') IN (5,'5')
+          AND COALESCE(u.favorite,0)=0
+          AND NOT EXISTS (
+              SELECT 1 FROM catalog_events e
+              WHERE e.catalog_item_id=i.id AND e.event_type='unfavorite'
+          )
+    """)).scalars().all()
+    for item_id in ids:
+        write_user_action(conn, item_id, "favorite", now=now, metadata={"source": "eagle_five_star"})
+    return len(ids)
 
 
 class EagleSyncMixin:
@@ -318,6 +340,7 @@ class EagleSyncMixin:
                         cursor.get("mode") != "full"
                         and existing
                         and existing_metadata.get("source_fingerprint") == fingerprint
+                        and existing_metadata.get("star") == row.get("star")
                         and existing_metadata.get("fingerprint_version")
                         == EAGLE_SYNC_FINGERPRINT_VERSION
                     )
@@ -340,7 +363,7 @@ class EagleSyncMixin:
                             conn, existing["catalog_item_id"], source=EAGLE_REFRESH_PREFIX + item_id,
                             description=description, url=str(row.get("original_url") or ""), data=refresh,
                         )
-                        existing_metadata.update(source_fingerprint=fingerprint,
+                        existing_metadata.update(source_fingerprint=fingerprint, star=row.get("star"),
                                                  fingerprint_version=EAGLE_SYNC_FINGERPRINT_VERSION)
                         conn.execute(text("""UPDATE catalog_origins SET metadata_json=:metadata
                             WHERE source_kind='eagle' AND source_key=:source_key"""),
@@ -539,8 +562,10 @@ class EagleSyncMixin:
                 "cover_signature": cover_signature(locked_source)})})
             from .album_credit_review import refresh_after_eagle_sync
             refresh_after_eagle_sync(conn, source_signature, folders)
+            favorites_added = _import_five_star_favorites(conn, completed_at)
         return {
             "count": count,
+            "favorites_added": favorites_added,
             "album_count": album_count,
             "processed": int(cursor.get("total") or 0),
             "total": int(cursor.get("total") or 0),

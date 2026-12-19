@@ -189,9 +189,10 @@ def test_eagle_video_refresh_merges_confirmed_data_and_keeps_404_as_a_note(monke
         "values": {"country": ["Ignore me"], "tags": ["ignore me"]},
     }}})
     item.update(name="Unavailable", original_url="", thumbnail_route="/missing.jpg",
-                description=missing, tags=[], modified_at="3")
+                description=missing, tags=[], modified_at="3", star=5)
     assert sync.sync(("eagle",))["eagle"]["changed"] == 1
     after = catalog.get(item_id)
+    assert after["favorite"]
     assert after["title"] == refreshed["title"]
     assert after["original_url"] == refreshed["original_url"]
     assert after["thumbnail_ref"] == refreshed["thumbnail_ref"]
@@ -241,6 +242,7 @@ def test_eagle_sync_resumes_only_after_validating_the_last_committed_page(
 ):
     database = get_resource_database(tmp_path / "eagle-resume.db")
     items = [_item(str(index), f"Item {index}") for index in range(4)]
+    items[0]["star"] = items[-1]["star"] = 5
     offsets = []
     _install_eagle(monkeypatch, items, offsets)
     monkeypatch.setattr(eagle_sync, "EAGLE_SYNC_PAGE_SIZE", 2)
@@ -262,6 +264,7 @@ def test_eagle_sync_resumes_only_after_validating_the_last_committed_page(
     assert failed["status"] == "failed"
     assert failed["processed"] == 2
     with database.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM item_user_state WHERE favorite=1")).scalar() == 0
         cursor_json = conn.execute(
             text(
                 "SELECT cursor_json FROM catalog_sync_state WHERE source_kind='eagle'"
@@ -276,6 +279,7 @@ def test_eagle_sync_resumes_only_after_validating_the_last_committed_page(
     completed = sync.sync(("eagle",))["eagle"]
     assert completed["status"] == "complete"
     assert completed["resumed"] is True
+    assert completed["favorites_added"] == 2
     assert completed["processed"] == completed["total"] == 4
     assert completed["changed"] == 4
     assert offsets == [0, 2, 0, 2]

@@ -4,6 +4,10 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## Eagle 五星回填與手動移出最愛
+
+Linux core 的 [圖集測試](../tests/test_eagle_albums.py) 驗證既有五星圖片、影片回填，保留瀏覽次數，排除圖集及低星項目，並確認手動取消後降星、重新評五星與完整重掃都不會加回。[同步測試](../tests/test_eagle_catalog_sync.py) 涵蓋同步中斷後續傳與影片原站失效。Linux desktop 的 `test_five_star_image_removal_desktop` 在兩種桌面尺寸從最愛列表移除五星圖片，同步並重新載入後確認圖片不再出現。測試使用模擬 Eagle 來源。
+
 ## 本機檔案一律歸入 NSFW
 
 Linux core 的 [瀏覽模式測試](../tests/test_browse_modes.py) 驗證單筆 General 指定、未索引記錄與來源失效。[升級測試](../tests/test_mode_migration.py) 檢查既有本機項目的回填範圍。[本機刷新測試](../tests/test_local_source_refresh.py) 從網頁、CLI 與 API 匯入新圖片並在 NSFW 搜尋。Linux desktop 在兩種視窗尺寸檢查分流後的搜尋結果。[本機資料夾連結測試](../tests/test_cover_thumbnails.py) 逐一開啟名稱含 # 的資料夾、圖片及影片，確認 NSFW 模式能沿用。

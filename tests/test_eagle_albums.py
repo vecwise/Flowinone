@@ -819,3 +819,74 @@ def test_album_photo_pages_require_one_work(albums):
     assert update(work + '/photo/1', work.replace('71', '72') + '/photo/2') is None
     assert update(work + '/photo/1', work.replace('publisher', 'other') + '/photo/2') is None
     assert '無原站連結' in client.get(f'/albums/{book}/?mode=general&source=eagle').get_data(as_text=True)
+
+
+def test_eagle_five_star_favorites_backfill_and_manual_removal(albums, monkeypatch):
+    _app, client, db, sync, catalog, _source, _folders, items, *_ = albums
+    by_key = {item["id"]: item for item in items}
+    query = CatalogQuery.create(sources=["eagle"], favorite=True)
+
+    def favorites():
+        return {item["title"] for item in catalog.list(query)["items"]}
+
+    # Existing manual choices, including an opt-out before the first import.
+    loose = catalog.list(CatalogQuery.create(sources=["eagle"], q="loose"))["items"][0]
+    catalog.record_event(loose["id"], "favorite")
+    catalog.record_event(loose["id"], "unfavorite")
+    for key in ("page-1", "video", "loose"):
+        by_key[key]["star"] = 5
+    by_key["page-2"]["star"] = 4
+    # Legacy sync stored the ratings but never set favorites.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(eagle_sync, "_import_five_star_favorites", lambda conn, now: 0)
+        assert sync.sync(["eagle"])["eagle"]["status"] == "complete"
+    assert not favorites()
+    video = catalog.list(CatalogQuery.create(sources=["eagle"], media="video"))["items"][0]
+    catalog.record_event(video["id"], "open")
+    result = sync.sync(["eagle"])["eagle"]
+    assert result["skipped"] == len(items)
+    assert result["favorites_added"] == 2
+    assert favorites() == {"1.jpg", "video"}
+    assert not album(catalog)["favorite"]
+    assert catalog.get(video["id"])["open_count"] == 1
+    response = client.post(f"/api/catalog/items/{video['id']}/events", json={"event_type": "unfavorite"})
+    assert response.status_code == 200
+    for stars, full in ((5, False), (3, False), (5, False), (5, True)):
+        by_key["video"]["star"] = by_key["page-1"]["star"] = stars
+        assert sync.sync(["eagle"], full_rescan=full)["eagle"]["favorites_added"] == 0
+        assert favorites() == {"1.jpg"}
+    with db.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM catalog_events WHERE event_type='favorite' "
+                                 "AND json_extract(metadata_json,'$.source')='eagle_five_star'")).scalar() == 2
+
+
+@pytest.mark.parametrize("width", [1280, 1440])
+def test_five_star_image_removal_desktop(albums, width):
+    from playwright.sync_api import expect, sync_playwright
+
+    app, _client, _db, sync, _catalog, _source, _folders, items, *_ = albums
+    items[0]["star"] = 5
+    assert sync.sync(["eagle"])["eagle"]["favorites_added"] == 1
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome")
+            page = browser.new_page(viewport={"width": width, "height": 900})
+            url = f"http://127.0.0.1:{server.server_port}/navigator/?source=eagle&mode=general&media=image&favorite=1"
+            assert page.goto(url).ok
+            cards = page.locator(".gallery-card")
+            expect(cards).to_have_count(1)
+            cards.first.hover()
+            with page.expect_response(lambda r: r.url.endswith("/events") and r.request.method == "POST") as event:
+                cards.get_by_role("button", name="移出我的最愛：100.jpg").click(timeout=5000)
+            assert event.value.ok
+            assert sync.sync(["eagle"])["eagle"]["favorites_added"] == 0
+            assert page.reload().ok
+            expect(cards).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
