@@ -13,7 +13,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def classification_app(tmp_path, monkeypatch):
+def classification_app(tmp_path, monkeypatch, automatic_local):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {'db': True, 'eagle': False, 'chrome': False})
     app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(tmp_path / 'ui.db'),
         'FLOWINONE_CATALOG_SYNC_INLINE': False, 'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})

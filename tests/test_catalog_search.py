@@ -23,7 +23,7 @@ QUALIFIED_SEARCH = 'night　tag:Portraiture country:日本 person:"A. Lee"'
 
 
 @pytest.fixture
-def search_library(tmp_path, monkeypatch):
+def search_library(tmp_path, monkeypatch, automatic_local):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {})
     monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: False)
     path = tmp_path / 'search.sqlite'

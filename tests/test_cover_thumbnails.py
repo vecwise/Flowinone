@@ -105,12 +105,12 @@ def test_local_folder_pages_use_index_and_only_list_the_open_directory(covers, m
     monkeypatch.setattr(os, "walk", forbid_media_walk)
     monkeypatch.setattr(os, "scandir", forbid_media_scandir)
     client = app.test_client()
-    source = client.get("/folders/?src=external")
-    directory = client.get("/both/Board/?src=external")
+    source = client.get("/folders/?src=external&mode=nsfw")
+    directory = client.get("/both/Board/?src=external&mode=nsfw")
     assert source.status_code == directory.status_code == 200
     board_cover = _card(source, "Board").select_one(".gallery-card-media img")["src"]
     indexed_cover = _card(directory, "#Indexed").select_one(".gallery-card-media img")["src"]
-    assert _card(directory, "Unindexed").select_one(".gallery-card-media img")["src"] == "/static/collection_general.svg"
+    assert _card(directory, "Unindexed").select_one(".gallery-card-media img")["src"] == "/static/collection_nsfw.svg"
     assert board_cover.endswith("?fallback=placeholder")
     for cover in (board_cover, indexed_cover):
         assert client.get(cover).data == thumbnail.read_bytes()
@@ -124,9 +124,9 @@ def test_local_folder_pages_use_index_and_only_list_the_open_directory(covers, m
 
 def test_local_folder_pages_without_item_index_use_placeholder_without_creating_database(covers):
     app = covers[0]
-    response = app.test_client().get("/folders/?src=external")
+    response = app.test_client().get("/folders/?src=external&mode=nsfw")
     assert response.status_code == 200
-    assert _card(response, "Board").select_one(".gallery-card-media img")["src"] == "/static/collection_general.svg"
+    assert _card(response, "Board").select_one(".gallery-card-media img")["src"] == "/static/collection_nsfw.svg"
     assert not Path(item_db.ITEM_DB_PATH).exists()
 
 
@@ -149,21 +149,21 @@ def test_local_folder_cover_respects_visibility_of_its_indexed_media(covers):
             detail_uri="/image/Board/%23Owned/cover.jpg?src=external",
         )
     client = app.test_client()
-    path = "/both/Board/?src=external"
+    path = "/both/Board/?src=external&mode=nsfw"
     assert _card(client.get(path), "#Owned").select_one(".gallery-card-media img")["src"].startswith("/serve_thumbnail/")
     CatalogService(db).record_event(owner, "hide")
-    assert _card(client.get(path), "#Owned").select_one(".gallery-card-media img")["src"] == "/static/collection_general.svg"
+    assert _card(client.get(path), "#Owned").select_one(".gallery-card-media img")["src"] == "/static/collection_nsfw.svg"
 
 
 @pytest.mark.parametrize(("source", "grid", "title", "image_index"), [
-    ("local", "/both/Board/?src=external", "Local #100%.jpg", 1),
+    ("local", "/both/Board/?src=external&mode=nsfw", "Local #100%.jpg", 1),
     ("eagle", "/EAGLE_stream/", "Eagle #100%", 2),
 ])
 def test_search_and_source_grid_request_existing_thumbnails(covers, source, grid, title, image_index):
     app = covers[0]
     original, thumbnail = covers[image_index]
     client = app.test_client()
-    mode = 'nsfw' if source == 'eagle' else 'general'
+    mode = 'nsfw'
     search = client.get(f"/navigator/?q=Cover&source={source}&scope=all&mode={mode}")
     grid_response = client.get(grid)
     assert search.status_code == grid_response.status_code == 200
@@ -201,7 +201,7 @@ def test_external_folder_links_reach_native_files_and_posters(covers, monkeypatc
         monkeypatch.setattr(module, 'DB_route_internal', str(root.parent / 'other'))
     item_db.update_item_database(str(root))
     client = app.test_client()
-    listing = client.get('/folders/?src=external')
+    listing = client.get('/folders/?src=external&mode=nsfw')
     link = _card(listing, folder.name).select_one('.gallery-card-media')['href']
     gallery = client.get(link, follow_redirects=True)
     assert gallery.status_code == 200
@@ -379,7 +379,7 @@ def test_video_first_request_can_generate_and_reuse_a_poster(covers, monkeypatch
     item_db.update_item_database(str(folder.parent))
     client = app.test_client()
     cover = _build_thumbnail_route(clip)
-    folder_card = _card(client.get('/folders/?src=external'), folder.name)
+    folder_card = _card(client.get('/folders/?src=external&mode=nsfw'), folder.name)
     assert folder_card.select_one('.gallery-card-media img')['src'].split('?')[0] == cover
     response = client.get(cover)
     assert response.mimetype == 'image/jpeg'
@@ -503,12 +503,12 @@ def test_local_thumbnail_resolves_moved_library_from_indexed_relative_path(cover
                      {'ref': _build_file_route(old, 'external')})
 
     client = app.test_client()
-    page = client.get('/navigator/?q=Cover&source=local&scope=all')
+    page = client.get('/navigator/?q=Cover&source=local&scope=all&mode=nsfw')
     url = _card(page, 'Cover local').select_one('.gallery-card-media img')['src']
     assert client.get(url).data == thumbnail.read_bytes()
     original.unlink()
     thumbnail.unlink()
-    page = client.get('/navigator/?q=Cover&source=local&scope=all')
+    page = client.get('/navigator/?q=Cover&source=local&scope=all&mode=nsfw')
     url = _card(page, 'Cover local').select_one('.gallery-card-media img')['src']
     response = client.get(url)
     assert response.status_code == 200 and response.mimetype == 'image/svg+xml'

@@ -16,7 +16,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def collection(tmp_path, monkeypatch, automatic_eagle):
+def collection(tmp_path, monkeypatch, automatic_eagle, automatic_local):
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: True)
     monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags",
                         lambda: {"eagle": False, "chrome": False, "youtube": False, "db": False})

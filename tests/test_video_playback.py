@@ -68,7 +68,7 @@ def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: 
         ("/video/internal.mp4?src=external", b"internal-video-data"),  # old Catalog links
         ("/EAGLE_video/eagle-1/", b"eagle-video-data"),
     ):
-        page = client.get(detail_url)
+        page = client.get(detail_url + ('&mode=nsfw' if detail_url.startswith('/video/') else ''))
         assert page.status_code == 200
         watch = BeautifulSoup(page.data, "html.parser").select_one(".video-watch-page")
         assert watch.select_one(".video-watch-layout > .media-reading-content [data-video-recommendations]")
@@ -80,8 +80,9 @@ def test_local_and_eagle_video_pages_and_gallery_streams(monkeypatch, tmp_path: 
         assert stream.headers["Content-Range"].startswith("bytes 0-5/")
 
     for item_id, source in ((local_id, "local"), (eagle_id, "eagle")):
-        item = client.get(f"/api/catalog/items/{item_id}?source={source}").get_json()
-        assert item["playback_uri"].endswith(f"?source={source}")
+        query = f'?source={source}' + ('&mode=nsfw' if source == 'local' else '')
+        item = client.get(f'/api/catalog/items/{item_id}{query}').get_json()
+        assert item["playback_uri"].endswith(query)
         playback = client.get(item["playback_uri"])
         assert playback.status_code == 302
         assert playback.headers["Location"].startswith("/serve_video/")

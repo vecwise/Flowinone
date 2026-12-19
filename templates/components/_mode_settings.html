@@ -1,4 +1,5 @@
 <section class="resource-surface mode-settings" aria-labelledby="mode-rules-title">
+  <p>本機檔案一律歸入 NSFW，單筆設定與進階分類規則不會改變此結果。</p>
   {% for message in get_flashed_messages(category_filter=['classification']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
   {% if mode_error %}<p class="resource-alert is-error" role="alert">{{ mode_error }}</p>{% endif %}
   {% if eagle_mode_library != 'legacy' %}
@@ -25,7 +26,7 @@
       <datalist id="bookmark-folders">{% for path in folders %}<option value="{{ path }}"></option>{% endfor %}</datalist>
       <p>輸入單層名稱可比對任意層級，也可以選擇完整路徑。標籤、網域及人工指定不影響書籤分類。</p>
     </fieldset>
-    <details {% if mode_error %} open{% endif %}><summary>進階分類規則 · 本機、新增網址與自動分類的 Eagle</summary>
+    <details {% if mode_error %} open{% endif %}><summary>進階分類規則 · 新增網址與自動分類的 Eagle</summary>
     {% for key, label in [('nsfw','NSFW')] %}
     <fieldset><legend>{{ label }} 收錄規則</legend><p>每行一筆。標籤精確比對；資料夾填一層完整名稱，包含子資料夾；網站只填完整網域。</p>
       <div class="mode-rule-fields">

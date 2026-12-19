@@ -23,7 +23,7 @@ from test_eagle_albums import TITLE, albums
 
 
 @pytest.fixture
-def video_library(tmp_path, monkeypatch):
+def video_library(tmp_path, monkeypatch, automatic_local):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {})
     path = tmp_path / 'quick-explore.db'
     app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(path),

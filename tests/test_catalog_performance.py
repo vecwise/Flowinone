@@ -88,7 +88,7 @@ def test_navigator_home_100k_topics_query_contract(tmp_path, monkeypatch):
         for _ in range(2):
             statements.clear()
             started = time.perf_counter()
-            response = client.get("/navigator/?scope=all&source=local&stats=1")
+            response = client.get("/navigator/?scope=all&source=local&mode=nsfw&stats=1")
             timings.append(time.perf_counter() - started)
             assert response.status_code == 200
             soup = BeautifulSoup(response.data, "html.parser")
@@ -116,9 +116,9 @@ def test_smart_collection_100k_keyword_union_and_warm_membership(tmp_path):
         conn.exec_driver_sql("INSERT INTO catalog_tags VALUES('sketch','watercolors','watercolors','now')")
         conn.exec_driver_sql("INSERT INTO catalog_item_tags(catalog_item_id,tag_id,source,created_at) VALUES(?,?,?,?)", (f'{1:032x}','sketch','source','now'))
         conn.exec_driver_sql('INSERT INTO catalog_fts(catalog_item_id,title) VALUES(?,?)', (f'{2:032x}','Watercolor reference'))
-    entry = SmartCollectionService(database).save('水彩', 'general', '',
+    entry = SmartCollectionService(database).save('水彩', 'nsfw', '',
         {**empty_rules(), 'keywords':['水彩','調色','寫生','watercolor','watercolors'], 'tags':['watercolors']})
-    query = CatalogQuery.create(mode='general',target='collection:'+entry.key,limit=2)
+    query = CatalogQuery.create(mode='nsfw',target='collection:'+entry.key,limit=2)
     service, timings = CatalogService(database), []
     for _ in range(2):
         started = time.perf_counter()
@@ -163,7 +163,7 @@ def test_search_suggestions_with_100k_classified_items(tmp_path):
         conn.exec_driver_sql("""INSERT INTO catalog_field_values
             SELECT id,'people','user',json_array('Alex ' || substr(title,-3)),'now' FROM catalog_items""")
     service = CatalogService(database)
-    query = CatalogQuery.create(sources=['local'], mode='general')
+    query = CatalogQuery.create(sources=['local'], mode='nsfw')
 
     for field, prefix, expected in [('country', '', ['日本']), ('person', 'Alex 009', ['Alex 009'])]:
         started = time.perf_counter()

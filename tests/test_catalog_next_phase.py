@@ -463,7 +463,7 @@ def test_recent_browse_session_resumes_page_and_focused_item(tmp_path):
     assert resumed.select_one(f"#item-{next_item['id']}") is not None
 
 
-def test_recent_browse_keeps_a_focused_item_from_unfiltered_gallery(tmp_path):
+def test_recent_browse_keeps_a_focused_item_from_unfiltered_gallery(tmp_path, automatic_local):
     database, _first, _second, local_item = _catalog(tmp_path)
     CatalogService(database).save_session({
         "query": {"scope": "gallery", "sources": ["local", "eagle", "bookmarks"]},
@@ -585,7 +585,7 @@ def test_catalog_saved_searches_keep_named_queries_separate_from_sessions(tmp_pa
         service.get_saved_search(saved["id"])
 
 
-def test_item_relations_are_explainable_renderer_recommendations(tmp_path):
+def test_item_relations_are_explainable_renderer_recommendations(tmp_path, automatic_local):
     database, first, second, third = _catalog(tmp_path)
     discovery = DiscoveryService(database)
     rebuilt = discovery.rebuild_item_relations()
@@ -597,7 +597,7 @@ def test_item_relations_are_explainable_renderer_recommendations(tmp_path):
     assert all(item["reason"] for item in related)
 
 
-def test_gallery_detail_has_a_source_launch_and_related_items_before_rebuild(tmp_path, automatic_eagle):
+def test_gallery_detail_has_a_source_launch_and_related_items_before_rebuild(tmp_path, automatic_eagle, automatic_local):
     database, first, second, third = _catalog(tmp_path)
     app = Flask(
         "catalog-gallery-detail",
@@ -718,7 +718,7 @@ def test_sidecar_roundtrip_preserves_portable_identity(monkeypatch, tmp_path):
     assert after["absolute_path"] == str(moved)
 
 
-def test_new_catalog_routes_render(tmp_path, monkeypatch):
+def test_new_catalog_routes_render(tmp_path, monkeypatch, automatic_local):
     monkeypatch.setattr("src.flowinone.catalog.blueprint.CHROME_BOOKMARK_PATH", tmp_path / "missing-bookmarks")
     database = get_resource_database(tmp_path / "web.db")
     sync = CatalogSyncService(database)

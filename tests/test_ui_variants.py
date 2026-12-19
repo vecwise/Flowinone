@@ -96,7 +96,7 @@ def test_ui_url_boundaries_preserve_repeated_queries_nested_return_and_assets(ui
 
 @pytest.mark.parametrize("variant", sorted(UI_KEYS))
 @pytest.mark.parametrize("path,loader", [
-    ("/both/board/?src=internal", "local.get_folder_images"),
+    ("/both/board/?src=internal&mode=nsfw", "local.get_folder_images"),
     ("/chrome/bookmark_bar/", "chrome.get_chrome_bookmarks"),
     ("/EAGLE_tag/design/?offset=2&limit=2", "eagle.get_eagle_images_by_tag"),
 ])

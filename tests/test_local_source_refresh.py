@@ -59,7 +59,8 @@ def test_refresh_scans_then_makes_new_files_searchable(local_source, entry):
                 assert response.json['job']['payload']['refresh_local_index'] is True
                 from src.flowinone.resource_library.worker import ResourceWorker
                 assert ResourceWorker(db, max_workers=1).run_until_idle(max_jobs=1) == 1
-    found = CatalogService(db).list(CatalogQuery.create(sources=['local'], q='new'))
+    assert not CatalogService(db).list(CatalogQuery.create(mode="general", sources=["local"], q="new"))["items"]
+    found = CatalogService(db).list(CatalogQuery.create(mode='nsfw', sources=['local'], q='new'))
     assert [item['title'] for item in found['items']] == ['new.png']
 
 
@@ -115,7 +116,7 @@ def test_incremental_directory_rename_and_removal_only_walk_affected_subtree(loc
     assert sync({"#moved": True})["index"]["removed"] == 1
     assert walked == [renamed]
     assert [item["title"] for item in CatalogService(db).list(
-        CatalogQuery.create(sources=["local"], q="photo")
+        CatalogQuery.create(mode='nsfw', sources=["local"], q="photo")
     )["items"]] == []
 
 
@@ -136,7 +137,7 @@ def test_incremental_deletion_can_retry_after_item_index_committed(local_source,
     monkeypatch.setattr(service, "_sync_local_rows", project)
     result = service.refresh_sources(["local"], **arguments)["local"]
     assert result["status"] == "complete" and result["count"] == 0
-    assert not CatalogService(db).list(CatalogQuery.create(sources=["local"], q="new"))["items"]
+    assert not CatalogService(db).list(CatalogQuery.create(mode='nsfw', sources=["local"], q="new"))["items"]
 
 
 def test_incremental_case_only_rename_retires_old_spelling(local_source):

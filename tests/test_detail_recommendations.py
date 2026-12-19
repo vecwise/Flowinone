@@ -15,7 +15,7 @@ from src.flowinone.resource_library.service import ResourceService
 
 
 @pytest.fixture
-def readers(tmp_path, monkeypatch, automatic_eagle):
+def readers(tmp_path, monkeypatch, automatic_eagle, automatic_local):
     monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags", lambda: {
         "eagle": True, "chrome": False, "youtube": False, "db": True,
     })

@@ -51,8 +51,13 @@ def mode_for_url(value):
     return browse_mode_for(channel, mode, allow_music=album_reader)
 
 
+def browse_request_url():
+    # Flask decodes path components, including literal ? and # in file names.
+    return urlunsplit(('', '', quote(request.path), request.query_string.decode('latin-1'), ''))
+
+
 def current_mode():
-    return mode_for_url(request.full_path)
+    return mode_for_url(browse_request_url())
 
 
 def with_browse_mode(value, mode):

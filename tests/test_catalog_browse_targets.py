@@ -19,7 +19,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def catalog(tmp_path, monkeypatch, automatic_eagle):
+def catalog(tmp_path, monkeypatch, automatic_eagle, automatic_local):
     signature = hashlib.sha256(b"library-A").hexdigest()
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: True)
     monkeypatch.setattr("src.flowinone.catalog.targets.get_eagle_catalog_folders",

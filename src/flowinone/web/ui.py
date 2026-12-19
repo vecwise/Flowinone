@@ -12,7 +12,7 @@ from src.flowinone.catalog.site_domains import site_domain_from_url
 from .browse_urls import safe_browse_return
 from .common import get_feature_flags
 from .browse_sources import explicit_sources, with_sources
-from .browse_modes import DEFAULT_MODE, current_mode, with_browse_mode
+from .browse_modes import DEFAULT_MODE, browse_request_url, current_mode, with_browse_mode
 from src.flowinone.catalog.media import media_category
 
 ITEM_TYPE_LABELS = {
@@ -44,7 +44,7 @@ def source_cards(data: list[dict], source: str, *, mode=None) -> list[dict]:
             target = urlsplit(uri)
             replace_keys = {'return_to', 'mode'} if item_mode else {'return_to'}
             pairs = [(key, value) for key, value in parse_qsl(target.query) if key not in replace_keys]
-            pairs.append(("return_to", request.full_path.rstrip("?")))
+            pairs.append(("return_to", browse_request_url()))
             if item_mode:
                 pairs.append(('mode', item_mode))
             uri = urlunsplit(("", "", target.path, urlencode(pairs), target.fragment))

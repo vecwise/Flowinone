@@ -19,7 +19,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def library(tmp_path, monkeypatch):
+def library(tmp_path, monkeypatch, automatic_local):
     path = tmp_path / 'series.db'
     app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(path),
                       'FLOWINONE_CATALOG_SYNC_INLINE': False, 'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})

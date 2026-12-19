@@ -109,7 +109,7 @@ def source_management():
         "bookmarks": [("書籤資料夾", "chrome.view_chrome_root", "chrome"), ("YouTube", "chrome.view_chrome_youtube", "youtube")],
     }
     for source in sources:
-        source["links"] = [{"label": label, "url": url_for(endpoint)}
+        source["links"] = [{"label": label, "url": url_for(endpoint, mode="nsfw" if source["key"] == "local" else None)}
                            for label, endpoint, flag in source_links.get(source["key"], []) if flags.get(flag)]
     return render_template(
         "manage.html", title="管理收藏 · Flowinone", management="sources", sources=sources,

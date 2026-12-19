@@ -31,7 +31,7 @@ def mode_library(tmp_path, monkeypatch, automatic_eagle):
         for source in ('local', 'eagle', 'bookmarks', 'resources'):
             for mode in ('general', 'nsfw', 'music'):
                 key = f'{source}-{mode}'
-                cover_mode = 'general' if mode == 'music' and source != 'bookmarks' else mode
+                cover_mode = 'nsfw' if source == 'local' else 'general' if mode == 'music' and source != 'bookmarks' else mode
                 cover = f'/static/collection_{cover_mode}.svg'
                 folder = 'Reference / hin' if (source, mode) == ('bookmarks', 'nsfw') else 'Reference / music' if key == 'bookmarks-music' else 'Reference'
                 ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
@@ -57,9 +57,9 @@ def page(client, path):
 def ids_for(ids, mode):
     if mode == 'music':
         return {ids['bookmarks-music']}
-    return {ids[f'{source}-{mode}'] for source in ('local', 'eagle', 'bookmarks', 'resources')} | (
-        {ids[key] for key in ('unknown', 'bookmarks-music', 'local-music', 'eagle-music', 'resources-music')}
-        if mode == 'general' else {ids['overlap']})
+    return {ids[f'{source}-{mode}'] for source in ('eagle', 'bookmarks', 'resources')} | (
+        {ids[key] for key in ('unknown', 'bookmarks-music', 'eagle-music', 'resources-music')}
+        if mode == 'general' else {ids['overlap'], ids['local-general'], ids['local-music'], ids['local-nsfw']})
 
 
 @pytest.mark.parametrize('mode', ['general', 'nsfw', 'music'])
@@ -86,7 +86,7 @@ def test_mode_partitions_all_sources_before_counts_paging_and_search(mode_librar
             item for key, item in ids.items() if key.startswith(f'{source}-') and item in expected}
     other = ids['local-nsfw' if mode != 'nsfw' else 'bookmarks-music']
     assert client.get(f'/api/catalog/items/{other}?mode={mode}').status_code == 404
-    same = ids['bookmarks-music' if mode == 'music' else f'local-{mode}']
+    same = ids['bookmarks-music' if mode == 'music' else f'eagle-{mode}']
     assert client.get(f'/api/catalog/items/{same}?mode={mode}').status_code == 200
     related = client.get(f'/api/catalog/items/{same}/related?mode={mode}').json['items']
     assert {item['id'] for item in related} <= expected
@@ -236,7 +236,7 @@ def test_home_covers_counts_and_collections_obey_mode_and_sources(mode_library, 
         # Site tiles are replaced by the Collection's neutral cover.
         fallback = '/static/collection_career.svg' if card['data-collection'] == 'career' else expected_cover
         assert card.select_one('.collection-cover img')['src'] in {expected_cover, fallback}
-    expected_count = {'general': 4, 'nsfw': 2, 'music': 1}[mode]
+    expected_count = {'general': 2, 'nsfw': 4, 'music': 1}[mode]
     assert all(f'{expected_count} 筆網頁／其他' in node.text for node in home.select('.home-counts'))
     for link in home.select('[data-collection]'):
         result = page(client, link['href'])
@@ -262,7 +262,7 @@ def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_l
             ('folder-music', 'bookmarks', '', {'folder_path': 'Work / Music / Sets'}),
             ('music-tag', 'bookmarks', '', {}),
             ('audio', 'local', 'Recordings/track.flac', {}),
-            ('not-nsfw', 'local', 'HTML/History/article.html', {}),
+            ('not-nsfw', 'resources', 'HTML/History/article.html', {}),
             ('spoof', 'bookmarks', '', {}),
         ]:
             new[key] = CatalogSyncService(db)._upsert(conn, identity_key=key, source_kind=source, source_key=key,
@@ -272,9 +272,9 @@ def test_manual_override_source_rules_folders_audio_and_album_inheritance(mode_l
         conn.execute(text('INSERT INTO catalog_album_members VALUES(:parent,:child)'),
             {'parent': ids['local-general'], 'child': new['not-nsfw']})
     classification.update(ids['local-general'], {'browse_mode': ['NSFW']})
-    assert modes.matching_ids(list(new.values()), 'nsfw') == {new['folder-nsfw'], new['not-nsfw']}
+    assert modes.matching_ids(list(new.values()), 'nsfw') == {new['folder-nsfw'], new['not-nsfw'], new['local-music-folder'], new['audio']}
     assert modes.matching_ids(list(new.values()), 'music') == {new['folder-music']}
-    assert modes.matching_ids(list(new.values()), 'general') == {new[key] for key in ('local-music-folder', 'audio', 'spoof', 'music-tag', 'folder-music')}
+    assert modes.matching_ids(list(new.values()), 'general') == {new[key] for key in ('spoof', 'music-tag', 'folder-music')}
     classification.update(new['not-nsfw'], {'browse_mode': ['General']})
     assert modes.matching_ids([new['not-nsfw']], 'general') == {new['not-nsfw']}
     # A rule update invalidates a previously cached count, without touching origins.
@@ -390,7 +390,7 @@ def test_navigator_search_scope_buttons_switch_mode_with_filters(mode_library, c
     result = page(client, changed.location)
     assert result.select_one('#navigator-browse-scope button[aria-pressed=true]')['value'] == 'nsfw'
     assert {card['data-navigator-item'] for card in result.select('[data-navigator-item]')} == {
-        ids['local-nsfw'], ids['resources-nsfw'],
+        ids['local-general'], ids['local-music'], ids['local-nsfw'], ids['resources-nsfw'],
     }
 
 
@@ -492,9 +492,12 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
                 page.locator('#navigator-q').fill('Resume')
                 page.locator('#navigator-q').press('Enter')
                 page.wait_for_load_state('networkidle')
-                assert page.locator('[data-navigator-item]').count() == {'music': 1, 'nsfw': 4, 'general': 8}[mode]
+                assert page.locator('[data-navigator-item]').count() == {'music': 1, 'nsfw': 6, 'general': 6}[mode]
                 if mode != 'music':
-                    page.locator('[data-card-source="local"] [data-gallery-detail-open]').first.click()
+                    source = 'local' if mode == 'nsfw' else 'resources'
+                    card = page.locator(f'[data-card-source="{source}"]').first
+                    card.hover()
+                    card.locator("[data-gallery-detail-open]").first.click()
                     page.locator('[data-gallery-detail-content]:not([hidden])').wait_for()
                     page.locator('[data-gallery-detail-related] button').first.wait_for()
                     assert page.locator('[data-gallery-detail-related] button').count() >= 3
@@ -611,3 +614,31 @@ def test_legacy_collection_digests_and_cursor_signatures(mode_library):
             item = CatalogSyncService(db)._upsert(conn, identity_key='legacy-' + old, source_kind='resources',
                 source_key='legacy-' + old, item_type='web_page', title='Example', metadata={'browse_mode': old})
         assert ModeService(db).resolved(item) == label
+
+
+def test_local_always_nsfw_until_origin_goes_stale(mode_library):
+    _, client, db, ids = mode_library
+    item = ids['local-general']
+    ClassificationService(db).update(item, {'browse_mode': ['General']})
+    assert client.get(f'/api/catalog/items/{item}?mode=general').status_code == 404
+    assert client.get(f'/api/catalog/items/{item}?mode=nsfw').status_code == 200
+    assert ModeService(db).record_mode({'browse_mode': 'general'}, 'local') == 'nsfw'
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE catalog_item_id=:id"), {'id': item})
+    assert ModeService(db).matching_ids([item], 'general') == {item}
+
+
+def test_active_local_origin_overrides_general_bookmark(mode_library):
+    _, _, db, ids = mode_library
+    item = ids['bookmarks-general']
+    modes = ModeService(db)
+    assert modes.resolved(item) == 'General'
+    with db.write_transaction() as conn:
+        assert CatalogSyncService(db)._upsert(
+            conn, identity_key='bookmarks-general', source_kind='local', source_key='shared-local',
+            item_type='image', title='Shared example', metadata={'browse_mode': 'general'},
+        ) == item
+    assert modes.resolved(item) == 'NSFW'
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE catalog_origins SET stale=1 WHERE source_kind='local' AND source_key='shared-local'")
+    assert modes.resolved(item) == 'General'

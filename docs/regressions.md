@@ -4,6 +4,10 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 本機檔案一律歸入 NSFW
+
+Linux core 的 [瀏覽模式測試](../tests/test_browse_modes.py) 驗證單筆 General 指定、未索引記錄與來源失效。[升級測試](../tests/test_mode_migration.py) 檢查既有本機項目的回填範圍。[本機刷新測試](../tests/test_local_source_refresh.py) 從網頁、CLI 與 API 匯入新圖片並在 NSFW 搜尋。Linux desktop 在兩種視窗尺寸檢查分流後的搜尋結果。[本機資料夾連結測試](../tests/test_cover_thumbnails.py) 逐一開啟名稱含 # 的資料夾、圖片及影片，確認 NSFW 模式能沿用。
+
 ## 圖集瀏覽頁缺少原站連結
 
 Linux desktop 的 [test_large_album_original_link_loads_after_gallery](../tests/test_reading_desktop.py) 在兩種桌面尺寸點擊 Eagle 圖集卡片的「開啟原站」，確認新分頁網址、更多選單的原站與複製結果、隱藏名稱時的封面連結、缺少連結的提示、延後載入的詳情頁和單頁閱讀工具列。Linux core 的 [test_album_photo_pages_require_one_work](../tests/test_eagle_albums.py) 檢查同一作品的照片頁能合併，跨網站、作品或帶不同查詢參數時維持無連結。[test_album_detail_metadata_recommendations_and_resume_keep_scope](../tests/test_quick_explore.py) 比對網頁圖集卡片與詳情頁的網址。測試使用合成資料與攔截的站外回應。實站可能需要登入或更改路徑，需在有權限的瀏覽器點開推導連結確認作品內容。

@@ -15,7 +15,7 @@ from src.flowinone.web.browse_sources import source_return_url
 
 
 @pytest.fixture
-def navigation(tmp_path, monkeypatch, automatic_eagle):
+def navigation(tmp_path, monkeypatch, automatic_eagle, automatic_local):
     external, internal = tmp_path/'external', tmp_path/'internal'
     for base in (external, internal):
         (base/'Design'/'Child').mkdir(parents=True)

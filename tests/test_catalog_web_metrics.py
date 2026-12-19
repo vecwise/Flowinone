@@ -204,20 +204,20 @@ def test_html_menu_search_default_legacy_urls_and_scoped_refresh(db, monkeypatch
     item = add(db, 'one', views=123)
     client = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(db.path),
         'FLOWINONE_CATALOG_SYNC_INLINE': False, 'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False}).test_client()
-    plain = BeautifulSoup(client.get('/navigator/?source=local').data, 'html.parser')
+    plain = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw').data, 'html.parser')
     assert [node['value'] for node in plain.select('[data-catalog-sort] option')] == [
         'recently_added', 'website_views', 'recently_viewed', 'most_viewed', 'personalized', 'title', 'random',
     ]
-    search = BeautifulSoup(client.get('/navigator/?source=local&q=Reference').data, 'html.parser')
+    search = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw&q=Reference').data, 'html.parser')
     assert search.select_one('[data-catalog-sort] option[selected]')['value'] == 'relevance'
-    assert client.get('/api/catalog/items?source=local&q=Reference').json['query']['sort'] == 'relevance'
+    assert client.get('/api/catalog/items?source=local&mode=nsfw&q=Reference').json['query']['sort'] == 'relevance'
     for legacy in ['newest', 'most_viewed', 'recently_viewed', 'favorites']:
-        assert client.get('/navigator/?source=local&sort=' + legacy).status_code == 200
-    page = BeautifulSoup(client.get('/navigator/?source=local&sort=website_views').data, 'html.parser')
+        assert client.get('/navigator/?source=local&mode=nsfw&sort=' + legacy).status_code == 200
+    page = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw&sort=website_views').data, 'html.parser')
     assert '123' in page.select_one('.gallery-website-views').get_text()
     form = page.select_one('[data-website-metrics] form')
     response = client.post(form['action'], data={'item_id': item,
         'csrf_token': form.select_one('[name=csrf_token]')['value'],
-        'return_to': '/navigator/?source=local&sort=website_views'}, follow_redirects=True)
+        'return_to': '/navigator/?source=local&mode=nsfw&sort=website_views'}, follow_redirects=True)
     assert response.status_code == 200 and '已排入 1 個作品' in response.get_data(as_text=True)
     assert client.post(form['action'], data={'item_id': item}).status_code == 403

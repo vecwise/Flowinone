@@ -20,7 +20,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def image_library(tmp_path, monkeypatch, automatic_eagle):
+def image_library(tmp_path, monkeypatch, automatic_eagle, automatic_local):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
         'eagle': True, 'chrome': False, 'youtube': False, 'db': False})
     monkeypatch.setattr(CatalogService, '_eagle_allowed', lambda self: True)

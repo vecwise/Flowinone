@@ -17,7 +17,7 @@ from src.flowinone.web.browse_sources import SOURCE_OPTIONS
 
 
 @pytest.fixture(params=['video', 'album'])
-def channel_library(tmp_path, monkeypatch, request, automatic_eagle):
+def channel_library(tmp_path, monkeypatch, request, automatic_eagle, automatic_local):
     channel = request.param
     from src.file_handler.thumbnails import extensions
     provider = tmp_path / 'album_rules.py'

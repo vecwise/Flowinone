@@ -81,7 +81,7 @@ def test_similarity_job_uses_the_durable_worker_queue(monkeypatch, tmp_path):
     assert matches["items"][0]["match_type"] == "duplicate"
 
 
-def test_similarity_api_decorates_results_with_safe_launch_targets(monkeypatch, tmp_path):
+def test_similarity_api_decorates_results_with_safe_launch_targets(monkeypatch, tmp_path, automatic_local):
     database, by_title = _local_catalog(monkeypatch, tmp_path)
     CatalogSimilarityService(database).analyze_local_images()
     app = create_app(
@@ -211,7 +211,7 @@ def test_duplicate_review_page_and_safe_actions_use_current_local_duplicate_item
     }
     assert revealed == [tmp_path / "media" / "original.png"]
 
-    navigator = client.get("/navigator/?scope=gallery")
+    navigator = client.get("/navigator/?scope=gallery&mode=nsfw")
     navigator_html = BeautifulSoup(navigator.data, "html.parser")
     assert navigator_html.select_one("[data-catalog-similar-dialog]")
     assert navigator_html.select_one('[data-catalog-similar-item]')

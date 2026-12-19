@@ -30,7 +30,7 @@ def feedback_library(tmp_path, monkeypatch):
             for number in range(2):
                 key = f'{mode}-{number}'
                 ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key,
-                    source_kind='bookmarks' if mode == 'music' else 'local',
+                    source_kind='bookmarks' if mode == 'music' else 'resources',
                     source_key=key, title=f'{mode} 收藏 {number} ' + ('很長的標題與線索' * 12 if number else 'Ambient sketch'),
                     item_type='web_page', original_url='https://example.test/' + key,
                     tags=(('synth' if number else 'ambient', 'manual'),),
@@ -114,7 +114,7 @@ def test_reset_clears_only_selected_mode_and_preserves_collection_state(feedback
     catalog.record_event(item, 'open')
     service = PreferenceService(db)
     other = {key: profile(db, key).revision for key in ['music', 'nsfw', 'general'] if key != mode}
-    sources = ['bookmarks' if mode == 'music' else 'local']
+    sources = ['bookmarks' if mode == 'music' else 'resources']
     old_page = catalog.list(CatalogQuery.create(mode=mode, sources=sources, sort='personalized', limit=1))
     client = app.test_client()
     page = parsed(client, mode)

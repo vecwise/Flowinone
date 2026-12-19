@@ -117,10 +117,10 @@ def test_examples_preserve_local_source_and_encoded_paths_and_existing_resource(
     for kind, name in (("image", "image one.png"), ("video", "video one.mp4")):
         url = target(f"media.view_{kind}")
         assert unquote(url.path) == f"/{kind}/#中文 folder/{name}"
-        assert parse_qs(url.query) == {"src": ["internal"]}
+        assert parse_qs(url.query) == {"src": ["internal"], "mode": ["nsfw"]}
     folder_url = target("local.view_both")
     assert unquote(folder_url.path) == "/both/#中文 folder/"
-    assert parse_qs(folder_url.query) == {"src": ["internal"]}
+    assert parse_qs(folder_url.query) == {"src": ["internal"], "mode": ["nsfw"]}
     assert target("resource_library.resource_detail").path == resource["detail_url"]
     assert target("resource_library.resource_versions").path == resource["detail_url"] + "versions/"
     version_row = page.select_one('[data-route-endpoint="resource_library.resource_versions"]')

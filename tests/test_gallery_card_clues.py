@@ -19,7 +19,7 @@ from src.flowinone.catalog.service import CatalogService, CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
 
 
-def test_gallery_cards_show_bookmark_identity_and_keep_images_visual(monkeypatch, tmp_path: Path):
+def test_gallery_cards_show_bookmark_identity_and_keep_images_visual(monkeypatch, tmp_path: Path, automatic_local):
     database = get_resource_database(tmp_path / "catalog.db")
     sync = CatalogSyncService(database)
     thumbnail_store = ThumbnailStore(str(tmp_path/'cache.db'), str(tmp_path/'thumbs'))

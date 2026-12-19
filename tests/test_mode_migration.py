@@ -83,3 +83,23 @@ def test_general_nsfw_upgrade_round_trip(tmp_path):
                 ['NSFW'], ['General']]
             assert sql("SELECT dflt_value FROM pragma_table_info('catalog_items') WHERE name='browse_mode'").scalar() == "'general'"
     engine.dispose()
+
+
+def test_local_nsfw_backfill_only_changes_active_local_items(tmp_path):
+    path = tmp_path / 'local.db'
+    config = _alembic_config(path)
+    command.upgrade(config, '0047_general_nsfw')
+    engine = create_engine(sqlite_url(path))
+    with engine.begin() as conn:
+        sql = conn.exec_driver_sql
+        for key, source, stale in [('active', 'local', 0), ('old', 'local', 1), ('other', 'resources', 0)]:
+            sql("""INSERT INTO catalog_items(id,identity_key,item_type,title,indexed_at)
+                VALUES(?,?,'image','Example','now')""", (key, key))
+            sql("""INSERT INTO catalog_origins(id,catalog_item_id,source_kind,source_key,stale,last_seen_at)
+                VALUES(?,?,?,?,?,'now')""", (key, key, source, key, stale))
+        sql("DELETE FROM catalog_browse_mode_dirty")
+    command.upgrade(config, 'head')
+    with engine.connect() as conn:
+        assert dict(conn.exec_driver_sql("SELECT id,browse_mode FROM catalog_items").all()) == {
+            'active': 'nsfw', 'old': 'general', 'other': 'general'}
+    engine.dispose()

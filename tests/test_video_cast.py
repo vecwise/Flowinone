@@ -28,7 +28,7 @@ from src.flowinone.resource_library.worker import ResourceWorker
 
 
 @pytest.fixture
-def cast_library(tmp_path):
+def cast_library(tmp_path, automatic_local):
     path = tmp_path / "data" / "flowinone.sqlite3"
     database = get_resource_database(path)
     app = create_app({"TESTING": True, "FLOWINONE_RESOURCE_DB_PATH": str(path)})

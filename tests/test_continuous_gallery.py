@@ -37,7 +37,7 @@ def continuous_client(tmp_path, monkeypatch):
 
 def test_catalog_original_media_are_distinct_from_thumbnails_and_range_capable(continuous_client):
     client, media = continuous_client
-    soup = BeautifulSoup(client.get('/navigator/?source=local&view=continuous&names=show&sort=page_order').data, 'html.parser')
+    soup = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw&view=continuous&names=show&sort=page_order').data, 'html.parser')
     assert soup.select_one('[data-gallery-view="list"][data-gallery-names="show"]')
     one_column = soup.select_one('[data-gallery-columns-option="1"]')
     assert one_column['aria-label'] == '1 欄（連續閱讀）'
@@ -63,7 +63,7 @@ def test_direct_folder_mixes_full_images_and_video_and_rejects_path_escape(conti
     (media / 'board').mkdir()
     for name in ('01.png', '02.mp4'):
         shutil.copyfile(media / name, media / 'board' / name)
-    soup = BeautifulSoup(client.get('/both/board/?src=internal&view=list').data, 'html.parser')
+    soup = BeautifulSoup(client.get('/both/board/?src=internal&mode=nsfw&view=list').data, 'html.parser')
     for element, prefix in ((soup.select_one('[data-continuous-media] img'), '/serve_image/'),
                             (soup.select_one('[data-continuous-media] video'), '/serve_video/')):
         response = client.get(element['data-media-src'])
@@ -77,7 +77,7 @@ def test_direct_folder_mixes_full_images_and_video_and_rejects_path_escape(conti
 
 def test_next_batch_preserves_presentation_and_media_order(continuous_client, monkeypatch):
     client, _ = continuous_client
-    soup = BeautifulSoup(client.get('/navigator/?source=local&view=list&names=hide&sort=page_order&limit=1').data, 'html.parser')
+    soup = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw&view=list&names=hide&sort=page_order&limit=1').data, 'html.parser')
     next_url = soup.select_one('[data-browse-next]')['href']
     params = parse_qs(urlsplit(next_url).query)
     assert params['names'] == ['hide'] and params['view'] == ['list']

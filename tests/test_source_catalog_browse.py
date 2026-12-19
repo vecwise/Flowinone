@@ -20,7 +20,7 @@ from src.flowinone import config
 
 
 @pytest.fixture
-def library(tmp_path, monkeypatch, automatic_eagle):
+def library(tmp_path, monkeypatch, automatic_eagle, automatic_local):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags',
                         lambda: {'db': True, 'eagle': True, 'chrome': True, 'youtube': True})
     monkeypatch.setattr('src.flowinone.catalog.eagle_library.EagleLibraryService.visibility',

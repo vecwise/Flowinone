@@ -12,7 +12,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, automatic_local):
     monkeypatch.setattr("src.flowinone.catalog.blueprint.is_eagle_available", lambda: False)
     monkeypatch.setattr(
         "src.flowinone.web.common.compute_feature_flags",

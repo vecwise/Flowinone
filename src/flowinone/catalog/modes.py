@@ -20,6 +20,7 @@ DEFAULT_RULES = {
     'music': {'tags': ['music', 'mode:music', '音樂', '音乐'],
               'folders': ['music', '音樂', '音乐'], 'domains': ['music.youtube.com', 'open.spotify.com', 'music.apple.com', 'soundcloud.com', 'bandcamp.com']},
 }
+LOCAL_POLICY = 'nsfw'
 DEFAULT_EAGLE_POLICY = 'nsfw'
 DEFAULT_FOLDERS = {'nsfw': 'hin', 'music': 'music'}
 
@@ -178,6 +179,7 @@ class ModeService:
         if conn.exec_driver_sql("SELECT dflt_value FROM pragma_table_info('catalog_items') "
                                 "WHERE name='browse_mode'").scalar() == "'non-h'":
             params.update(general_mode='non-h', nsfw_mode='h')
+            params['local_policy'] = HASH_MODES.get(params['local_policy'])
             params['eagle_policy'] = HASH_MODES.get(params['eagle_policy'])
         scope = '' if backfill else 'WHERE i.id IN (SELECT item_id FROM catalog_browse_mode_dirty)'
         conn.execute(text(f'''WITH resolved AS MATERIALIZED (
@@ -252,13 +254,16 @@ class ModeService:
         policy = json.loads(raw or '{}').get(signature, DEFAULT_EAGLE_POLICY)
         policy = LEGACY_MODES.get(policy, policy)
         params['eagle_policy'] = policy if policy in ('nsfw', 'general') else None
+        params['local_policy'] = LOCAL_POLICY
+        local = """CASE WHEN EXISTS(SELECT 1 FROM catalog_origins lo WHERE lo.catalog_item_id=i.id
+            AND lo.source_kind='local' AND lo.stale=0) THEN :local_policy END"""
         eagle = """CASE WHEN EXISTS(SELECT 1 FROM catalog_origins eo WHERE eo.catalog_item_id=i.id
             AND eo.source_kind='eagle' AND eo.stale=0) THEN :eagle_policy END"""
         bookmarks = """(SELECT CASE MAX(CASE WHEN
             (CASE WHEN json_valid(bo.metadata_json) THEN json_extract(bo.metadata_json,'$.folder_path') END)
             REGEXP :bookmark_nsfw_folder THEN 1 ELSE 0 END) WHEN 1 THEN :nsfw_mode WHEN 0 THEN :general_mode END
             FROM catalog_origins bo WHERE bo.catalog_item_id=i.id AND bo.source_kind='bookmarks' AND bo.stale=0)"""
-        return f"""COALESCE({bookmarks},{eagle},{manual},{explicit},{source_mode},{inherited},
+        return f"""COALESCE({local},{bookmarks},{eagle},{manual},{explicit},{source_mode},{inherited},
             CASE WHEN {nsfw_tags} OR {nsfw_origins} OR {adult_field} THEN :nsfw_mode ELSE :general_mode END)""", params
 
     @staticmethod
@@ -295,6 +300,8 @@ class ModeService:
 
     def record_mode(self, record, source=None):
         """Classify unindexed source records with the same conservative rules."""
+        if source == 'local' and LOCAL_POLICY:
+            return LOCAL_POLICY
         if source == 'bookmarks':
             return 'nsfw' if self.in_folder(record, 'nsfw') else 'general'
         if source == 'eagle':

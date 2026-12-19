@@ -80,7 +80,7 @@ def _examples(database, flags):
                     examples[f"local_{kind}"] = {f"{kind}_path": relative, "src": src, **context}
                     if candidate.parent != base:
                         examples.setdefault("local_folder", {
-                            "folder_path": candidate.parent.relative_to(base).as_posix(), "src": src,
+                            "folder_path": candidate.parent.relative_to(base).as_posix(), "src": src, **context,
                         })
                     break
         resource_id = connection.execute(text(
@@ -99,7 +99,7 @@ def _examples(database, flags):
             except OSError:
                 continue
             if folder:
-                examples["local_folder"] = {"folder_path": folder.name, "src": src}
+                examples["local_folder"] = {"folder_path": folder.name, "src": src, "mode": "nsfw"}
                 break
 
     saved = catalog.list_saved_searches(limit=1)
@@ -150,7 +150,7 @@ def build_route_guide(database):
 
     browse = [
         entry("catalog.navigator_page", "我的收藏", "browse.html", values={"scope": "all"}),
-        entry("local.view_source_folders", "本機資料夾總覽", "browse.html", feature="db"),
+        entry("local.view_source_folders", "本機資料夾總覽", "browse.html", feature="db", values={"mode": "nsfw"}),
         entry("local.view_both", "本機資料夾內容", "browse.html", sample="local_folder"),
         entry("chrome.view_chrome_folder", "Chrome 書籤資料夾", "browse.html", feature="chrome", values={"folder_path": "bookmark_bar"}),
         entry("chrome.view_chrome_youtube", "Chrome YouTube 書籤", "browse.html", feature="youtube"),

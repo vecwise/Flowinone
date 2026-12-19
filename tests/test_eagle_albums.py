@@ -28,7 +28,7 @@ TITLE = "夏日森林自然攝影作品"
 
 
 @pytest.fixture
-def albums(tmp_path, monkeypatch):
+def albums(tmp_path, monkeypatch, automatic_local):
     source = {"identity": "album-library", "name": "Albums", "version": "1"}
     signature = hashlib.sha256(source["identity"].encode()).hexdigest()
     folders = {

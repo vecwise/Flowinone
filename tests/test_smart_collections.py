@@ -18,7 +18,7 @@ from src.flowinone.resource_library.database import get_resource_database
 
 
 @pytest.fixture
-def library(tmp_path, monkeypatch):
+def library(tmp_path, monkeypatch, automatic_local):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {'eagle': False, 'chrome': False, 'db': False})
     monkeypatch.setattr('src.flowinone.catalog.blueprint.is_eagle_available', lambda: True)
     monkeypatch.setattr('src.flowinone.config.DB_route_external', str(tmp_path))

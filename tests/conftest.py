@@ -34,3 +34,9 @@ def pytest_collection_modifyitems(config, items):
 def automatic_eagle(monkeypatch):
     """Mixed libraries in these fixtures exercise the optional automatic policy."""
     monkeypatch.setattr('src.flowinone.catalog.modes.DEFAULT_EAGLE_POLICY', 'auto')
+
+
+@pytest.fixture
+def automatic_local(monkeypatch):
+    """Keep synthetic mixed-mode libraries for tests of unrelated browse features."""
+    monkeypatch.setattr('src.flowinone.catalog.modes.LOCAL_POLICY', None)

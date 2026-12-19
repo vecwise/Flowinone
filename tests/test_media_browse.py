@@ -35,7 +35,7 @@ def media_url_rules():
 
 
 @pytest.fixture
-def media_app(tmp_path, monkeypatch, media_rules):
+def media_app(tmp_path, monkeypatch, automatic_local, media_rules):
     monkeypatch.setattr('src.flowinone.web.common.compute_feature_flags', lambda: {
         'eagle': False, 'chrome': False, 'youtube': False, 'db': False,
     })

@@ -58,7 +58,7 @@ def test_maintenance_results_keep_metrics_errors_and_json(ui_client, monkeypatch
 
 
 @pytest.mark.parametrize("route,loader,source", [
-    ("/both/board/?src=internal&view=reader", "local.get_folder_images", "local"),
+    ("/both/board/?src=internal&view=reader&mode=nsfw", "local.get_folder_images", "local"),
     ("/chrome/bookmark_bar/", "chrome.get_chrome_bookmarks", "bookmarks"),
     ("/EAGLE_tag/design/?offset=2&limit=2&view=list", "eagle.get_eagle_images_by_tag", "eagle"),
     ("/EAGLE_smart_folder/smart/", "eagle.get_eagle_images_by_smart_folder_id", "eagle"),
@@ -184,11 +184,11 @@ def test_media_detail_returns_to_source_filters_and_rejects_external_return(ui_c
         {"name": "Image", "category": "local"},
         {"name": "Image", "source_url": "/static/default_thumbnail.svg", "parent_url": "/both/board/?src=internal"},
     ))
-    return_to = "/both/board/?src=internal&view=list&tag=design"
+    return_to = "/both/board/?src=internal&view=list&tag=design&mode=nsfw"
     page = BeautifulSoup(ui_client.get("/image/a.jpg", query_string={"return_to": return_to}).data, "html.parser")
     assert page.select_one('[data-page-family="detail"]')
     assert page.find('a', href=return_to)
-    rejected = BeautifulSoup(ui_client.get("/image/a.jpg?return_to=https://example.com/").data, "html.parser")
+    rejected = BeautifulSoup(ui_client.get("/image/a.jpg?mode=nsfw&return_to=https://example.com/").data, "html.parser")
     assert rejected.find('a', href='/both/board/?src=internal')
     assert rejected.find('a', href='https://example.com/') is None
 

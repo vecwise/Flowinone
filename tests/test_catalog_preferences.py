@@ -34,7 +34,7 @@ def library(tmp_path, monkeypatch):
                 ('neutral', 'Landscape study', 'photo', '04'), ('untagged', 'Ambient practice', '', '05')]:
                 key = f'{mode}-{name}'
                 ids[key] = CatalogSyncService(db)._upsert(conn, identity_key=key,
-                    source_kind='bookmarks' if mode == 'music' else 'local',
+                    source_kind='bookmarks' if mode == 'music' else 'resources',
                     source_key=key, title=title, item_type='web_page', original_url='https://example.test/' + key,
                     detail_uri='https://example.test/' + key, tags=((tag, 'manual'),) if tag else (),
                     thumbnail_ref='/static/default_thumbnail.svg',
@@ -50,7 +50,7 @@ def profile(db, mode):
 
 
 def ranked(db, mode, **kwargs):
-    return CatalogService(db).list(CatalogQuery.create(mode=mode, sources=['bookmarks' if mode == 'music' else 'local'],
+    return CatalogService(db).list(CatalogQuery.create(mode=mode, sources=['bookmarks' if mode == 'music' else 'resources'],
                                                        sort='personalized', **kwargs))
 
 
@@ -78,7 +78,7 @@ def test_cold_start_clear_and_idempotence_do_not_use_opens_or_favorites(library)
     catalog, service = CatalogService(db), PreferenceService(db)
     catalog.record_event(ids['general-seed'], 'open')
     catalog.record_event(ids['general-seed'], 'favorite')
-    baseline = catalog.list(CatalogQuery.create(mode='general', sources=['local']))
+    baseline = catalog.list(CatalogQuery.create(mode='general', sources=['resources']))
     assert [i['id'] for i in ranked(db, 'general')['items']] == [i['id'] for i in baseline['items']]
     first = service.set_feedback(ids['general-seed'], 'general', 'like')
     again = service.set_feedback(ids['general-seed'], 'general', 'like')
@@ -111,7 +111,7 @@ def test_cursor_pages_are_stable_with_score_and_recent_ties(library, reverse):
     expected = [item['id'] for item in ranked(db, 'general')['items']]
     if reverse:
         expected.reverse()
-    query = CatalogQuery.create(mode='general', sources=['local'], sort='personalized', reverse=reverse, limit=1)
+    query = CatalogQuery.create(mode='general', sources=['resources'], sort='personalized', reverse=reverse, limit=1)
     seen = []
     while True:
         result = CatalogService(db).list(query)
@@ -126,7 +126,7 @@ def test_cursor_pages_are_stable_with_score_and_recent_ties(library, reverse):
 def test_only_same_mode_feedback_invalidates_old_cursors(library):
     _, db, ids = library
     page = ranked(db, 'general', limit=1)
-    query = CatalogQuery.create(mode='general', sources=['local'], sort='personalized', limit=1, cursor=page['next_cursor'])
+    query = CatalogQuery.create(mode='general', sources=['resources'], sort='personalized', limit=1, cursor=page['next_cursor'])
     PreferenceService(db).set_feedback(ids['music-seed'], 'music', 'like')
     assert CatalogService(db).list(query)['items']
     PreferenceService(db).set_feedback(ids['general-seed'], 'general', 'like')
@@ -164,20 +164,20 @@ def test_scope_search_and_favorites_still_filter_before_ranking(library):
     assert [item['id'] for item in result['items']] == [ids['general-neutral']]
     result = ranked(db, 'general', q='quiet')
     assert [item['id'] for item in result['items']] == [ids['general-match']]
-    assert CatalogService(db).list(CatalogQuery.create(mode='general', sources=['resources'], sort='personalized'))['items'] == []
+    assert CatalogService(db).list(CatalogQuery.create(mode='general', sources=['local'], sort='personalized'))['items'] == []
 
 
 def test_api_rejects_cross_mode_stale_tabs_hidden_and_unselected_sources(library):
     app, db, ids = library
     client = app.test_client()
-    url = f"/api/catalog/items/{ids['general-seed']}/preference?source=local&mode=general"
+    url = f"/api/catalog/items/{ids['general-seed']}/preference?source=resources&mode=general"
     response = client.post(url, json={'mode': 'general', 'value': 'like'})
     assert response.status_code == 200 and response.json['profile']['likes'] == 1
     assert client.post(url.replace('mode=general', 'mode=music'),
                        json={'mode': 'general', 'value': 'dislike'}).status_code == 409
-    wrong_item = f"/api/catalog/items/{ids['general-seed']}/preference?source=local&mode=music"
+    wrong_item = f"/api/catalog/items/{ids['general-seed']}/preference?source=resources&mode=music"
     assert client.post(wrong_item, json={'mode': 'music', 'value': 'like'}).status_code == 404
-    assert client.post(url.replace('source=local', 'source=resources'),
+    assert client.post(url.replace('source=resources', 'source=local'),
                        json={'mode': 'general', 'value': 'like'}).status_code == 404
     CatalogService(db).record_event(ids['general-seed'], 'hide')
     assert client.post(url, json={'mode': 'general', 'value': 'none'}).status_code == 404
@@ -188,7 +188,7 @@ def test_api_rejects_cross_mode_stale_tabs_hidden_and_unselected_sources(library
 def test_html_controls_persist_and_stale_cursor_restarts_without_losing_filters(library):
     app, db, ids = library
     client = app.test_client()
-    url = '/navigator/?mode=general&source=local&sort=personalized&limit=1&reverse=1&q=arrangement'
+    url = '/navigator/?mode=general&source=resources&sort=personalized&limit=1&reverse=1&q=arrangement'
     page = BeautifulSoup(client.get(url).data, 'html.parser')
     assert page.select_one('[data-catalog-sort] option[selected]')['value'] == 'personalized'
     assert '尚無回饋' in page.select_one('[data-preference-summary]').get_text()
@@ -196,14 +196,14 @@ def test_html_controls_persist_and_stale_cursor_restarts_without_losing_filters(
     PreferenceService(db).set_feedback(ids['general-seed'], 'general', 'like')
     api_cursor = ranked(db, 'general', limit=1)['next_cursor']
     PreferenceService(db).set_feedback(ids['general-match'], 'general', 'like')
-    assert client.get('/api/catalog/items', query_string={'mode': 'general', 'source': 'local', 'sort': 'personalized', 'limit': 1, 'cursor': api_cursor}).status_code == 409
+    assert client.get('/api/catalog/items', query_string={'mode': 'general', 'source': 'resources', 'sort': 'personalized', 'limit': 1, 'cursor': api_cursor}).status_code == 409
     restarted = client.get(next_url)
     assert restarted.status_code == 302 and 'cursor=' not in restarted.location
     assert 'reverse=1' in restarted.location and 'q=arrangement' in restarted.location
-    page = BeautifulSoup(client.get('/navigator/?mode=general&source=local&sort=personalized').data, 'html.parser')
+    page = BeautifulSoup(client.get('/navigator/?mode=general&source=resources&sort=personalized').data, 'html.parser')
     seed = page.select_one('#item-' + ids['general-seed'])
     assert seed.select_one('[data-preference-value=like]')['aria-pressed'] == 'true'
-    ordinary = BeautifulSoup(client.get('/navigator/?mode=general&source=local&sort=title').data, 'html.parser')
+    ordinary = BeautifulSoup(client.get('/navigator/?mode=general&source=resources&sort=title').data, 'html.parser')
     assert ordinary.select_one('#item-' + ids['general-seed'] + ' .gallery-card-more [data-preference-value=like]')['aria-pressed'] == 'true'
 
 
@@ -225,7 +225,7 @@ def test_desktop_feedback_keyboard_and_independent_modes(library, tmp_path, widt
             base = f'http://127.0.0.1:{server.server_port}'
 
             def open_listing(mode):
-                source = 'bookmarks' if mode == 'music' else 'local'
+                source = 'bookmarks' if mode == 'music' else 'resources'
                 page.goto(f'{base}/navigator/?mode={mode}&source={source}&sort=personalized',
                           wait_until='networkidle')
                 playwright.expect(page.locator('body')).to_have_attribute('data-browse-mode', mode)
