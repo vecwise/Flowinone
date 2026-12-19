@@ -35,16 +35,35 @@ def media_links_by_bookmark(service, item_ids, mode, *, return_to=None):
     """Resolve a page of cards in one pass, with one visibility check per media type/source."""
     if not item_ids or mode == 'music':
         return {}
-    matches = _matches(service, item_ids)
+    _, matches = _matches(service, item_ids)
     return _visible_links(service, matches, mode, return_to)
 
 
 def has_eagle_copy(service, item_id):
     # A hidden copy or a copy in another mode must still prevent duplicate writes.
-    return any(source == 'eagle' and rows for (_, source), rows in _matches(service, [item_id], eagle_only=True).items())
+    _, matches = _matches(service, [item_id], eagle_only=True)
+    return bool(matches)
+
+
+def bookmark_copy_statuses(service):
+    """Group all indexed bookmarks using the same matches as duplicate prevention."""
+    bookmarks, matches = _matches(service, None)
+    copies = defaultdict(set)
+    for (_, source), media in matches.items():
+        for _, owners in media.values():
+            copies[source].update(owners)
+    eagle, local = copies['eagle'], copies['local']
+    return {key: json.dumps(sorted(ids)) for key, ids in {
+        'missing_eagle': bookmarks - eagle,
+        'eagle': eagle,
+        'local_only': local - eagle,
+        'none': bookmarks - eagle - local,
+    }.items()}
 
 
 def _matches(service, item_ids, *, eagle_only=False):
+    """Return bookmark IDs and their copies. None selects the whole index."""
+    bookmarks_found = set()
     by_item = defaultdict(dict)
     by_work = defaultdict(set)
     by_metric = defaultdict(set)
@@ -53,15 +72,17 @@ def _matches(service, item_ids, *, eagle_only=False):
     local_keys = defaultdict(set)
     domains = set()
     with service.database.engine.connect() as conn:
-        urls = conn.execute(text("""
+        scope = "o.catalog_item_id IN (SELECT value FROM json_each(:items)) AND" if item_ids is not None else ""
+        urls = conn.execute(text(f"""
             SELECT DISTINCT o.catalog_item_id, COALESCE(NULLIF(o.original_url,''),o.detail_uri)
-            FROM catalog_origins o WHERE o.catalog_item_id IN (SELECT value FROM json_each(:items)) AND o.stale=0
+            FROM catalog_origins o WHERE {scope} o.stale=0
             AND (o.source_kind='bookmarks' OR (o.source_kind='resources' AND EXISTS (
                 SELECT 1 FROM resource_origins r WHERE r.resource_id=o.source_key
                     AND r.source IN ('chrome_json','chrome_html')
             )))
         """), {'items': json.dumps(item_ids)})
         for ident, url in urls:
+            bookmarks_found.add(ident)
             if target := _work_target(url):
                 by_item[ident][url] = target
         for ident, targets in by_item.items():
@@ -76,7 +97,7 @@ def _matches(service, item_ids, *, eagle_only=False):
                     by_metric[metric[0]].add(ident)
             by_metric[key].add(ident)
         if not by_work:
-            return {}
+            return bookmarks_found, {}
         for source_key, url in (() if eagle_only else local_video_source_urls()):
             if (target := _work_target(url)) and target[0] in by_work:
                 local_keys[source_key].update(by_work[target[0]])
@@ -130,7 +151,7 @@ def _matches(service, item_ids, *, eagle_only=False):
         if owners:
             matches[row.item_type, row.source_kind].setdefault(row.id, (row, set()))[1].update(owners)
 
-    return matches
+    return bookmarks_found, matches
 
 
 def _visible_links(service, matches, mode, return_to):

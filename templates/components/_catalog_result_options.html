@@ -6,6 +6,10 @@
     {% include 'components/_gallery_columns.html' %}
     {% include 'components/_catalog_topics.html' %}
     {% endif %}
+    {% if video_browse %}
+    {% include 'components/_copy_status.html' %}
+    <button class="action-button primary" type="submit" form="navigator-query">套用篩選</button>
+    {% endif %}
     {% if masonry_browse %}
     {% if mixed_browse %}
     {% include 'components/_catalog_quick_nav.html' %}

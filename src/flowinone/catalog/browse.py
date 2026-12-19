@@ -501,6 +501,12 @@ class CatalogService(BrowseHistoryMixin):
         if query.media:
             params["media"] = query.media
             conditions.append(f"({media_category_sql(reviewed=True)})=:media")
+        if query.copy_status:
+            from .bookmark_media import bookmark_copy_statuses
+            statuses = self._browse_cache.bookmark_index(
+                ('copy_status',), self.catalog_revision(), lambda: bookmark_copy_statuses(self))
+            params['copy_ids'] = statuses[query.copy_status]
+            conditions.append('i.id IN (SELECT value FROM json_each(:copy_ids))')
         if query.site_domain:
             params['site_domain'] = query.site_domain
             album_ids = [item_id for item_id, domain in self.eagle_album_site_domains(

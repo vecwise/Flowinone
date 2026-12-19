@@ -141,6 +141,7 @@ class CatalogQueryInput(ApiInput):
     bookmark_group: StrictStr = Field(default="", max_length=500)
     folder: StrictStr | None = Field(default=None, max_length=500)
     tags: list[StrictStr] = []
+    copy_status: Literal['', 'missing_eagle', 'eagle', 'local_only', 'none'] = ''
     site_domain: StrictStr = Field(default='', max_length=254)
     _valid_site_domain = field_validator('site_domain')(site_domain_filter)
     attribute: list[StrictStr] = Field(default=[], max_length=40)
@@ -282,6 +283,7 @@ class CatalogListQuery(ApiQuery):
     bookmark_group: str = Field(default="", max_length=500)
     folder: str = Field(default="", max_length=500)
     tags: list[str] = []
+    copy_status: Literal['', 'missing_eagle', 'eagle', 'local_only', 'none'] = ''
     site_domain: str = Field(default='', max_length=254)
     _valid_site_domain = field_validator('site_domain')(site_domain_filter)
     attribute: list[str] = Field(default=[], max_length=40)

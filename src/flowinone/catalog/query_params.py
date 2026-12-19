@@ -49,6 +49,8 @@ def query_pairs(query: CatalogQuery, *, cursor=None, return_to=None):
         pairs.append(("type", query.item_type))
     if query.media:
         pairs.append(("media", query.media))
+    if query.copy_status:
+        pairs.append(('copy_status', query.copy_status))
     if query.site_domain:
         pairs.append(('site_domain', query.site_domain))
     if query.bookmark_group:

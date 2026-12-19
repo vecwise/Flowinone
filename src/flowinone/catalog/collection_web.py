@@ -5,7 +5,7 @@ from sqlalchemy import text
 from .http import bp, _database
 from .collections import Collection
 from .modes import MODE_LABELS, normalize_mode
-from .query import CatalogQuery, CATALOG_SOURCES
+from .query import CatalogQuery, CATALOG_SOURCES, COPY_STATUS_LABELS
 from .smart_collections import SmartCollectionService, empty_rules
 from .topic_collections import TopicCollectionService
 from src.flowinone.web.browse_modes import current_mode
@@ -106,6 +106,7 @@ def collection_editor(key=None):
         # Rendering a rejected captured filter must keep its correction controls usable.
         error, extra_active = error or str(exc), True
     return render_template('manage.html', management='collection-editor', title='智慧 Collection · Flowinone',
+                           copy_status_labels=COPY_STATUS_LABELS,
                            collection_form=values, editing=entry, collection_error=error, collection_preview=count,
                            folder_options=list(options.items()), mode_labels=MODE_LABELS, source_options=SOURCE_OPTIONS,
                            media_options=MEDIA_LABELS, item_types=ITEM_TYPE_LABELS, all_sources=CATALOG_SOURCES,

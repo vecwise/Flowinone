@@ -114,7 +114,7 @@
   };
   const defaultSources = query.scope === 'gallery' ? ['local', 'eagle', 'bookmarks'] : ['local', 'eagle', 'bookmarks', 'resources'];
   const meaningfulQuery = Boolean(
-    query.q || query.type || query.folder || query.target || query.tags.length || query.attribute?.length || query.favorite || query.unviewed || query.archive === 'archived' ||
+    query.q || query.copy_status || query.type || query.folder || query.target || query.tags.length || query.attribute?.length || query.favorite || query.unviewed || query.archive === 'archived' ||
     query.duration_min != null || query.duration_max != null || query.sort !== 'recently_added' ||
     query.sources.join(',') !== defaultSources.join(',')
   );

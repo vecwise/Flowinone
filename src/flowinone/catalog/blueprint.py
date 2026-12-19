@@ -40,7 +40,7 @@ from .commands import register_catalog_commands
 from .http import bp, _database
 from .home_cache import build_lock, on_demand
 from .presentation import SOURCE_LABELS, bookmark_source_health as _bookmark_source_health, visible_items
-from .query import CATALOG_SOURCES, CatalogQuery
+from .query import COPY_STATUS_LABELS, CATALOG_SOURCES, CatalogQuery
 from .query_params import query_from_params, query_pairs
 from .reading import ReadingService
 from .recommendation_activity import prepare_cards, visit_context, visit_token
@@ -169,7 +169,7 @@ def _with_scope(query: CatalogQuery, scope: str) -> CatalogQuery:
 
 def _gallery_home(query: CatalogQuery) -> bool:
     return not any((query.q, query.item_type, query.media if query.channel not in MEDIA_CHANNELS else '', query.folder, query.bookmark_group, query.target,
-                    query.tags, query.attribute, query.site_domain,
+                    query.tags, query.attribute, query.site_domain, query.copy_status,
                     query.favorite, query.unviewed, query.duration_min is not None,
                     query.duration_max is not None, query.added_from, query.added_to,
                     query.cursor, query.sort != "recently_added", query.reverse, query.archive == "archived"))
@@ -188,6 +188,8 @@ def _gallery_filter_chips(query: CatalogQuery) -> list[dict]:
         add(f"{target['prefix']}：{target['label']}", target="")
     for tag in query.tags:
         add(tag, tags=tuple(value for value in query.tags if value != tag))
+    if query.copy_status:
+        add(COPY_STATUS_LABELS[query.copy_status], copy_status='')
     if query.site_domain:
         add(f'原始網站：{query.site_domain}', site_domain='')
     if query.attribute:
@@ -330,7 +332,7 @@ def _navigator_recent_sessions(service: CatalogService, query: CatalogQuery) -> 
             or session_query.item_type
             or session_query.media
             or session_query.tags
-            or session_query.site_domain
+            or session_query.copy_status or session_query.site_domain
             or session_query.target
             or session_query.favorite
             or session_query.unviewed
@@ -388,6 +390,8 @@ def _saved_search_summary(query: CatalogQuery) -> str:
         details.append(f"「{query.q}」")
     if query.tags:
         details.append(f"標籤：{', '.join(query.tags)}")
+    if query.copy_status:
+        details.append(COPY_STATUS_LABELS[query.copy_status])
     if query.site_domain:
         details.append(f'原始網站：{query.site_domain}')
     if query.favorite:
@@ -723,7 +727,7 @@ def _album_page_context(service, query, effective_query, album, cover_album, lar
         if (page_count and request.endpoint == 'catalog.album_page' and query.sort == 'page_order'
                 and not query.reverse and not request.args.get('view')
                 and not request.args.get('open_viewer') and not request.args.get('focus_thumbnail')
-                and not (query.q or query.tags or query.attribute or query.site_domain or query.folder
+                and not (query.q or query.tags or query.attribute or query.copy_status or query.site_domain or query.folder
                          or query.favorite or query.unviewed or query.added_from or query.added_to
                          or query.duration_min is not None or query.duration_max is not None
                          or query.archive != 'active' or query.item_type not in ('', 'image'))):
@@ -799,12 +803,12 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
     )
     show_context = bool(
         active_context or query.q or query.item_type or query.media or query.folder
-        or (query.target and not query.album_reading) or query.tags or query.attribute or query.site_domain
+        or (query.target and not query.album_reading) or query.tags or query.attribute or query.copy_status or query.site_domain
         or query.favorite or query.unviewed or query.duration_min is not None
         or query.duration_max is not None or query.added_from or query.added_to or query.archive == "archived"
     )
     applied_pairs = _navigator_query_pairs(query)
-    search_excluded = {"q", "return_to"}
+    search_excluded = {"q", "return_to", "copy_status"}
     if not video_browse:
         # The shared advanced panel submits these fields alongside the search box.
         search_excluded.update({"type", "tags", "tag_mode", "attribute", "attribute_scope", "country_mode",
@@ -825,6 +829,7 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
         title=f"{album['title'] if album else gallery_heading} · Flowinone",
         gallery_heading=gallery_heading,
         gallery_home=_gallery_home(query),
+        copy_status_labels=COPY_STATUS_LABELS,
         filter_chips=filter_chips,
         filter_count=len(filter_chips) + int(set(query.sources) != set(CATALOG_SOURCES)),
         source_summary=source_summary,

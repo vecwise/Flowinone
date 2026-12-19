@@ -15,11 +15,19 @@ from .media import MEDIA_LABELS
 from .channels import CHANNEL_LABELS, MEDIA_CHANNELS, MODE_CHANNELS
 from .site_domains import site_domain_filter
 
+COPY_STATUS_LABELS = {
+    '': '不限',
+    'missing_eagle': '尚未收錄至 Eagle',
+    'eagle': '已收錄至 Eagle',
+    'local_only': '僅下載至本機',
+    'none': '本機與 Eagle 皆未收錄',
+}
+
 CATALOG_SOURCES = ("local", "eagle", "bookmarks", "resources")
 # Membership inputs shared by saved searches and smart Collection filters.
 # Mode/channel/album reading are browse context; ordering and paging are separate.
 CATALOG_FILTER_KEYS = frozenset({
-    'q', 'tags', 'tag_mode', 'sources', 'scope', 'media', 'type', 'attribute', 'site_domain',
+    'q', 'tags', 'tag_mode', 'sources', 'scope', 'media', 'type', 'attribute', 'site_domain', 'copy_status',
     'attribute_scope', 'country_mode', 'favorite', 'unviewed', 'archive',
     'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder', 'bookmark_group', 'presentation',
 })
@@ -33,7 +41,7 @@ def _validate_filter_values(values):
     if 'sources' in values and (not isinstance(values['sources'], list) or not values['sources']
         or set(values['sources']) - set(CATALOG_SOURCES)):
         raise ValueError('至少選擇一個有效來源。')
-    for key, allowed in [('media', set(MEDIA_LABELS)), ('scope', {'', 'all', 'gallery', 'resources'}),
+    for key, allowed in [('copy_status', set(COPY_STATUS_LABELS)), ('media', set(MEDIA_LABELS)), ('scope', {'', 'all', 'gallery', 'resources'}),
                  ('archive', {'', 'active', 'archived'}), ('attribute_scope', {'', 'effective', 'members'}),
                  ('country_mode', {'', 'any', 'all'}), ('presentation', {'', 'works'})]:
         if values.get(key) and values[key] not in allowed:
@@ -80,6 +88,7 @@ class CatalogQuery:
     sources: tuple[str, ...] = CATALOG_SOURCES
     item_type: str = ""
     media: str = ""
+    copy_status: str = ""
     site_domain: str = ""
     bookmark_group: str = ""
     folder: str = ""
@@ -106,6 +115,7 @@ class CatalogQuery:
     def create(cls, *, strict_filters: bool = False, **values: Any) -> "CatalogQuery":
         if strict_filters:
             _validate_filter_values(values)
+        copy_status = str(values.get('copy_status') or '')
         mode = str(values.get('mode') or '')
         if mode:
             from .modes import normalize_mode
@@ -178,6 +188,7 @@ class CatalogQuery:
             sources=sources,
             item_type=str(values.get("item_type") or values.get("type") or "").strip().lower()[:40],
             media=media if media in MEDIA_LABELS else "",
+            copy_status=copy_status if copy_status in COPY_STATUS_LABELS else '',
             site_domain=site_domain_filter(str(values.get('site_domain') or '')),
             bookmark_group=str(values.get("bookmark_group") or "").strip()[:500],
             folder=str(values.get("folder") or "").strip()[:500],
@@ -210,7 +221,7 @@ class CatalogQuery:
     def has_filters(self) -> bool:
         """Whether membership has a real restriction, ignoring source order."""
         return bool(self.q or self.tags or self.bookmark_group or self.folder or self.target or self.media or self.item_type
-                    or self.attribute or self.site_domain or self.favorite or self.unviewed or self.archive == 'archived'
+                    or self.attribute or self.copy_status or self.site_domain or self.favorite or self.unviewed or self.archive == 'archived'
                     or self.duration_min is not None or self.duration_max is not None
                     or self.added_from or self.added_to or set(self.sources) != set(CATALOG_SOURCES)
                     or self.scope != 'all')
@@ -245,6 +256,7 @@ class CatalogQuery:
             "sources": list(self.sources),
             "type": self.item_type or None,
             **({"media": self.media} if self.media else {}),
+            **({'copy_status': self.copy_status} if self.copy_status else {}),
             **({'site_domain': self.site_domain} if self.site_domain else {}),
             **({"bookmark_group": self.bookmark_group} if self.bookmark_group else {}),
             "folder": self.folder or None,

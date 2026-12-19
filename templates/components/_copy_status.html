@@ -1,0 +1,7 @@
+        <div class="gallery-select-field">
+          <label for="navigator-copy-status">收錄狀態</label>
+          <select form="navigator-query" id="navigator-copy-status" name="copy_status" aria-describedby="copy-status-hint">
+            {% for value, label in copy_status_labels.items() %}<option value="{{ value }}"{% if query.copy_status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <small id="copy-status-hint">選擇狀態後只顯示書籤，依最近同步的索引判斷。</small>
+        </div>

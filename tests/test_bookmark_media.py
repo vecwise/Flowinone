@@ -16,6 +16,7 @@ from src.file_handler import item_db
 from src.flowinone.catalog.albums import album_source_key, sync_albums
 from src.flowinone.catalog.bookmark_archive import BookmarkArchiveService
 from src.flowinone.catalog.browse import CatalogService
+from src.flowinone.catalog.query import CatalogQuery
 from src.flowinone.catalog.classification import ClassificationService
 from src.flowinone.catalog.sync import CatalogSyncService
 from src.flowinone.resource_library.database import get_resource_database
@@ -119,6 +120,10 @@ def test_links_use_only_available_matching_media_and_support_old_local_metadata(
     ]
     ClassificationService(db).update(duplicate, {'browse_mode': ['NSFW']})
     assert [link['label'] for link in links('video')] == ['觀看已下載影片']
+    # Another mode's copy still counts for duplicate prevention, even without a visible badge.
+    pending = client.get('/api/catalog/items?mode=general&source=bookmarks&copy_status=missing_eagle')
+    assert pending.status_code == 200
+    assert [item['id'] for item in pending.json['items']] == [ids['missing']]
 
     BookmarkArchiveService(db).set_archived(ids['video'], True)
     archived = links('video', 'source=bookmarks&archive=archived')
@@ -693,3 +698,77 @@ def test_download_center_tracks_visible_receipts_once(downloads, downloader, qui
     with db.write_transaction() as conn:
         conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind='bookmarks'"))
     assert client.post('/api/catalog/downloads', json=data).json['items'] == []
+
+
+def test_copy_status_before_pagination(downloads):
+    app, db, ids, _ = downloads
+    with app.test_request_context('/navigator/'):
+        service = CatalogService(db)
+        for status, names in [('missing_eagle', {'video', 'missing'}), ('eagle', {'album'}),
+                              ('local_only', {'video'}), ('none', {'missing'}),
+                              ('', {'video', 'album', 'missing'})]:
+            query = CatalogQuery.create(copy_status=status, sources=['bookmarks'], limit=1, sort='title')
+            found = []
+            while True:
+                page = service.list(query, include_facets=False)
+                assert page['total_estimate'] == len(names)
+                found.extend(item['id'] for item in page['items'])
+                if not page['next_cursor']:
+                    break
+                query = CatalogQuery.create(**{**query.public_dict(), 'cursor': page['next_cursor']})
+            assert sorted(found) == sorted(ids[name] for name in names)
+
+
+def test_copy_status_saved_search_tracks_eagle_sync(downloads):
+    app, db, ids, _ = downloads
+    with app.test_request_context('/navigator/'):
+        service = CatalogService(db)
+        saved = service.save_search('待收錄', {'copy_status': 'missing_eagle'}, pinned=False)
+        query = CatalogQuery.create(**saved['query'])
+        assert query.copy_status == 'missing_eagle'
+        assert {row['id'] for row in service.list(query)['items']} == {ids['video'], ids['missing']}
+        with db.write_transaction() as conn:
+            CatalogSyncService(db)._upsert(conn, identity_key='eagle-clip', source_kind='eagle',
+                source_key='eagle-clip', item_type='video', title='Indexed clip',
+                original_url=VIDEO_URL, detail_uri='/EAGLE_video/eagle-clip/')
+            service.mark_browse_data_changed(db, connection=conn)
+        assert [row['id'] for row in service.list(query)['items']] == [ids['missing']]
+
+
+@pytest.mark.parametrize('width,ui', [(1280, 'workbench'), (1440, 'baseline')])
+def test_desktop_copy_status(downloads, width, ui):
+    from playwright.sync_api import expect, sync_playwright
+    app, _, ids, _ = downloads
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.set_default_timeout(4000)
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?source=bookmarks&ui={ui}')
+            for status, names in [('missing_eagle', {'video', 'missing'}), ('eagle', {'album'}),
+                                  ('', {'video', 'album', 'missing'})]:
+                if not page.locator('.navigator-advanced > summary:visible').count():
+                    page.locator('.catalog-result-options > summary').click()
+                page.locator('.navigator-advanced > summary:visible').click()
+                page.get_by_label('收錄狀態', exact=True).select_option(status)
+                with page.expect_navigation():
+                    page.get_by_role('button', name='套用篩選').click()
+                expect(page.locator('select[name=copy_status]')).to_have_value(status)
+                for name in ('video', 'album', 'missing'):
+                    expect(page.locator(f"#item-{ids[name]}")).to_have_count(int(name in names))
+
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel=video&source=bookmarks&ui={ui}')
+            page.locator('.catalog-result-options > summary').click()
+            page.get_by_label('收錄狀態', exact=True).select_option('local_only')
+            with page.expect_navigation():
+                page.get_by_role('button', name='套用篩選').click()
+            expect(page.locator(f"#item-{ids['video']}")).to_be_visible()
+            expect(page.locator('select[name=copy_status]')).to_have_value('local_only')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

@@ -4,6 +4,10 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 書籤收錄狀態
+
+[書籤測試](../tests/test_bookmark_media.py) 的 `test_desktop_copy_status` 在兩種桌面尺寸套用、切換、清除收錄狀態，並驗證影片頁的本機副本。`test_copy_status_before_pagination` 驗證五個選項的總數與逐頁結果，`test_copy_status_saved_search_tracks_eagle_sync` 驗證模擬 Eagle 索引更新後，已儲存的待收錄清單會排除新副本。實機可用保留原始網址的影片手動匯入 Eagle，同步後重新整理待收錄清單。CI 使用合成索引，未連線到真實 Eagle 庫。
+
 ## 下載進度與批次清單
 
 [書籤下載測試](../tests/test_bookmark_media.py) 的 `test_desktop_bookmark_download_queue` 在兩種桌面尺寸從三點選單加入批次，切到首頁移除單筆並預覽，返回搜尋頁確認剩餘數量。送出後從全站下載管理取消一筆、查歷史、重試並點擊面板外關閉。`test_download_center_tracks_visible_receipts_once` 驗證網址經正規化後可追蹤、跨模式和失效來源不可見，成功後只排一次索引同步。

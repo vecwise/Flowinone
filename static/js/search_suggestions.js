@@ -3,7 +3,7 @@
 
   const scopeFields = new Set([
     'mode', 'source', 'scope', 'channel', 'album_reading', 'target', 'presentation',
-    'folder', 'archive', 'media', 'type', 'site_domain', 'added_from', 'added_to', 'attribute_scope',
+    'folder', 'archive', 'media', 'type', 'site_domain', 'copy_status', 'added_from', 'added_to', 'attribute_scope',
   ]);
   const fieldNames = {tag: '標籤', country: '國家', person: '人物'};
 

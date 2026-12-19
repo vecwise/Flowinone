@@ -18,6 +18,7 @@
       </nav>
       {% endif %}
       <div class="navigator-advanced-grid">
+        {% include 'components/_copy_status.html' %}
         {% for field in classification_fields %}{% if field.key == 'country' %}
           {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form=filter_form %}{% include 'components/_country_filter.html' %}{% endwith %}
         {% else %}<div class="gallery-select-field"><label for="navigator-field-{{ field.key }}">{{ field.label }}</label><select form="{{ filter_form }}" id="navigator-field-{{ field.key }}" name="attribute"><option value="">不限</option>{% for value in field.choices %}<option value="{{ field.key }}={{ value }}" {% if field.key+'='+value in query.attribute %}selected{% endif %}>{{ value }}</option>{% endfor %}</select></div>{% endif %}{% endfor %}
