@@ -4,6 +4,12 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 下載進度與批次清單
+
+[書籤下載測試](../tests/test_bookmark_media.py) 的 `test_desktop_bookmark_download_queue` 在兩種桌面尺寸從三點選單加入批次，切到首頁移除單筆並預覽，返回搜尋頁確認剩餘數量。送出後從全站下載管理取消一筆、查歷史、重試並點擊面板外關閉。`test_download_center_tracks_visible_receipts_once` 驗證網址經正規化後可追蹤、跨模式和失效來源不可見，成功後只排一次索引同步。
+
+下載器專案的 downloads 工作流程用暫存資料庫、模擬 Eagle 和合成檔案驗證佇列升級、同站限制、閒置重試、隱藏歷史、重複圖片及兩種桌面尺寸。實機仍需在測試庫以不同網址匯入相同圖片，確認兩個資料夾共用項目，原網址和標籤保留，且 Flowinone 在同步後顯示已收錄。這需要真正的 Eagle 去重行為與索引服務，CI 不連線到使用者資料庫。
+
 ## Eagle 五星回填與手動移出最愛
 
 Linux core 的 [圖集測試](../tests/test_eagle_albums.py) 驗證既有五星圖片、影片回填，保留瀏覽次數，排除圖集及低星項目，並確認手動取消後降星、重新評五星與完整重掃都不會加回。[同步測試](../tests/test_eagle_catalog_sync.py) 涵蓋同步中斷後續傳與影片原站失效。Linux desktop 的 `test_five_star_image_removal_desktop` 在兩種桌面尺寸從最愛列表移除五星圖片，同步並重新載入後確認圖片不再出現。測試使用模擬 Eagle 來源。

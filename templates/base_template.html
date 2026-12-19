@@ -21,6 +21,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/catalog_surface.css') }}">
     {% block surface_style %}{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/download_center.css') }}">
 </head>
 {% set source_page = request.blueprint in ['chrome','eagle'] or request.endpoint in ['local.view_source_folders','local.view_both'] %}
 {% set viewing = video_watch_surface or album_single_page or detail is defined or request.endpoint in ['resource_library.resource_detail','resource_library.resource_versions'] %}
@@ -33,7 +34,10 @@
     </header>
     <p id="navigator-action-status" class="sr-only" role="status"></p>
     {% include 'components/_sidebar.html' %}
+    <script defer src="{{ url_for('static', filename='js/bookmark_downloads.js') }}"></script>
     {% block page_content %}{% endblock %}
+    <template id="download-preview">{% include 'components/_bookmark_downloads.html' %}</template>
+    {% include 'components/_download_center.html' %}
     <script src="{{ url_for('static', filename='js/favorites.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/album_thumbnails.js') }}" defer></script>
     <script src="{{ url_for('static', filename='js/dialog_dismiss.js') }}"></script>

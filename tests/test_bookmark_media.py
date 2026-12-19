@@ -359,11 +359,12 @@ def downloader(monkeypatch):
             assert method == 'GET'
             result = {'jobs': list(state.jobs.values())}
         elif path == 'jobs':
+            assert json['origin'] in {'flowinone', 'flowinone-batch'}
             dest = json['destination']
             target = state.library if dest == 'eagle' else '/test/local'
             assert json.get('expected_eagle_library' if dest == 'eagle' else 'local_root') == target
             job_id = f'{len(state.jobs) + 1:032x}'
-            state.jobs[job_id] = dict(id=job_id, status='queued', destination=dest,
+            state.jobs[job_id] = dict(id=job_id, origin=json['origin'], status='queued', destination=dest,
                                       destination_path=target, url=json['text'], source_key=json['text'])
             result = {'jobs': [state.jobs[job_id]]}
         else:
@@ -457,6 +458,22 @@ def test_desktop_bookmark_download_queue(downloads, downloader, width, ui):
                 card.hover()
                 card.locator('.gallery-card-more summary').click()
                 card.locator('[data-select-download]').click()
+            assert page.goto(f'http://127.0.0.1:{server.server_port}/?mode=general&ui={ui}').ok
+            page.get_by_role('button', name='下載管理', exact=True).click()
+            center = page.locator('[data-download-center]')
+            center.get_by_role('button', name='待送出').click()
+            playwright.expect(center.locator('li')).to_have_count(4)
+            center.locator('li').filter(has_text='alternate link').get_by_text('移除').click()
+            playwright.expect(center.locator('li')).to_have_count(3)
+            center.locator('[data-start]').click()
+            playwright.expect(page.locator('[data-download-dialog] li')).to_have_count(3)
+            page.keyboard.press('Escape')
+            assert page.goto(base).ok
+            playwright.expect(page.locator('[data-download-tray]')).to_contain_text('3')
+            card = page.locator(f"#item-{ids['alias']}")
+            card.hover()
+            card.locator('.gallery-card-more summary').click()
+            card.locator('[data-select-download]').click()
             page.locator('[data-download-tray]').click()
             panel.locator('select').select_option('local')
             playwright.expect(panel).to_contain_text('不支援此書籤')
@@ -465,8 +482,19 @@ def test_desktop_bookmark_download_queue(downloads, downloader, width, ui):
             panel.locator('[data-download-submit]').click()
             playwright.expect(panel.locator('li').filter(has_text='等待下載')).to_have_count(2)
             assert len(downloader.jobs) == 3
+            assert [j['origin'] for j in downloader.jobs.values()] == ['flowinone', 'flowinone-batch', 'flowinone-batch']
             assert panel.evaluate('(el) => el.scrollWidth <= el.clientWidth')
             panel.get_by_text('關閉', exact=True).click()
+            page.get_by_role('button', name='下載管理', exact=True).click()
+            playwright.expect(center.locator('li')).to_have_count(2)
+            center.locator('li').first.get_by_text('取消下載').click()
+            playwright.expect(center.locator('li')).to_have_count(1)
+            center.get_by_role('button', name='歷史').click()
+            playwright.expect(center).to_contain_text('下載完成')
+            center.get_by_text('重試').click()
+            playwright.expect(center.get_by_text('重試')).to_have_count(0)
+            page.mouse.click(50, 400)
+            playwright.expect(center).to_be_hidden()
             card = page.locator(f"#item-{ids['missing']}")
             card.hover()
             card.locator('.gallery-card-more summary').click()
@@ -639,3 +667,29 @@ def test_desktop_quick_eagle_and_badge(downloads, downloader, quick_library, wid
         server.shutdown()
         thread.join(timeout=3)
         server.server_close()
+
+
+def test_download_center_tracks_visible_receipts_once(downloads, downloader, quick_library, monkeypatch):
+    app, db, ids, _ = downloads
+    client = app.test_client()
+    calls = []
+    monkeypatch.setattr('src.flowinone.catalog.eagle_library.EagleLibraryService.queue_sync',
+                        lambda self, **kw: calls.append(kw))
+    receipt = client.post(f"/api/catalog/items/{ids['video']}/download",
+                          json=dict(action='quick', destination='eagle')).json
+    key = receipt['job_id']
+    job = downloader.jobs[key]
+    # A normalized URL must still resolve through the submitted bookmark.
+    job.update(url='https://example.test/canonical', status='succeeded', total=1, completed=1)
+    data = dict(view='watch', mode='music', job_ids=[key])
+    assert client.post('/api/catalog/downloads', json=data).json['items'] == []
+    assert not calls
+    data.update(mode='general')
+    for _ in range(2):
+        item, = client.post('/api/catalog/downloads', json=data).json['items']
+        assert item['proof'] == receipt['proof'] and item['status'] == 'succeeded'
+        assert 'url' not in item and 'destination_path' not in item
+    assert calls == [dict(after_write=True)]
+    with db.write_transaction() as conn:
+        conn.execute(text("UPDATE catalog_origins SET stale=1 WHERE source_kind='bookmarks'"))
+    assert client.post('/api/catalog/downloads', json=data).json['items'] == []

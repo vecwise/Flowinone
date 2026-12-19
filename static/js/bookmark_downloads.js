@@ -1,7 +1,9 @@
 (() => {
   'use strict';
-  const dialog = document.querySelector('[data-download-dialog]');
-  const tray = document.querySelector('[data-download-tray]');
+  const previewRoot = document.querySelector('[data-download-dialog]') ? document :
+    document.getElementById('download-preview').content;
+  const dialog = previewRoot.querySelector('[data-download-dialog]');
+  const tray = previewRoot.querySelector('[data-download-tray]');
   const destination = dialog.querySelector('select');
   const list = dialog.querySelector('ul');
   const submit = dialog.querySelector('[data-download-submit]');
@@ -18,12 +20,13 @@
   let generation = 0;
 
   function updateTray() {
+    persistPending();
     tray.hidden = !selected.size;
-    tray.textContent = '批次下載（' + selected.size + '）';
+    tray.textContent = '預覽批次下載（' + selected.size + '）';
     document.querySelectorAll('[data-select-download]').forEach(button => {
       const chosen = selected.has(button.dataset.selectDownload);
       button.setAttribute('aria-pressed', String(chosen));
-      button.querySelector('span').textContent = chosen ? '移出批次下載' : '加入批次下載';
+      button.querySelector('span').textContent = chosen ? '移出待送出清單' : '加入待送出清單';
     });
   }
 
@@ -40,7 +43,7 @@
   async function request(item, action) {
     const response = await fetch('/api/catalog/items/' + encodeURIComponent(item.id) + '/download', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({action, destination: item.dest, ...item.ticket}),
+      body: JSON.stringify({action, batch: batch && action === 'enqueue', destination: item.dest, ...item.ticket}),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '下載器未回應');
@@ -48,6 +51,7 @@
   }
 
   function track(item, data) {
+    watchJob(item, data);
     item.active = ['running', 'queued', 'cancel_requested'].includes(data.status);
     item.ticket = {proof: data.proof, job_id: data.job_id};
     try {
@@ -192,6 +196,7 @@
       return;
     }
     batch = multiple;
+    if (!dialog.isConnected) document.body.append(dialog);
     dialog.showModal();
     preview(entries);
   }
@@ -250,7 +255,7 @@
       updateTray();
     } else open([{id, title}], false);
   });
-  tray.onclick = () => open([...selected.values()], true);
+  tray.onclick = () => startBatch();
   destination.onchange = () => preview(items);
   refresh.onclick = () => preview(items, true);
   dialog.addEventListener('close', () => {
@@ -271,4 +276,203 @@
       controls();
     }
   };
+
+  const mode = document.body.dataset.browseMode;
+  const pendingKey = 'flow-download-selection:' + mode;
+  const watchKey = 'flow-download-active:' + mode;
+  const launch = document.querySelector('[data-download-launch]');
+  const center = document.getElementById('download-center').content.querySelector('dialog');
+  const rows = center.querySelector('ul');
+  const notice = center.querySelector('[role=status]');
+  const more = center.querySelector('[data-more]');
+  const footer = center.querySelector('footer');
+  let view = 'active';
+  let version = 0;
+  let timer;
+  let changing = false;
+
+  function read(key) {
+    try {
+      const ids = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : [];
+    }
+    catch { return []; }
+  }
+  function save(key, values) {
+    try { localStorage.setItem(key, JSON.stringify(values)); }
+    catch { /* Keep the current page usable even without persistent storage. */ }
+    badge();
+  }
+  function badge() {
+    const count = read(watchKey).length + selected.size;
+    const indicator = launch.querySelector('small');
+    indicator.textContent = count;
+    indicator.hidden = !count;
+  }
+  function watchJob(item, job) {
+    const ids = new Set(read(watchKey));
+    if (['running', 'queued', 'cancel_requested'].includes(job.status)) ids.add(job.job_id);
+    else ids.delete(job.job_id);
+    save(watchKey, [...ids]);
+  }
+
+  function persistPending() { save(pendingKey, [...selected.keys()]); }
+  async function reconcile() {
+    if (document.hidden) return;
+    const waiting = read(watchKey);
+    for (let start = 0; start < waiting.length; start += 100) {
+      const ids = waiting.slice(start, start + 100);
+      const data = await lookup('watch', 0, ids);
+      const active = new Set(data.items.filter(job =>
+        ['running', 'queued', 'cancel_requested'].includes(job.status)).map(job => job.job_id));
+      save(watchKey, read(watchKey).filter(id => !ids.includes(id) || active.has(id)));
+    }
+  }
+  async function lookup(scope, offset = 0, jobIds = []) {
+    const response = await fetch('/api/catalog/downloads', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({mode, view: scope, job_ids: jobIds, item_ids: scope === 'pending' ? [...selected.keys()] : [], offset}),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '讀取清單失敗');
+    return data;
+  }
+  async function resolvePending() {
+    if (!selected.size) return [];
+    const requested = new Set(selected.keys());
+    const data = await lookup('pending');
+    for (const item of data.items) {
+      requested.delete(item.id);
+      if (selected.has(item.id)) selected.set(item.id, item);
+    }
+    if (requested.size) {
+      for (const id of requested) selected.delete(id);
+      updateTray();
+    }
+    return data.items.filter(item => selected.has(item.id));
+  }
+  async function startBatch() {
+    try {
+      const entries = await resolvePending();
+      if (!entries.length) return;
+      center.close();
+      open(entries, true);
+    } catch (error) {
+      notice.textContent = error.message;
+      document.dispatchEvent(new CustomEvent('flowinone:notice', {detail: error.message}));
+    }
+  }
+  function restore() {
+    selected.clear();
+    for (const id of read(pendingKey)) selected.set(id, {id});
+    updateTray();
+  }
+  function element(parent, tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    parent.append(node);
+    return node;
+  }
+  function row(item) {
+    const li = element(rows, 'li', '');
+    const info = element(li, 'div', '');
+    element(info, 'strong', item.title);
+    if (view === 'pending') {
+      element(li, 'button', '移除').onclick = () => {
+        selected.delete(item.id);
+        updateTray();
+        load();
+      };
+      return;
+    }
+    const detail = [item.dest === 'eagle' ? 'Eagle' : '本機', labels[item.status] || item.status];
+    if (item.total > 0) detail.push((item.completed || 0) + '/' + item.total);
+    if (item.stage) detail.push(({waiting_import: '等待匯入', resolving: '解析來源', downloading: '下載媒體',
+      importing: '匯入 Eagle', verifying: '驗證內容', backoff: '等待重試', complete: '完成', failed: '需處理'})[item.stage] || item.stage);
+    element(info, 'small', detail.join(' · '));
+    if (item.message) element(info, 'small', item.message);
+    if (item.status === 'running') {
+      const bar = element(info, 'progress', '');
+      bar.setAttribute('aria-label', '進度');
+      if (item.total > 0) { bar.max = item.total; bar.value = item.completed || 0; }
+    }
+    if (['succeeded', 'cancel_requested'].includes(item.status)) return;
+    const cancel = view === 'active';
+    const control = element(li, 'button', cancel ? '取消下載' : '重試');
+    control.onclick = async () => {
+      if (changing) return;
+      changing = control.disabled = true;
+      clearTimeout(timer);
+      try {
+        item.ticket = {job_id: item.job_id, proof: item.proof};
+        const result = await request(item, cancel ? 'cancel' : 'retry');
+        track(item, result);
+        if (item.active) follow(item);
+        if (center.open) load();
+      } catch (error) { notice.textContent = error.message; }
+      finally { changing = control.disabled = false; }
+    };
+  }
+  async function load(offset = 0, quiet = false) {
+    const current = ++version;
+    clearTimeout(timer);
+    center.querySelectorAll('[data-view]').forEach(button =>
+      button.setAttribute('aria-pressed', String(button.dataset.view === view)));
+    if (!quiet && !offset) {
+      rows.replaceChildren();
+      footer.hidden = more.hidden = true;
+      notice.textContent = '讀取中…';
+    }
+    try {
+      const data = view === 'pending' ? {items: await resolvePending()} : await lookup(view, offset);
+      if (current !== version) return;
+      const focus = rows.contains(document.activeElement) ? document.activeElement.closest('li')?.dataset.job : null;
+      const scroll = rows.scrollTop;
+      if (!offset) rows.replaceChildren();
+      for (const item of data.items) {
+        row(item);
+        rows.lastChild.dataset.job = item.job_id || item.id;
+        if (focus && focus === item.job_id) rows.lastChild.querySelector('button')?.focus({preventScroll:true});
+      }
+      if (quiet) rows.scrollTop = scroll;
+      const count = rows.children.length;
+      footer.hidden = view !== 'pending' || !count;
+      more.hidden = !data.more;
+      more.onclick = () => load(data.more);
+      const hint = view === 'pending' ? '確認送出後才會開始下載' : data.paused ? '排程暫停中' : '';
+      notice.textContent = [(count ? count + ' 筆' : '目前沒有任務'), hint].filter(Boolean).join(' · ');
+      if (view === 'active' && !data.more && !offset) {
+        const ids = data.items.map(item => item.job_id);
+        save(watchKey, [...new Set([...read(watchKey), ...ids])]);
+      }
+    } catch (error) {
+      if (current === version) notice.textContent = error.message;
+    } finally {
+      if (current === version && !offset && view === 'active' && center.open) timer = setTimeout(() => load(0, true), 3500);
+    }
+  }
+  launch.onclick = () => {
+    if (!center.isConnected) document.body.append(center);
+    center.showModal();
+    view = 'active';
+    load();
+  };
+  center.querySelector('[data-close]').onclick = () => center.close();
+  center.addEventListener('close', () => { version++; clearTimeout(timer); });
+  center.querySelectorAll('[data-view]').forEach(button => {
+    button.onclick = () => { view = button.dataset.view; load(); };
+  });
+  center.querySelector('[data-clear]').onclick = () => { selected.clear(); updateTray(); load(); };
+  center.querySelector('[data-start]').onclick = startBatch;
+  window.addEventListener('storage', event => {
+    if (event.key === pendingKey) {
+      restore();
+      if (center.open && view === 'pending') load();
+    } else if (event.key === watchKey) badge();
+  });
+  restore();
+  const check = () => reconcile().catch(() => { /* Retry after the downloader reconnects. */ });
+  check();
+  setInterval(check, 12000);
+  document.addEventListener('visibilitychange', check);
 })();

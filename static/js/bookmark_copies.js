@@ -15,7 +15,7 @@
     if (quick && !quick.dataset.pending) {
       quick.disabled = Boolean(eagle || (states.eagle &&
         ['running', 'queued', 'cancel_requested', 'succeeded', 'unknown'].includes(states.eagle.status)));
-      quick.querySelector('span').textContent = eagle ? 'Eagle 已收錄' : quick.disabled ? states.eagle.label : '下載至 Eagle';
+      quick.querySelector('span').textContent = eagle ? 'Eagle 已收錄' : quick.disabled ? states.eagle.label : '立即下載至 Eagle';
     }
     badge.removeAttribute('href');
     badge.removeAttribute('role');

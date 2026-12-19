@@ -43,6 +43,9 @@
     {% if not video_watch_surface and not album_grid_first and not album_single_page %}{% include 'components/_search_syntax.html' %}{% endif %}
   </form>
   {% endif %}
+  <button type="button" class="shell-icon download-launch" data-download-launch aria-label="下載管理" aria-haspopup="dialog" title="下載管理">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><small hidden></small>
+  </button>
   <a class="app-settings shell-icon" href="{{ url_for('local.content_library') }}" aria-label="設定與管理" title="設定與管理"{% if managing %} aria-current="page"{% endif %}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 3.3a1.75 1.75 0 0 1 3.4 0 2.6 2.6 0 0 0 3.87 1.6 1.75 1.75 0 0 1 2.41 2.41 2.6 2.6 0 0 0 1.6 3.87 1.75 1.75 0 0 1 0 3.4 2.6 2.6 0 0 0-1.6 3.87 1.75 1.75 0 0 1-2.41 2.41 2.6 2.6 0 0 0-3.87 1.6 1.75 1.75 0 0 1-3.4 0 2.6 2.6 0 0 0-3.87-1.6 1.75 1.75 0 0 1-2.41-2.41 2.6 2.6 0 0 0-1.6-3.87 1.75 1.75 0 0 1 0-3.4 2.6 2.6 0 0 0 1.6-3.87 1.75 1.75 0 0 1 2.41-2.41 2.6 2.6 0 0 0 3.87-1.6Z" transform="translate(1.2 .4) scale(.9)"/><circle cx="12" cy="12" r="3.4"/></svg>
   </a>

@@ -1,0 +1,13 @@
+<template id="download-center">
+  <dialog data-download-center aria-label="下載管理">
+    <header><h2>下載管理</h2><button class="shell-icon" aria-label="關閉" data-close>×</button></header>
+    <p>目前模式中的書籤 · <a href="http://127.0.0.1:8765/#active" target="_blank" rel="noopener noreferrer">開啟完整下載器 ↗</a></p>
+    <nav aria-label="任務篩選">
+      <button data-view="active">進行中</button><button data-view="pending">待送出</button><button data-view="history">歷史</button>
+    </nav>
+    <p role="status"></p>
+    <ul></ul>
+    <footer hidden><button data-clear>清空清單</button><button data-start>預覽並送出</button></footer>
+    <button data-more hidden>載入更多</button>
+  </dialog>
+</template>

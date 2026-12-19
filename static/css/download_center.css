@@ -1,0 +1,23 @@
+.app-nav .download-launch { order: 3; position: relative; }
+.download-launch small { position:absolute; top:-3px; right:-4px; min-width:17px; padding:1px 3px; border-radius:12px; color:white; background:#176c65; font:600 11px/16px system-ui; }
+[data-download-center] {
+  margin:0 0 0 auto; padding:24px; width:460px; height:100dvh; max-height:none; box-sizing:border-box;
+  border:0; background:var(--fo-bg); color:var(--fo-text); box-shadow:-8px 0 40px #0002;
+}
+[data-download-center]::backdrop { background:#10151e66; }
+[data-download-center][open] { display:flex; flex-direction:column; }
+[data-download-center] :is(header, nav, li, footer:not([hidden])) { display:flex; align-items:center; gap:10px; justify-content:space-between; }
+[data-download-center] h2 { margin:0; font-size:22px; }
+[data-download-center] :is(p,small) { font-size:13px; line-height:1.6; color:var(--fo-subtext,inherit); }
+[data-download-center] a { color:inherit; text-decoration:underline; text-underline-offset:3px; }
+[data-download-center] nav { margin-top:8px; padding:4px; border-radius:12px; background:var(--fo-muted); gap:4px; }
+[data-download-center] button { padding:8px 12px; background:transparent; border:1px solid var(--fo-border); border-radius:9px; color:inherit; font:inherit; font-size:14px; cursor:pointer; flex:none; }
+[data-download-center] nav button { flex:1; border:none; }
+[data-download-center] button:hover { background:var(--fo-muted); }
+[data-download-center] button:is([aria-pressed=true],[data-start]) { background:#176c65; color:white; }
+[data-download-center] [data-close] { font-size:22px; line-height:18px; border:none; }
+[data-download-center] ul { margin:0 0 12px; padding:0; overflow-y:auto; flex:1; }
+[data-download-center] li { border-top:1px solid var(--fo-border); padding:16px 2px; font-size:15px; }
+[data-download-center] li div { flex:1; min-width:0; overflow-wrap:anywhere; }
+[data-download-center] small { display:block; margin-top:5px; }
+[data-download-center] progress { display:block; width:100%; height:6px; accent-color:#176c65; margin-top:10px; }

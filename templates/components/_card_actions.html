@@ -37,10 +37,10 @@
   {% endif %}
   {% if item.catalog_item and item.has_bookmark_origin and not item.download_reserved %}
   {% if item.media_category in ['album', 'video'] %}
-  <button type="button" data-quick-eagle="{{ item.id }}">{{ icon("M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5") }}<span>下載至 Eagle</span></button>
+  <button type="button" data-quick-eagle="{{ item.id }}">{{ icon("M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5") }}<span>立即下載至 Eagle</span></button>
   {% endif %}
   <button type="button" data-download-bookmark="{{ item.id }}" aria-haspopup="dialog">{{ icon("M3 7h4m4 0h10M3 17h10m4 0h4M7 4v6h4V4ZM13 14v6h4v-6Z") }}進階下載…</button>
-  <button type="button" data-select-download="{{ item.id }}" aria-pressed="false">{{ icon("M3 5h12M3 11h8M3 17h8M18 10v10m-5-5h10") }}<span>加入批次下載</span></button>
+  <button type="button" data-select-download="{{ item.id }}" aria-pressed="false">{{ icon("M3 5h12M3 11h8M3 17h8M18 10v10m-5-5h10") }}<span>加入待送出清單</span></button>
   {% endif %}
   {% if item.catalog_item and item.has_bookmark_origin %}<button type="button" data-bookmark-archive="{{ item.id }}" data-bookmark-archived="{{ 1 if item.bookmark_archived else 0 }}">{{ icon('M3 4h18v4H3ZM5 8v12h14V8M10 12h4') }}{{ '還原書籤來源' if item.bookmark_archived else '封存書籤來源' }}</button>{% endif %}
   {% if 'resources' in item.sources and item.resource_detail_uri and item.launch_uri != item.resource_detail_uri %}<a href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}

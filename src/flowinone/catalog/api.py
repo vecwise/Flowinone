@@ -681,3 +681,13 @@ def api_bookmark_media():
     from .bookmark_media import media_links_by_bookmark
     data = parse_json(BookmarkLookup)
     return {'links': media_links_by_bookmark(CatalogService(_database()), data.item_ids, data.mode)}
+
+
+@bp.post('/api/catalog/downloads')
+def api_downloads():
+    from .bookmark_downloads import DownloadError, DownloadList, download_list
+    data = parse_json(DownloadList)
+    try:
+        return download_list(_database(), data)
+    except DownloadError as exc:
+        return api_error(str(exc), 409)

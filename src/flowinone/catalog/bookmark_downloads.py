@@ -26,6 +26,7 @@ class BookmarkLookup(ApiInput):
 class DownloadAction(ApiInput):
     action: Literal['quick', 'preview', 'enqueue', 'status', 'cancel', 'retry']
     destination: Literal['eagle', 'local']
+    batch: bool = False
     proof: str = Field(default='', max_length=64)
     job_id: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')
 
@@ -184,6 +185,7 @@ def download(database, item_id, data):
                 _check(data.proof, proof)
             if job is None:
                 body['expected_eagle_library' if dest == 'eagle' else 'local_root'] = target
+                body['origin'] = 'flowinone-batch' if data.batch else 'flowinone'
                 jobs = _call(session, 'jobs', body, write=True).get('jobs')
                 if not isinstance(jobs, list) or len(jobs) != 1 or not isinstance(jobs[0], dict):
                     raise DownloadError('無法確認排程，請查看下載器。')
@@ -210,6 +212,125 @@ def download(database, item_id, data):
         job_id = job.get('id')
         if not isinstance(job_id, str) or not re.fullmatch('[0-9a-f]{32}', job_id) or not job.get('status'):
             raise DownloadError('無法確認任務，請查看下載器。')
+        if data.action in {'quick', 'enqueue'}:
+            _remember(database, job_id, item_id, url, quick)
+        if job['status'] == 'succeeded' and dest == 'eagle':
+            sync_completed(database, [job])
         return dict(job_id=job_id, proof=_proof('quick-job' if quick else 'job', item_id, url, dest, job_id),
                     status=job['status'], message=job.get('error') or job.get('message'),
                     completed=job.get('completed'), total=job.get('total'), target=job.get('destination_path'))
+
+
+class DownloadList(ApiInput):
+    mode: Literal['music', 'general', 'nsfw']
+    view: Literal['pending', 'active', 'history', 'watch']
+    job_ids: list[str] = Field(default_factory=list, max_length=100)
+    item_ids: list[str] = Field(default_factory=list, max_length=2000)
+    offset: int = Field(default=0, ge=0)
+
+
+def _remember(database, job_id, item_id, url, quick):
+    from src.flowinone.identifiers import utc_now_text
+    # Canonicalization can change the submitted URL. Bind to the original
+    # bookmark without storing either the URL or a reusable capability.
+    with database.write_transaction() as conn:
+        conn.execute(text("""
+            INSERT OR IGNORE INTO runtime_state(component,heartbeat_at,metadata_json)
+            VALUES(:key,:now,:data)
+        """), dict(key='download.' + job_id, now=utc_now_text(), data=json.dumps(
+            dict(item=item_id, digest=sha256(url.encode()).hexdigest(), quick=quick))))
+
+
+def _receipts(database, jobs):
+    with database.engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT component,metadata_json FROM runtime_state
+            WHERE component IN (SELECT 'download.' || value FROM json_each(:ids))
+        """), dict(ids=json.dumps([job['id'] for job in jobs])))
+        return {key.split('.', 1)[1]: json.loads(raw) for key, raw in rows}
+
+
+def sync_completed(database, jobs):
+    from .eagle_library import EagleLibraryService
+    library = EagleLibraryService(database)
+    primary = library.primary()
+    if not primary or not primary.get('path'):
+        return
+    receipts = _receipts(database, jobs)
+    keys = ['download.' + job['id'] for job in jobs
+            if job['id'] in receipts and not receipts[job['id']].get('synced')
+            and job.get('destination_path') == primary['path']]
+    if keys:
+        library.queue_sync(after_write=True)
+        with database.write_transaction() as conn:
+            conn.execute(text("""
+                UPDATE runtime_state SET metadata_json=json_set(metadata_json,'$.synced',1)
+                WHERE component IN (SELECT value FROM json_each(:keys))
+            """), dict(keys=json.dumps(keys)))
+
+
+def download_list(database, data):
+    from .browse import CatalogService
+    from .query import CatalogQuery
+    pending = data.view == 'pending'
+    jobs, more, paused = [], None, False
+    if not pending:
+        with requests.Session() as session:
+            session.trust_env = False
+            query = dict(view=data.view, limit=100, offset=data.offset)
+            if data.view == 'watch':
+                if not data.job_ids or any(not re.fullmatch('[a-f0-9]{32}', key) for key in data.job_ids):
+                    raise DownloadError('下載任務編號無效。')
+                query.update(view='all', ids=','.join(data.job_ids))
+            result = _call(session, 'jobs?' + urlencode(query))
+        jobs = result.get('jobs')
+        if not isinstance(jobs, list) or not all(isinstance(job, dict) for job in jobs):
+            raise DownloadError('無法核對下載紀錄。')
+        paused = bool(result.get('scheduler', {}).get('paused'))
+        if jobs and data.offset + len(jobs) < result.get('matching_count', 0):
+            more = data.offset + len(jobs)
+        # Older services ignore view. Apply it here as well.
+        active = {'running', 'queued', 'cancel_requested'}
+        if data.view == 'watch':
+            jobs = [job for job in jobs if job.get('id') in data.job_ids]
+        else:
+            jobs = [job for job in jobs if (job.get('status') in active) == (data.view == 'active')]
+        jobs = [job for job in jobs if isinstance(job.get('id'), str)
+                and re.fullmatch('[0-9a-f]{32}', job['id']) and not job.get('archived')
+                and job.get('destination') in {'local', 'eagle'}]
+        if not jobs:
+            return dict(items=[], more=more, paused=paused)
+    receipts = {} if pending else _receipts(database, jobs)
+    ids = data.item_ids if pending else [r['item'] for r in receipts.values()]
+    urls = [job.get('url') for job in jobs if job['id'] not in receipts]
+    with database.engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT i.id,i.title,COALESCE(NULLIF(o.original_url,''),o.detail_uri) AS url
+            FROM catalog_items i JOIN catalog_origins o ON o.catalog_item_id=i.id
+            WHERE i.is_deleted=0 AND o.stale=0 AND o.source_kind='bookmarks'
+            AND (i.id IN (SELECT value FROM json_each(:ids))
+                 OR COALESCE(NULLIF(o.original_url,''),o.detail_uri) IN (SELECT value FROM json_each(:urls)))
+        """), dict(ids=json.dumps(ids), urls=json.dumps(urls))).all()
+    scope = CatalogQuery.create(mode=data.mode, sources=('bookmarks',))
+    visible = CatalogService(database).matching_ids(scope, [row.id for row in rows])
+    by_id = {row.id: row for row in rows if row.id in visible}
+    if pending:
+        return dict(items=[dict(id=i, title=by_id[i].title) for i in ids if i in by_id])
+    by_url = {row.url: row for row in by_id.values()}
+    items, completed = [], []
+    for job in jobs:
+        key, dest = job['id'], job['destination']
+        receipt = receipts.get(key)
+        row = by_id.get(receipt['item']) if receipt else by_url.get(job.get('url'))
+        if not row or (receipt and sha256(row.url.encode()).hexdigest() != receipt['digest']):
+            continue
+        quick = receipt['quick'] if receipt else dest == 'eagle'
+        items.append(dict(id=row.id, title=row.title, dest=dest, job_id=key,
+                          proof=_proof('quick-job' if quick else 'job', row.id, row.url, dest, key),
+                          status=job['status'], completed=job.get('completed'), total=job.get('total'),
+                          stage=job.get('stage'), message=job.get('error') or job.get('message')))
+        if dest == 'eagle' and job['status'] == 'succeeded':
+            completed.append(job)
+    if completed:
+        sync_completed(database, completed)
+    return dict(items=items, more=more, paused=paused)
