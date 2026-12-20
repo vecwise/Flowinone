@@ -1,0 +1,38 @@
+{% extends 'base_template.html' %}
+{% import 'components/_directory_macros.html' as ui with context %}
+{% block surface_style %}<link rel="stylesheet" href="{{ url_for('static',filename='css/directory.css') }}">{% endblock %}
+{% block page_content %}
+<main id="main-content" class="container directory">
+  <nav class="directory-bar" aria-label="集合目錄">
+    {% for key,name in kinds.items() %}<a href="{{ link('directory_page',kind=key) }}" {% if key==kind %}aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+  </nav>
+  <div class="directory-bar">
+    <h1>{{ kinds[kind] }} <small>{{ total }}</small></h1>
+    <form class="directory-bar" role="search">
+      <input type="hidden" name="mode" value="{{ browse_mode }}">
+      {% for s in browse_explicit_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
+      <input type="search" name="q" placeholder="搜尋{{ kinds[kind] }}" aria-label="搜尋{{ kinds[kind] }}" value="{{ term }}">
+      {% if kind != "favorites" %}<label><input type="checkbox" name="favorite" value="1" {% if request.args.get('favorite') %}checked{% endif %}> 只看收藏</label>{% endif %}
+      <select name="order" aria-label="排序">{% for key,name in [('count','作品最多'),('recent','最近加入作品'),('name','名稱 A–Z')] %}<option value="{{ key }}" {% if key==order %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+      <button class="action-button">搜尋</button>
+    </form>
+  </div>
+  {% if kind=='manual' %}
+  <form class="directory-bar" method="post" action="{{ link('manual_new') }}">{{ ui.fields() }}<button class="action-button primary">建立手動集合</button></form>
+  {% elif kind=='smart' %}<a class="action-button" href="{{ link('collection_editor') }}">建立智慧集合</a>{% endif %}
+  <section class="directory-grid" aria-label="{{ kinds[kind] }}清單">
+    {% for row in cards %}
+    <article>
+      <a href="{{ link('collection_entry',collection_key=row.key,presentation='works' if row.kind=='smart' else none) }}">
+        {{ ui.cover(row) }}<strong>{{ row.label }}</strong><small>{{ row.count }} 作品</small>
+      </a>
+      {{ ui.favorite(row) }}
+    </article>
+    {% else %}<p>目前範圍沒有符合的{{ kinds[kind] }}。</p>{% endfor %}
+  </section>
+  {% if pages>1 %}<nav class="directory-bar" aria-label="目錄分頁">
+    {% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('directory_page',kind=kind,page=n,q=term,order=order,favorite=request.args.get('favorite')) }}">{{ label }}</a>{% endif %}{% endfor %}
+    <span>{{ page }} / {{ pages }}</span>
+  </nav>{% endif %}
+</main>
+{% endblock %}

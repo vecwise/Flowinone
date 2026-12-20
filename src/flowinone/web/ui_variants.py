@@ -16,6 +16,7 @@ UI_ENDPOINTS = frozenset({
     "chrome.view_chrome_root", "chrome.view_chrome_folder", "chrome.view_chrome_youtube",
     "catalog.navigator_page", "catalog.navigator_saved_view", "catalog.duplicate_review_page",
     "catalog.collection_home", "catalog.collection_entry", "catalog.collection_directory",
+    "catalog.directory_page", "catalog.directory_edit",
     "catalog.home_collection_settings", "catalog.home_collection_options",
     "catalog.reading_resume", "catalog.album_page", "catalog.video_watch",
     "catalog.classification_settings",

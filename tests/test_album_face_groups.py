@@ -1,5 +1,6 @@
 """Exercise independent photo evidence and offline Catalog publication."""
 
+from dataclasses import replace
 from math import cos, radians, sin
 
 import pytest
@@ -45,7 +46,8 @@ def test_refresh_publishes_all_outcomes_and_discards_checkpoint(tmp_path, monkey
 
     def collect(*args, checkpoint, **kwargs):
         checkpoint.write_text('checkpoint')
-        return {'a': make_profile(0, 'abc'), 'b': make_profile(0, 'def'),
+        return {'a': replace(make_profile(0, 'abc'), portrait=('photo', 80., 35., 25., 3.)),
+                'b': make_profile(0, 'def'),
                 'none': Profile(3, 0, 0, 1, 'no_face', (), ())}
 
     monkeypatch.setattr('src.flowinone.catalog.album_face_groups.collect', collect)
@@ -53,6 +55,7 @@ def test_refresh_publishes_all_outcomes_and_discards_checkpoint(tmp_path, monkey
     assert result == {'albums': 3, 'groups': 1, 'photos': 9, 'errors': 1,
                       'status': {'grouped': 2, 'no_face': 1}}
     with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT * FROM album_face_crops').all() == [('a','photo',80.,35.,25.,3.)]
         rows = conn.execute(text('SELECT album_id,status,group_id FROM catalog_album_face_profiles ORDER BY album_id')).all()
     assert rows[0].group_id and rows[0].group_id == rows[1].group_id
     assert rows[2] == ('none', 'no_face', None)
@@ -70,7 +73,7 @@ def test_shared_engine_and_catalog_profile_choose_independent_photos(tmp_path):
 
     class SyntheticModel:
         def analyze(self, ident, data):
-            return [Face(ident, 80, np.array([1., 0.]))]
+            return [Face(ident, 80, np.array([1., 0.]), (35., 25., 3.))]
 
     photos = []
     for ident in 'ABCDEFG':
@@ -80,5 +83,7 @@ def test_shared_engine_and_catalog_profile_choose_independent_photos(tmp_path):
         photos.append((ident, 'jpg', 0))
     profile = album_face_scan._profile(tmp_path, photos, SyntheticModel())
     assert profile.status == 'ready'
+    assert profile.portrait[1:] == (80., 35., 25., 3.)
+    assert album_face_scan._load_profile(album_face_scan._save_profile(profile)).portrait == profile.portrait
     assert profile.usable == profile.dominant == 6
     assert len({digest for digest, _ in profile.representatives}) == 5

@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/current_context.css') }}">
 {% endblock %}
 {% block surface_style %}
+{% if collection %}<link rel="stylesheet" href="{{ url_for("static",filename="css/directory.css") }}">{% endif %}
 {% if mixed_browse %}<link rel="stylesheet" href="{{ url_for('static', filename='css/quick_add.css') }}">{% endif %}
 {% if eagle_management %}<link rel="stylesheet" href="{{ url_for('static', filename='css/eagle_management.css') }}">{% endif %}
 {% if query and query.channel == "video" %}<link rel="stylesheet" href="{{ url_for('static', filename='css/video_browse.css') }}">{% endif %}
@@ -23,14 +24,17 @@
   {% if not (video_browse or masonry_browse) or browse.error %}<div class="browse-controls">
   {% if collection %}
     <div class="collection-intro" data-collection-context>
+      {% if collection.directory %}{% include "components/_directory_profile.html" %}{% else %}
       <nav class="collection-breadcrumbs" aria-label="主題階層"><a href="{{ url_for('catalog.collection_home', mode=browse_mode, source=browse_explicit_sources) }}" data-collection-home-return>首頁</a><span aria-hidden="true">/</span><a href="{{ url_for('catalog.collection_home', mode=browse_mode, source=browse_explicit_sources) }}">{{ browse_mode_label }}</a></nav>
       <div class="collection-title-row">
         <h1 id="collection-heading">{{ collection.label }}</h1>
+        {% if collection.favorite_card %}{% import 'components/_directory_macros.html' as directory_ui with context %}{{ directory_ui.favorite(collection.favorite_card,true) }}{% endif %}
         <details class="collection-rules compact-menu"><summary>收錄規則</summary><div class="compact-menu-panel"><p>{% if collection.target.startswith('collection:auto-') %}依目前收藏資料提出的主題：{{ collection.description }}。{% if collection.rules.tags %}標籤：{{ collection.rules.tags|join('、') }}。{% endif %}{% if collection.rules.filters.attribute %}分類：{{ collection.rules.filters.attribute|join('、') }}。{% endif %}{% if collection.rules.relative_days %}最近 {{ collection.rules.relative_days }} 天加入。{% endif %}模式與目前來源共同限制範圍。{% elif collection.target.startswith('collection:topic-') %}標籤與作品標題須同時支持這個題材。{% elif collection.target.startswith('collection:series-') %}這個系列收錄手動確認的作品。 <a href="{{ url_for('catalog.series_preview') }}">核對系列候選</a>。{% elif collection.rules %}這是智慧集合，依保存的關鍵字、標籤、資料夾與搜尋篩選自動更新。模式與目前來源仍會限制範圍。 <a href="{{ url_for('catalog.collection_editor', key=collection.target.partition(':')[2]) }}">查看與編輯集合條件</a>{% elif collection.terms %}依標題、說明、標籤及所選來源的資料夾路徑，納入包含「{{ collection.terms|join('、') }}」的資源；不只搜尋 CV 單字。新符合的資源會自動加入。{% else %}收錄所選來源中，歸屬 {{ browse_mode_label }} 模式的全部項目。{% endif %} <a href="{{ url_for('catalog.mode_settings') }}">查看與調整模式規則</a></p></div></details>
         {% if collection.target.startswith('collection:topic-') %}<a class="action-button" href="{{ url_for('catalog.topic_collection_members', key=collection.target.partition(':')[2]) }}">整理作品</a>{% endif %}
       </div>
+      {% endif %}
       {% if collection.description %}<p>{{ collection.description }}</p>{% endif %}
-      {% if collection_type_links %}<nav class="collection-type-tabs" aria-label="集合內容類型">{% for link in collection_type_links %}<a href="{{ link.url }}" {% if query.media == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}<span>圖集按本計算，書內頁面不重複列出</span></nav>{% endif %}
+      {% if collection_type_links %}<nav class="collection-type-tabs" aria-label="集合內容類型">{% for link in collection_type_links %}<a href="{{ link.url }}" {% if query.media == link.key %}aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}{% if not collection.target.startswith("collection:dir-manual-") %}<span>圖集按本計算，書內頁面不重複列出</span>{% endif %}</nav>{% endif %}
     </div>
   {% endif %}
   {% if browse.error %}

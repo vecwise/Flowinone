@@ -115,6 +115,7 @@ class SmartCollectionService:
         from .browse import CatalogService
         self.get(key)
         with self.database.write_transaction() as conn:
+            conn.execute(text('DELETE FROM directory_preferences WHERE target=:id'), {'id': key})
             conn.execute(text('DELETE FROM smart_collections WHERE id=:id'), {'id': key})
         CatalogService.mark_browse_data_changed(self.database)
 

@@ -20,6 +20,11 @@
     </div>
   </section>
   <script defer src="{{ url_for('static', filename='js/eagle_startup.js') }}"></script>
+  <nav class="home-types" aria-label="作品目錄">
+    {% for kind_key,kind_name in [("people","人物目錄"),("studios","Studio"),("series","系列"),("topics","主題"),("countries","國家／地區"),("manual","手動集合"),("smart","智慧集合"),("favorites","已收藏集合")] %}
+    <a href="{{ url_for('catalog.directory_page',kind=kind_key,mode=mode,source=browse_explicit_sources) }}">{{ kind_name }}</a>
+    {% endfor %}
+  </nav>
   <nav class="home-types" aria-label="集合類型">{% for key, label in type_options %}<a href="{{ home_url(kind=key or None,page=None,batch=None) }}" {% if kind == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}<a class="home-directory-link" href="{{ url_for('catalog.collection_directory',mode=mode,source=browse_explicit_sources) }}">全部集合</a></nav>
   {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
   {% if 'eagle' in browse_selected_sources and not eagle_available %}<p class="resource-alert" role="status" data-eagle-unavailable>Eagle 目前不可用或不是已固定的主要庫，暫時只顯示其他所選來源。<a href="{{ url_for('local.source_management') }}">檢查來源與同步</a></p>{% endif %}

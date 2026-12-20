@@ -408,7 +408,7 @@ class CatalogService(BrowseHistoryMixin):
         from .channels import MEDIA_CHANNELS
         mixed_eagle = (browse_results and eagle_allowed and 'eagle' in query.sources
                        and not (query.media or query.item_type or query.channel in MEDIA_CHANNELS)
-                       and not query.target.startswith('eagle_folder:'))
+                       and not query.target.startswith(('eagle_folder:', 'collection:dir-manual-')))
         if not query.album_reading and (query.presentation == 'works' or mixed_eagle):
             return replace(query, presentation='', channel='', media='', item_type='album', cursor='')
         return None
@@ -646,7 +646,12 @@ class CatalogService(BrowseHistoryMixin):
 
         if query.sort == "page_order":
             sort_expression, direction = "flowinone_natural_key(i.title)", "ASC"
-        elif query.sort == 'series_order' and query.target.startswith('collection:series-'):
+        elif query.sort == 'manual_order' and query.target.startswith('collection:dir-manual-'):
+            params['manual_id'] = query.target.split('-', 3)[-1]
+            sort_expression, direction = (
+                '(SELECT position FROM manual_collection_items WHERE collection_id=:manual_id AND item_id=i.id)', 'ASC',
+            )
+        elif query.sort == 'series_order' and query.target.startswith(('collection:series-', 'collection:dir-series-')):
             sort_expression, direction = (
                 '(SELECT season*10000+episode FROM catalog_series_members WHERE catalog_item_id=i.id)', 'ASC',
             )

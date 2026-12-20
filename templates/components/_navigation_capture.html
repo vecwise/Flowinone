@@ -5,7 +5,7 @@
   <input type="hidden" name="group" value="{{ query.bookmark_group or query.folder }}">
   <input type="hidden" name="mode" value="{{ query.mode }}">
   <input type="hidden" name="media" value="{{ query.media }}">
-  <input type="hidden" name="sort" value="{{ query.sort if query.sort not in ('relevance','newest','page_order','series_order') else 'recently_added' }}">
+  <input type="hidden" name="sort" value="{{ query.sort if query.sort not in ('relevance','newest','page_order','series_order','manual_order') else 'recently_added' }}">
   <input type="hidden" name="view" value="{{ view }}">
   <input type="hidden" name="columns" value="{{ request.args.get('columns','auto') }}">
   {% for source in query.sources %}<input type="hidden" name="source" value="{{ source }}">{% endfor %}

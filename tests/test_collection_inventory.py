@@ -157,9 +157,9 @@ def test_inventory_desktop_detail_preserves_position(inventory_library, width, u
             url = page.url
             trigger.click()
             page.locator('.inventory-detail-dialog .inventory-origin').first.wait_for()
-            assert page.locator('dialog').evaluate('(node) => node.open')
+            assert page.locator('dialog[data-inventory-dialog]').evaluate('(node) => node.open')
             page.keyboard.press('Escape')
-            assert not page.locator('dialog').evaluate('(node) => node.open')
+            assert not page.locator('dialog[data-inventory-dialog]').evaluate('(node) => node.open')
             assert page.url == url and page.evaluate('window.scrollY') == position
             assert trigger.evaluate('(node) => node === document.activeElement')
             trigger.press('Enter')

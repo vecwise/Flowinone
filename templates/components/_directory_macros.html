@@ -1,0 +1,19 @@
+{% macro cover(row) %}
+<span class="directory-cover{% if row.kind == 'people' %} portrait{% endif %}">
+  {% if row.cover %}<img src="{{ row.cover }}" alt="" loading="lazy" style="--x:{{ row.frame[0] }}%;--y:{{ row.frame[1] }}%;--zoom:{{ row.frame[2] }}">
+  {% else %}{{ row.label[:1] }}{% endif %}
+</span>
+{% endmacro %}
+{% macro favorite(row, detail=false) %}
+<form method="post" action="{{ url_for('catalog.directory_favorite',key=row.key,mode=browse_mode,source=browse_explicit_sources,q=request.args.get('q'),order=request.args.get('order'),favorite=request.args.get('favorite'),page=request.args.get('page')) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if detail %}<input type="hidden" name="detail" value="1"><input type="hidden" name="original" value="{{ collection.target.partition(':')[2] }}">
+  {% else %}<input type="hidden" name="directory" value="{{ kind }}">{% endif %}
+  <button class="directory-star" aria-label="{{ '取消收藏' if row.favorite else '收藏' }} {{ row.label }}" aria-pressed="{{ 'true' if row.favorite else 'false' }}">{{ '★' if row.favorite else '☆' }}</button>
+</form>
+{% endmacro %}
+{% macro fields(row=none) %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input name="label" required maxlength="80" aria-label="集合名稱" placeholder="集合名稱" value="{{ row.label if row else '' }}">
+<input name="description" maxlength="400" aria-label="集合說明" placeholder="說明（選填）" value="{{ row.description if row else '' }}">
+{% endmacro %}

@@ -121,6 +121,7 @@ def test_home_organization_album_return_and_three_modes(desktop_home,width,ui):
             assert payload['presentation']=='works' and payload['mode']=='nsfw' and payload['sources']==['eagle']
             assert page.locator('.collection-type-tabs').is_visible()
             page.locator('.collection-type-tabs').get_by_role('link',name='漫畫／圖集',exact=True).click()
+            page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('media') == ['album'])
             assert parse_qs(urlsplit(page.url).query)['media']==['album']
             page.get_by_role('link',name='開啟圖集 '+TITLE,exact=True).click()
             assert parse_qs(urlsplit(page.url).query)['sort']==['page_order']

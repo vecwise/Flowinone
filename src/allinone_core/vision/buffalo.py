@@ -23,6 +23,7 @@ class Face:
     photo_id: str
     quality: float
     embedding: object
+    frame: tuple[float, float, float] | None = None
 
 
 def verify_digest(path, expected):
@@ -90,7 +91,10 @@ class BuffaloFaceModels:
                 vector = self.encode(original, row)
                 length = np.linalg.norm(vector)
                 if np.isfinite(length) and length > 0:
-                    faces.append(Face(photo_id, min(edge, 112) * float(row[14]), vector))
+                    frame = (max(0., min(100., float(x + w/2) * 100 / width)),
+                             max(0., min(100., float(y + h/2) * 100 / height)),
+                             max(1., min(8., min(width, height) / (1.8 * max(float(w), float(h))))))
+                    faces.append(Face(photo_id, min(edge, 112) * float(row[14]), vector, frame))
             except (cv.error, ValueError, np.linalg.LinAlgError):
                 continue
         return faces

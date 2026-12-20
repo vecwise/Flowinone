@@ -1,0 +1,60 @@
+{% extends 'base_template.html' %}
+{% import 'components/_directory_macros.html' as ui with context %}
+{% block surface_style %}<link rel="stylesheet" href="{{ url_for('static',filename='css/directory.css') }}">{% endblock %}
+{% block page_content %}
+{% set manual = row.kind == 'manual' %}
+<main id="main-content" class="container directory">
+  <div class="directory-bar">
+    <h1>{{ row.label }} <small>{{ row.count }} 作品</small></h1>
+    <a class="action-button" href="{{ link('collection_entry',collection_key=row.key) }}">返回集合</a>
+    {% if manual %}<a class="action-button primary" href="{{ link('directory_edit',key=row.key,pick=none if pick else 1) }}">{{ '整理作品' if pick else '加入作品' }}</a>{% endif %}
+  </div>
+  {% if not pick %}
+  <div class="directory-bar">
+    {% if manual %}<form method="post" class="directory-bar">{{ ui.fields(row) }}<button class="action-button" name="action" value="edit">儲存資訊</button></form>{% endif %}
+    <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="action-button" name="action" value="reset">恢復自動封面</button></form>
+  </div>
+  {% endif %}
+  <form class="directory-bar" role="search">
+    <input type="hidden" name="mode" value="{{ browse_mode }}">
+    {% for s in browse_explicit_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
+    {% if pick %}<input type="hidden" name="pick" value="1">{% endif %}
+    <input type="search" name="q" placeholder="搜尋作品" aria-label="搜尋作品" value="{{ query.q }}">
+    <select name="media" aria-label="媒體類型">{% for key,label in media_labels.items() %}<option value="{{ key }}" {% if query.media==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+    <button class="action-button">搜尋</button>
+  </form>
+  <section class="directory-grid editor">
+    {% for item in items %}
+    <form method="post" data-work="{{ item.id }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="item" value="{{ item.id }}">
+      <span class="directory-cover{% if row.kind=='people' %} portrait{% endif %}"><img src="{{ item.thumbnail_ref or url_for('static',filename='default_thumbnail.svg') }}" loading="lazy" alt=""></span>
+      <strong>{{ item.title }}</strong>
+      {% if pick %}
+        {% if item.id in row.members %}<small>已加入</small>{% else %}<button class="action-button" name="action" value="add">加入</button>{% endif %}
+      {% else %}
+        {% if row.kind=='people' %}
+          {% for name,label,lo,hi,start in [('x','水平',0,100,50),('y','垂直',0,100,50),('zoom','放大',1,8,1)] %}
+          <label>{{ label }} <input type="range" name="{{ name }}" min="{{ lo }}" max="{{ hi }}" step="0.1" value="{{ start }}"></label>
+          {% endfor %}
+        {% endif %}
+        {% if item.thumbnail_ref %}<button class="action-button" name="action" value="cover">設為封面</button>{% endif %}
+        {% if manual %}
+        <div class="directory-bar">
+          <button name="action" value="up" {% if row.works[0]==item.id %}disabled{% endif %}>上移</button>
+          <button name="action" value="down" {% if row.works[-1]==item.id %}disabled{% endif %}>下移</button>
+          <button name="action" value="remove">移除</button>
+        </div>
+        {% endif %}
+      {% endif %}
+    </form>
+    {% else %}<p>目前範圍沒有符合的作品。</p>{% endfor %}
+  </section>
+  {% if next_cursor %}<a class="action-button" href="{{ link('directory_edit',key=row.key,pick=1 if pick else none,q=query.q,media=query.media,cursor=next_cursor) }}">下一頁</a>{% endif %}
+  {% if manual and not pick %}<details><summary>刪除手動集合</summary><form method="post" class="directory-bar">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label><input type="checkbox" name="confirm" value="yes" required> 確認刪除整個集合，保留原始作品</label>
+    <button class="action-button" name="action" value="delete">刪除集合</button>
+  </form></details>{% endif %}
+</main>
+<script defer src="{{ url_for('static',filename='js/directory.js') }}"></script>
+{% endblock %}

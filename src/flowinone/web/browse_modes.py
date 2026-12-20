@@ -125,6 +125,12 @@ def select_mode():
                 pairs = [(key, value) for key, value in pairs if key not in {'target', 'media', 'folder'}]
         pairs.extend([('mode', mode), ('resume_scroll', '0')])
         destination = urlunsplit(('', '', target.path, urlencode(pairs), ''))
+    elif target.path.startswith('/directory/'):
+        from src.flowinone.catalog.directories import KINDS
+        kind = target.path.split('/')[2]
+        if kind not in KINDS:
+            kind = kind.split('-')[1] if kind.startswith('dir-') else 'people'
+        destination = url_for('catalog.directory_page', kind=kind, mode=mode, source=sources)
     elif target.path.startswith('/home/'):
         endpoint = 'catalog.collection_directory' if target.path.endswith('/collections/') else 'catalog.collection_home'
         reset = {'mode', 'batch', 'page', 'home_resume'}
@@ -207,6 +213,6 @@ def register_browse_modes(app):
         if response.mimetype == 'text/html' or request.path.startswith('/api/catalog/'):
             response.headers['Cache-Control'] = 'no-store'
         if request.endpoint in ('catalog.navigator_page', 'catalog.album_page', 'catalog.collection_home',
-                                'catalog.collection_directory'):
+                                'catalog.collection_directory', 'catalog.collection_entry'):
             response.vary.add('X-Flowinone-Fragment')
         return response

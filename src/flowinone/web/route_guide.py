@@ -28,6 +28,11 @@ def _examples(database, flags):
         inventory_id = connection.execute(text("SELECT i.id FROM catalog_items i WHERE EXISTS(SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id) LIMIT 1")).scalar()
         if inventory_id:
             examples["inventory_item"] = {"item_id": inventory_id}
+        manual = connection.execute(text(
+            'SELECT id FROM manual_collections WHERE mode=:mode ORDER BY created_at LIMIT 1'
+        ), {'mode': mode}).scalar()
+        if manual:
+            examples['manual_collection'] = {'key': f'dir-manual-{mode}-{manual}', 'mode': mode, 'source': sources}
         topic_key = connection.execute(text(
             'SELECT id FROM catalog_topic_collections ORDER BY id LIMIT 1'
         )).scalar()
@@ -171,6 +176,9 @@ def build_route_guide(database):
                   for channel, label in CHANNEL_LABELS.items())
     browse.extend([
         entry('catalog.collection_home', 'Collection 首頁', 'collection_home.html'),
+        entry('catalog.directory_page', '人物與作品目錄', 'directory.html', values={'kind': 'people'}),
+        entry('catalog.directory_edit', '整理集合與封面', 'directory_edit.html', sample='manual_collection',
+              fallback='catalog.directory_page', fallback_values={'kind': 'manual'}),
         entry('catalog.collection_directory', '全部主題集合', 'collection_home.html'),
         entry('catalog.collection_entry', '履歷與求職 Collection', '→ browse.html', values={'collection_key': 'career'}),
     ])

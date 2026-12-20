@@ -21,7 +21,7 @@ from .eagle_library import EagleLibraryService
 
 
 DEFAULT_SAMPLES = 10
-PROFILE_VERSION = 1
+PROFILE_VERSION = 2
 EAGLE_ID = re.compile(r'[A-Za-z0-9]+')
 
 
@@ -34,6 +34,7 @@ class Profile:
     status: str
     fingerprints: tuple[str, ...]
     representatives: tuple[tuple[str, object], ...]
+    portrait: tuple | None = None
 
 
 def snapshot(database, conn):
@@ -116,20 +117,23 @@ def _profile(images, photos, models):
     else:
         status = 'ready'
     reps = _representatives(primary, fingerprints) if status == 'ready' else ()
-    return Profile(len(photos), usable, dominant, errors, status, tuple(sorted(seen)), reps)
+    best = max((f for f in primary if getattr(f, 'frame', None)), key=lambda f: f.quality, default=None)
+    portrait = (best.photo_id, float(best.quality), *best.frame) if best and reps else None
+    return Profile(len(photos), usable, dominant, errors, status, tuple(sorted(seen)), reps, portrait)
 
 
 def _save_profile(profile):
     return json.dumps([profile.scanned, profile.usable, profile.dominant, profile.errors, profile.status,
-                       profile.fingerprints, [(digest, vector.tolist()) for digest, vector in profile.representatives]])
+                       profile.fingerprints, [(digest, vector.tolist()) for digest, vector in profile.representatives], profile.portrait])
 
 
 def _load_profile(raw):
     import numpy as np
 
-    scanned, usable, dominant, errors, status, fingerprints, reps = json.loads(raw)
+    scanned, usable, dominant, errors, status, fingerprints, reps, portrait = json.loads(raw)
     return Profile(scanned, usable, dominant, errors, status, tuple(fingerprints),
-                   tuple((digest, np.asarray(vector, dtype=np.float32)) for digest, vector in reps))
+                   tuple((digest, np.asarray(vector, dtype=np.float32)) for digest, vector in reps),
+                   tuple(portrait) if portrait else None)
 
 
 def collect(snapshot_data, model_dir, samples, workers, progress, *, checkpoint):

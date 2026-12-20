@@ -59,6 +59,8 @@ def source_return_url(value: str, sources: tuple[str, ...]) -> str:
         if target.path != '/navigator/':
             target = urlsplit(url_for('catalog.navigator_page', channel=channel, mode=mode_for_url(value)))
     reset = {"cursor", "offset", "resume_scroll"}
+    if target.path.startswith('/directory/'):
+        reset.add('page')
     if target.path.startswith('/home/'):
         reset.update({"batch", "page", "home_resume"})
     pairs = [(key, item) for key, item in parse_qsl(target.query, keep_blank_values=True) if key not in reset]

@@ -1,0 +1,13 @@
+{% import 'components/_directory_macros.html' as ui with context %}
+{% set row=collection.directory %}
+<a href="{{ url_for('catalog.directory_page',kind=row.kind,mode=query.mode,source=browse_explicit_sources) }}">← 返回目錄</a>
+<div class="directory-profile">
+  {{ ui.cover(row) }}
+  <div>
+    <h1 id="collection-heading">{{ row.label }}</h1>
+    {% if row.aliases %}<small>{{ row.aliases|join('、') }}</small><br>{% endif %}
+    <small>{{ row.count }} 作品{% for key,label in [('album','圖集'),('image','圖片'),('video','影片'),('page','網頁')] %}{% if row.counts[key] %} · {{ row.counts[key] }} {{ label }}{% endif %}{% endfor %}</small>
+  </div>
+  {{ ui.favorite(row,true) }}
+  <a class="action-button" href="{{ url_for('catalog.directory_edit',key=row.key,mode=query.mode,source=browse_explicit_sources) }}">{{ '整理作品' if row.kind=='manual' else '選擇封面' }}</a>
+</div>

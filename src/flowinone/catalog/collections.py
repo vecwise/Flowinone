@@ -39,6 +39,12 @@ COLLECTIONS = {entry.key: entry for entry in (*ALL_COLLECTIONS, CAREER)}
 
 
 def get_collection(key: str, database=None) -> Collection:
+    if key.startswith('dir-'):
+        from .directories import definition
+        if database is None:
+            from src.flowinone.web.database import request_database
+            database = request_database()
+        return definition(database, key)
     if key in COLLECTIONS:
         return COLLECTIONS[key]
     if key.startswith('auto-'):
@@ -85,6 +91,14 @@ def collection_predicate(key: str, *, sources, eagle_allowed: bool, archive="act
     'resume' does not admit 'resumed'. Folder matches use selected, active
     origins only. Bare 'CV' is intentionally ambiguous and is not a rule.
     """
+    if key.startswith('dir-'):
+        import json
+        from .directories import resolve
+        try:
+            row = resolve(database, key, tuple(s for s in sources if s != 'eagle' or eagle_allowed))
+        except LookupError:
+            return '0=1', {}
+        return 'i.id IN (SELECT value FROM json_each(:directory_ids))', {'directory_ids': json.dumps(list(row['members']))}
     if key.startswith('topic-'):
         return ('''EXISTS (SELECT 1 FROM catalog_topic_collection_items tm
             WHERE tm.collection_id=:topic_collection_id AND tm.catalog_item_id=i.id

@@ -24,6 +24,7 @@ from . import classification_web as _classification_web
 from . import navigation
 from . import mode_web as _mode_web
 from . import collection_web as _collection_web
+from . import directory_web as _directory_web
 from . import home_web as _home_web
 from . import home_preferences_web as _home_preferences_web
 from . import reading_web as _reading_web
@@ -455,6 +456,8 @@ def collection_entry(collection_key):
         from .series import series_query
         query = series_query(collection.key, collection.default_media, _navigator_query())
         return redirect(_navigator_url(query, keep_view=browse_view() == 'masonry'))
+    if collection.key.startswith('dir-'):
+        return _directory_web.open_directory_entry(collection)
     topic = collection.key.startswith('topic-')
     query = apply_mode_preference(CatalogQuery.create(
         target=f'collection:{collection.key}', media=collection.default_media,
@@ -823,7 +826,7 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
                          if pair[0] not in {'sort', 'limit'}]
     return dict(
         collection_type_links=[{'key':key,'label':label,'url':_quick_filter_url(query,media=key)}
-                               for key,label in MEDIA_LABELS.items()] if collection and query.presentation == 'works' else [],
+                               for key,label in MEDIA_LABELS.items()] if collection and (query.presentation == 'works' or collection.get('directory')) else [],
         capture_collection_url=(url_for('catalog.collection_editor', capture='1') + '&' + urlencode(applied_pairs))
                                if not album else None,
         title=f"{album['title'] if album else gallery_heading} · Flowinone",
@@ -870,6 +873,10 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     values["sources"] = active_sources
     effective_query = CatalogQuery.create(**values)
     collection = g.navigator_target if query.target.startswith('collection:') else None
+    if collection and query.target.startswith('collection:dir-') and not batch:
+        collection['directory'] = _directory_web.detail(query, active_sources)
+    elif collection and not batch:
+        collection['favorite_card'] = _directory_web.favorite_state(query, collection)
     sidebar_query = CatalogQuery.create(channel=query.channel, mode=query.mode, sources=query.sources) if query.album_reading else query
     if fragment.startswith('sidebar-'):
         section = fragment.removeprefix('sidebar-')
