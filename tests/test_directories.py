@@ -60,6 +60,17 @@ def test_directory_desktop(library, width):
             browser = p.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width':width,'height':900})
             page.set_default_timeout(4000)
+            video = ids['eagle-nsfw-video']
+            ClassificationService(db).update(video, {'browse_mode': ['NSFW'], 'people': ['Demo performer']})
+            page.goto(base + '/directory/people/?mode=nsfw')
+            page.locator('.directory-grid a', has_text='Demo performer').click()
+            expect(page.locator('#collection-heading')).to_have_text('Demo performer')
+            page.locator(f'#item-{video} a.gallery-card-media').click()
+            expect(page.locator(f'[data-video-watch="{video}"] video')).to_be_visible()
+            assert '/watch/' + video + '/' in page.url
+            assert 'mode=nsfw' in page.locator('.video-watch-stage video').get_attribute('src')
+            page.locator('.video-watch-back').click()
+            expect(page.locator('#collection-heading')).to_have_text('Demo performer')
             page.goto(base + '/home/general/?source=local')
             page.get_by_role('link', name='人物目錄', exact=True).click()
             page.get_by_role('button', name='收藏 Sam', exact=True).click()

@@ -691,10 +691,13 @@ def _album_related_fragment(service, query, effective_query, album):
 
 
 def _decorate_navigator_items(service, query, effective_query, payload):
-    payload["items"] = visible_items(service, payload, effective_query)
+    return_url = _navigator_url(query, cursor=query.cursor, keep_view=True)
+    # Direct directory entries render here without a /navigator/ redirect.
+    # Use the canonical query so the player inherits the collection and media scope.
+    payload["items"] = visible_items(service, payload, effective_query,
+                                     collection_return=return_url if request.endpoint == 'catalog.collection_entry' else None)
     _album_detail.decorate_album_originals(service, payload['items'])
     ReadingService(_database()).decorate(payload['items'])
-    return_url = _navigator_url(query, cursor=query.cursor, keep_view=True)
     for item in payload["items"]:
         detail_uri = item.get("resource_detail_uri")
         if detail_uri and detail_uri.startswith("/resources/"):

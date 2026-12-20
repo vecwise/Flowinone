@@ -86,13 +86,13 @@ def _card_thumbnail(item, origin, metadata, *, album_reading=False):
     return _build_thumbnail_route(root / relative, fallback_to_original=False) if root else reference
 
 
-def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -> list[dict]:
+def visible_items(service: CatalogService, payload: dict, query: CatalogQuery, *, collection_return=None) -> list[dict]:
     """Decorate canonical rows with a source-specific, usable launch target."""
     visible_items = []
     origins_by_item = service.get_origins_for_items(
         (item["id"] for item in payload["items"]), folder=query.folder, archive=query.archive
     )
-    browse_return = None
+    browse_return = collection_return
     if has_request_context() and (request.path.rstrip('/') == '/navigator' or request.path.startswith('/albums/')):
         browse_return = request.full_path.rstrip('?')
         if query.channel and query.mode and 'mode' not in request.args:
@@ -252,7 +252,7 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery) -
             if item.get('is_eagle_album') and tag['name'].casefold() in query.tags and tag['count'] < tag['total']]
         visible_items.append(item)
     if (not query.album_reading and has_request_context()
-            and request.endpoint in {'catalog.navigator_page', 'catalog.navigator_saved_view'}):
+            and (collection_return or request.endpoint in {'catalog.navigator_page', 'catalog.navigator_saved_view'})):
         from .video_durations import video_duration_label
         from .video_playback import video_option, video_watch_url
 
