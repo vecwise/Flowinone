@@ -37,14 +37,18 @@ def test_navigation_settings_desktop(desktop):
     page, width = desktop
     def args():
         return parse_qs(urlsplit(page.url).query)
+    task = page.frame_locator('dialog.workspace iframe')
     def goto(key):
+        if page.locator('dialog.workspace').is_visible():
+            page.locator('[data-workspace-close]').click()
         page.locator(f'.nav-links [data-entry="{key}"]').click()
         expect(page.locator('.nav-links [aria-current=page]')).to_have_attribute('data-entry',key)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     def settings():
         page.locator('.app-settings').click()
-        page.locator('.mode-tabs').get_by_text('導覽列設定').click()
-        expect(page.locator('#nav-rows')).to_be_visible()
+        page.get_by_role('tab', name='瀏覽設定').click()
+        page.get_by_role('link', name='導覽列設定').click()
+        expect(task.locator('#nav-rows')).to_be_visible()
     assert page.goto('/home/').ok
     goto('album')
     assert args()['mode']==['nsfw'] and set(args()['source'])=={'bookmarks','eagle'}
@@ -60,14 +64,14 @@ def test_navigation_settings_desktop(desktop):
     page.locator('.catalog-result-options summary').first.click()
     page.locator('[data-gallery-columns-option="4"]').click()
     page.get_by_text('設為此入口預設值', exact=True).click()
-    page.wait_for_load_state('networkidle')
+    expect(page.locator('.workspace-notice')).to_have_text('導覽列設定已儲存。')
     goto('music')
     assert args()['bookmark_group']==['music'] and args()['source']==['bookmarks']
     expect(page.locator('.channel-source-filter, .catalog-source-picker')).to_have_count(0)
     assert args()['view']==['grid']
     page.locator('#navigator-q').fill('music')
     page.locator('#navigator-q').press('Enter')
-    page.wait_for_load_state('networkidle')
+    page.wait_for_url('**/*q=music*')
     assert args()['bookmark_group']==['music'] and args()['q']==['music']
     assert args()['source']==['bookmarks'] and args()['mode']==['general']
     goto('video')
@@ -75,43 +79,44 @@ def test_navigation_settings_desktop(desktop):
     expect(page.locator('[data-gallery-view]')).to_have_attribute('data-gallery-columns','4')
     page.locator('#navigator-q').fill('video')
     page.locator('#navigator-q').press('Enter')
-    page.wait_for_load_state('networkidle')
+    page.wait_for_url('**/*q=video*')
     assert args()['entry']==['video'] and args()['q']==['video']
     page.reload()
     assert args()['columns']==['4']
     settings()
-    page.locator('[data-edit=""]').click()
-    editor=page.locator('#nav-editor')
+    task.locator('[data-edit=""]').click()
+    editor=task.locator('#nav-editor')
     editor.locator('[name=name]').fill('設計收藏')
     editor.locator('[name=media]').select_option('image')
     editor.locator('[name=target]').select_option('local_folder:external:Design')
     editor.locator('[name=show_sort]').uncheck()
     editor.locator('#nav-save').click()
-    expect(page.locator('#nav-rows strong').last).to_have_text('設計收藏')
-    custom=page.locator('#nav-rows [data-key]').last.get_attribute('data-key')
-    page.locator('#nav-rows [data-key]').last.drag_to(page.locator('#nav-rows [data-key]').first)
-    expect(page.locator('#nav-rows strong').first).to_have_text('設計收藏')
-    page.get_by_text('儲存順序', exact=True).click()
+    expect(task.locator('#nav-rows strong').last).to_have_text('設計收藏')
+    custom=task.locator('#nav-rows [data-key]').last.get_attribute('data-key')
+    task.locator('#nav-rows [data-key]').last.drag_to(task.locator('#nav-rows [data-key]').first)
+    expect(task.locator('#nav-rows strong').first).to_have_text('設計收藏')
+    task.get_by_text('儲存順序', exact=True).click()
     expect(page.locator('.nav-links [data-entry]').first).to_have_text('設計收藏')
     goto(custom)
     assert args()['media']==['image'] and args()['target']==['local_folder:external:Design']
     expect(page.locator('[data-navigator-item]')).to_have_count(1)
     expect(page.locator('#navigator-sort')).to_have_count(0)
     settings()
-    page.locator('[data-edit=album]').click()
+    task.locator('[data-edit=album]').click()
     editor.locator('[name=show_mode]').check()
     editor.locator('#nav-save').click()
-    expect(page.get_by_text('導覽列設定已儲存。')).to_be_visible()
+    expect(task.get_by_text('導覽列設定已儲存。')).to_be_visible()
     goto('album')
     expect(page.locator('#media-browse-scope')).to_be_visible()
     settings()
-    page.locator(f'[data-edit="{custom}"]').click()
+    task.locator(f'[data-edit="{custom}"]').click()
     page.once('dialog',lambda dialog:dialog.accept())
     editor.locator('[value=remove]').click()
-    expect(page.locator('#nav-rows strong')).to_have_count(5)
+    expect(task.locator('#nav-rows strong')).to_have_count(5)
     page.once('dialog',lambda dialog:dialog.accept())
-    page.locator('#nav-order [value=restore]').click()
-    expect(page.get_by_text('導覽列設定已儲存。')).to_be_visible()
+    task.locator('#nav-order [value=restore]').click()
+    page.wait_for_function("document.querySelector('.nav-links [data-entry=video]').href.includes('mode=nsfw')")
+    expect(task.get_by_text('導覽列設定已儲存。')).to_be_visible()
     goto('video')
     assert args()['mode']==['nsfw'] and args()['columns']==['5']
 

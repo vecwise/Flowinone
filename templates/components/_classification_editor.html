@@ -1,5 +1,8 @@
 {% for message in get_flashed_messages(category_filter=['classification']) %}<p role="status">{{ message }}</p>{% endfor %}
 {% if classification_error %}<p role="alert" class="resource-alert">{{ classification_error }}</p>{% endif %}
+{% if drawer %}
+<div class="workspace-item"><strong>{{ item.title }}</strong></div>
+{% else %}
 <details class="classification-editor" {% if classification_error %}open{% endif %}>
   <summary>{{ '編輯作品資料' if editor_action else '編輯分類與個人標籤' }}</summary>
   {% if editor_action %}
@@ -7,8 +10,21 @@
   {% else %}
   <p class="inventory-detail-note">「人工覆寫」優先於來源與 album；留空可明確清空。「還原來源值」會移除人工覆寫。多選欄位與標籤每行一個。</p>
   {% endif %}
+  {% endif %}
   <form method="post" action="{{ (editor_action|ui_href) if editor_action else url_for('catalog.classification_edit', item_id=item.id) }}" class="classification-form" data-classification-editor {% if editor_action %}data-album-editor{% endif %}>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if drawer %}
+    <div class="tag-field">
+      <label for="tag-entry">個人標籤</label>
+      <div data-personal-tags></div>
+      <input id="tag-entry" placeholder="輸入標籤後按 Enter" autocomplete="off">
+      <textarea name="personal_tags" hidden>{{ item.classification.user_tags|join('\n') }}</textarea>
+      <small data-suggestions-label>建議標籤</small>
+      <div data-suggest-tags>{% for tag in item.tags[:12] %}<button type="button">{{ tag }}</button>{% endfor %}</div>
+    </div>
+    <details class="tag-advanced"><summary>編輯分類欄位</summary>
+    <p>修改欄位會優先使用人工覆寫值。多個值請分行輸入。</p>
+    {% endif %}
     {% for field in fields %}{% set own = item.classification.own.get(field.key) %}
     {% set current = item.classification.fields.get(field.key) %}
     <fieldset><legend>{{ field.label }}</legend>
@@ -24,9 +40,11 @@
       {% else %}<label>覆寫值<textarea name="value_{{ field.key }}" rows="{{ 2 if field.kind == 'multi' else 1 }}" placeholder="{{ '每行一個值' if field.kind == 'multi' else '輸入一個值' }}">{{ value }}</textarea></label>{% endif %}
       <small>目前：{% if field.key == 'browse_mode' %}{{ item.resolved_browse_mode }}。書籤依資料夾判定，Eagle 優先使用整庫設定。{% else %}{{ current['values']|join('、') if current and current['values'] else '未知／未設定' }}{% endif %}</small>
     </fieldset>{% endfor %}
+    {% if drawer %}</details>{% else %}
     <label>個人標籤<textarea name="personal_tags" rows="3">{{ submitted.get('personal_tags','') if submitted is defined else item.classification.user_tags|join('\n') }}</textarea></label>
     <small>個人標籤可補充分類；來源標籤保留。</small>
+    {% endif %}
     <button type="submit" class="action-button primary">{{ '儲存作品資料' if editor_action else '儲存分類' }}</button>
     <p data-classification-save-status role="status" aria-live="polite"></p>
   </form>
-</details>
+{% if not drawer %}</details>{% endif %}

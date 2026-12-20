@@ -1,4 +1,5 @@
-{% if browse['items'] or browse.next_url %}<div class="navigator-view-switch" role="group" aria-label="多欄排版">
+{% if browse['items'] or browse.next_url or masonry_browse or video_browse %}<div class="navigator-view-switch" role="group" aria-label="排版方式">
   <button type="button" data-gallery-view-option="grid" aria-pressed="{{ 'true' if view == 'grid' else 'false' }}"{% if view == 'list' %} disabled{% endif %}>網格</button>
   <button type="button" data-gallery-view-option="masonry" aria-pressed="{{ 'true' if view == 'masonry' else 'false' }}"{% if view == 'list' %} disabled{% endif %}>瀑布流</button>
+  {% if masonry_browse or video_browse %}<button type="button" data-gallery-columns-option="1" aria-label="1 欄（連續閱讀）" title="1 欄（連續閱讀）" aria-pressed="{{ 'true' if view == 'list' else 'false' }}">清單</button>{% endif %}
 </div>{% endif %}

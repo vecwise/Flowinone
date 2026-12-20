@@ -4,6 +4,12 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 收藏工具與設定管理
+
+[桌面操作測試](../tests/test_catalog_sort.py) 的 `test_desktop_catalog_workspace` 在 1280×900 與 1440×900 從收藏列表操作來源選項、欄數、恢復預設、儲存與重開常用條件。確認檢視寬度不超過 300px、沒有橫向捲動、篩選位置不變，原結果容器仍在同一份文件。從卡片選單開啟分類側欄，輸入個人標籤、儲存並重新開啟確認。從即時篩選結果建立智慧集合，核對預覽筆數與儲存結果。從齒輪搜尋四組管理功能，進入偏好管理後返回，確認原頁保留。
+
+[導覽列測試](../tests/test_navigation_settings.py) 在管理視窗內新增入口、拖曳、還原預設並驗證原頁連結同步。[圖集與來源測試](../tests/test_reading_desktop.py) 使用模擬 Eagle 資料檢查管理工具可開啟。[集合測試](../tests/test_collection_home.py) 檢查搜尋後緊接著排序仍保留搜尋條件、追加批次及閱讀返回位置。[混合媒體測試](../tests/test_media_browse.py) 檢查切換來源後立即搜尋，接著切換媒體分頁仍只顯示所選來源。[常用條件測試](../tests/browser/test_navigator_commands.mjs) 確認儲存時保留原網址與檢視，分享連結指向已儲存的條件。以上測試由 push 和 pull request 的 pytest 與 Node 工作流程收集。
+
 ## 收藏篩選面板
 
 [桌面分類測試](../tests/test_classification_ui.py) 的 `test_country_multiselect_desktop_inventory_and_navigator` 從工具列直接開啟篩選，檢查面板寬度不超過 420px、沒有水平捲動，展開更多條件並捲動後底列仍在原位。兩種桌面尺寸都會多選國家、切換規則、清空國家、輸入標籤、勾選最愛和清除篩選，驗證結果自動更新、面板保持開啟、焦點還原和 Esc 關閉。[書籤測試](../tests/test_bookmark_media.py) 模擬請求失敗、重試和連續切換收錄狀態，驗證使用背景請求、原面板節點和座標不變，失敗時保留原清單。[集合測試](../tests/test_collection_home.py) 將結果篩到空白再清除，確認仍能載入下一批並開啟預覽。[圖集測試](../tests/test_quick_explore.py) 驗證進階分類即時生效。

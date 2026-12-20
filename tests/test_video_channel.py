@@ -304,7 +304,7 @@ def test_shared_ui_links_counts_reset_and_lazy_folders_stay_in_channel(channel_l
     source_buttons = page.select('.catalog-quick-bar [data-source-shortcut]')
     assert [button.get_text(strip=True) for button in source_buttons] == ['全部來源', *[label for _, label in SOURCE_OPTIONS]]
     assert len(page.select('[data-source-shortcuts]')) == 1
-    assert page.select_one('.catalog-result-options [data-save-search-open]')
+    assert page.select_one('.catalog-tools [data-save-search-open]')
     assert not page.select_one('.browse-controls [data-save-search-open]')
     assert len(page.select('.gallery-results-heading #navigator-sort')) == 1
     assert {card['data-media-category'] for card in page.select('.gallery-card')} == {channel}
@@ -315,7 +315,7 @@ def test_shared_ui_links_counts_reset_and_lazy_folders_stay_in_channel(channel_l
         selected = soup(client, '/navigator/?channel=video&favorite=1&duration_max=300')
         assert selected.select_one('#navigator-query input[name=favorite]')['value'] == '1'
         assert selected.select_one('#navigator-query input[name=duration_max]')['value'] == '300.0'
-        reset = selected.select_one('.catalog-result-options .current-context-controls a')
+        reset = selected.select_one('.catalog-tools .current-context-controls a')
         assert reset.get_text(strip=True) == '清除條件'
         assert params(reset['href'])['channel'] == ['video']
         assert 'favorite' not in params(reset['href'])

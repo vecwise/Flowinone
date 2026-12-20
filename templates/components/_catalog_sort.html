@@ -11,5 +11,7 @@
   </select>
   {% for key, value in sort_fields %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
   <input type="hidden" name="view" data-browse-view-input value="{{ view }}"{% if view == ('masonry' if masonry_browse else 'grid') and not (query.album_reading and request.args.get('view') == 'grid') %} disabled{% endif %}>
+  <button type="submit" name="reverse" value="{{ '0' if query.reverse else '1' }}" data-catalog-reverse aria-label="反向排序" title="反向排序" aria-pressed="{{ 'true' if query.reverse else 'false' }}">⇅</button>
+  {% if query.reverse %}<input type="hidden" name="reverse" value="1">{% endif %}
   <noscript><button class="action-button" type="submit">排序</button></noscript>
 </form>

@@ -152,8 +152,13 @@ def navigation_settings():
                     heartbeat_at=excluded.heartbeat_at,metadata_json=excluded.metadata_json"""),
                     {'now':utc_now_text(), 'data':json.dumps(rows, ensure_ascii=False)})
         except ValueError as exc:
+            if request.headers.get('X-Flowinone-Fragment') == 'navigation':
+                return {'error': str(exc)}, 400
             flash(str(exc), 'nav-error')
         else:
+            if request.headers.get('X-Flowinone-Fragment') == 'navigation':
+                return {'message': '導覽列設定已儲存。', 'entry': target['key'] if target else '',
+                        'url': destination(target) if target else ''}
             if target:
                 return redirect(destination(target), code=303)
             flash('導覽列設定已儲存。', 'nav-ok')

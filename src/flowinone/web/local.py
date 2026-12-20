@@ -120,6 +120,8 @@ def source_management():
 
 @bp.get("/library/")
 def content_library():
+    if request.headers.get("X-Flowinone-Fragment") == "management":
+        return render_template("components/_management_nav.html", management=None)
     return collection_overview()
 
 
@@ -178,6 +180,8 @@ def inventory_detail(item_id):
     context = {"item": item, "source_labels": SOURCE_LABELS, "status_labels": STATUS_LABELS,
                "item_type_labels": ITEM_TYPE_LABELS,
                "fields": ClassificationService(database).settings()['fields']}
+    if request.headers.get("X-Flowinone-Fragment") == "tags":
+        return render_template("components/_classification_editor.html", drawer=True, **context)
     if not item['is_deleted']:
         context['bookmark_media_links'] = bookmark_media_links(
             CatalogService(database), item_id, current_mode(),

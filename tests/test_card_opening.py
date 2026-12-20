@@ -229,7 +229,7 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             assert preview.evaluate('(el) => el === document.activeElement')
             page.locator('.channel-source-filter > summary').click()
             page.locator('[data-source-shortcut][value=eagle]').click()
-            page.wait_for_load_state('networkidle')
+            playwright.expect(page.locator('[data-source-shortcut][value=eagle]')).to_have_attribute('aria-pressed', 'true')
             assert page.locator('#navigator-q').input_value() == 'Design'
             assert {card for card in page.locator('[data-card-source]').evaluate_all('(els) => els.map(el => el.dataset.cardSource)')} == {'eagle'}
             if capture:

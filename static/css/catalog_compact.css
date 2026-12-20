@@ -86,7 +86,6 @@ html[data-ui] .navigator-page .navigator-query input[type='search'] { min-height
 html[data-ui] .navigator-page .catalog-media-select select { min-height: 40px; }
 html[data-ui] .catalog-quick-bar > .navigator-advanced { position: static; grid-column: auto; margin-inline-start: auto; padding: 0; border: 0; }
 html[data-ui] .catalog-quick-bar > .navigator-advanced > summary { min-height: 36px; }
-.album-browse .channel-results-title .navigator-advanced { margin-inline-start: auto; }
 .navigator-advanced > .catalog-filter-panel {
   box-sizing: border-box; width: 400px; padding: 0; gap: 0;
   grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
@@ -155,8 +154,7 @@ html[data-ui] .navigator-page .navigator-view-switch button { min-height: 36px; 
 .catalog-result-options .compact-menu-panel { width: 320px; }
 .catalog-result-options .browse-shape-control { display: flex; align-items: center; justify-content: space-between; }
 .catalog-result-options .browse-shape-control select { width: auto; }
-.catalog-result-options .current-context-controls { display: grid; }
-.catalog-result-options .thumbnail-tools { padding: 0 10px; }
+.catalog-tools .thumbnail-tools { padding: 0 10px; }
 .catalog-menu-actions { display: grid; gap: 2px; padding-block: 6px; border-block: 1px solid var(--fo-border); }
 .catalog-menu-actions > :is(a, button) {
   display: block; padding: 8px; border: 0; border-radius: 5px;

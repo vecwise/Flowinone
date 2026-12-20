@@ -85,7 +85,13 @@ def test_navigation_sidebar_and_management(desktop):
         page.keyboard.press('Control+b')
         expect(side).to_be_hidden()
 
+    before = page.url
     page.locator('.app-settings').click()
+    expect(page.get_by_role('dialog', name='設定與管理')).to_be_visible()
+    page.keyboard.press('Escape')
+    assert page.url == before
+    # The standalone management URL remains available for bookmarks.
+    page.goto(page.locator('.app-settings').get_attribute('href'))
     expect(side.locator('.mode-tabs')).to_be_visible()
     assert urlsplit(page.url).path == '/library/'
     assert page.evaluate('getComputedStyle(document.body).colorScheme') == 'light'
@@ -107,7 +113,7 @@ def test_navigation_sidebar_and_management(desktop):
         if name == 'Eagle 管理':
             assert urlsplit(page.url).path == '/EAGLE_folders/'
             expect(page.locator('#browse-mode-form')).to_have_count(0)
-            page.locator('.app-settings').click()
+            page.goto(page.locator('.app-settings').get_attribute('href'))
             continue
         expect(side.locator('.mode-tabs [aria-current]')).to_have_text(name)
         assert page.evaluate('getComputedStyle(document.body).colorScheme') == 'light'

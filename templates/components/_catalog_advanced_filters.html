@@ -4,9 +4,22 @@
       <div class="compact-menu-panel catalog-filter-panel">
         <div class="filter-body">
           <div class="filter-fields">
+            <strong class="filter-title">瀏覽狀態</strong>
             <label class="filter-toggle"><input id="navigator-only-favorite" form="{{ filter_form }}" type="checkbox" name="favorite" value="1" {% if query.favorite %}checked{% endif %}><span><strong>只看最愛</strong></span></label>
             <label class="filter-toggle"><input id="navigator-only-unviewed" form="{{ filter_form }}" type="checkbox" name="unviewed" value="1" {% if query.unviewed %}checked{% endif %}><span><strong>尚未瀏覽</strong></span></label>
+            {% if not nav_entry or nav_entry.show_sources %}
+            <div class="filter-shortcuts" hidden data-live-sources>
+              <strong>來源</strong>
+              {% for key, label in browse_source_options %}
+              <button type="button" value="{{ key }}" aria-pressed="{{ 'true' if key in query.sources else 'false' }}">{{ label }}</button>
+              {% endfor %}
+            </div>
+            {% endif %}
             {% for field in classification_fields if field.key == 'country' %}
+              {% if field.choices %}<div class="filter-shortcuts" hidden data-live-countries>
+                <strong>{{ field.label }}</strong>
+                {% for value in field.choices[:5] %}<button type="button" value="country={{ value }}" aria-pressed="{{ 'true' if 'country='+value in query.attribute else 'false' }}">{{ value }}</button>{% endfor %}
+              </div>{% endif %}
               {% with selected_attributes=query.attribute, country_mode=query.country_mode, country_prefix='navigator-country', country_form=filter_form %}{% include 'components/_country_filter.html' %}{% endwith %}
             {% endfor %}
             <div class="gallery-select-field">
@@ -17,14 +30,17 @@
             </div>
             {% if query.scope == 'gallery' %}<p class="navigator-scope-note">目前連結只包含本機、Eagle 與書籤。<a href="{{ all_sources_url }}">包含所有收藏</a></p>{% endif %}
             <div class="gallery-search-field">
-              <label for="navigator-tags">標籤（逗號分隔）</label>
-              <input form="{{ filter_form }}" id="navigator-tags" name="tags" value="{{ query.tags|join(',') }}" placeholder="設計, 攝影">
+              <label for="navigator-tags">標籤</label>
+              <input form="{{ filter_form }}" id="navigator-tags" name="tags" value="{{ query.tags|join(',') }}" placeholder="以逗號分隔">
             </div>
             <div class="gallery-select-field">
               <label for="navigator-tag-mode">標籤規則</label>
               <select form="{{ filter_form }}" id="navigator-tag-mode" name="tag_mode"><option value="any" {% if query.tag_mode == 'any' %}selected{% endif %}>符合任一</option><option value="all" {% if query.tag_mode == 'all' %}selected{% endif %}>符合全部</option></select>
             </div>
           </div>
+          {% if masonry_browse %}
+          <div data-fragment-part="explore">{% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}</div>
+          {% endif %}
           <div class="filter-bookmarks">
             {% include 'components/_copy_status.html' %}
           </div>
@@ -51,11 +67,8 @@
               </div>
             </div>
           </details>
-          {% if masonry_browse %}
-          <div data-fragment-part="explore">{% if explore_rows %}{% include 'components/_catalog_quick_explore.html' %}{% endif %}</div>
-          {% endif %}
           {% if not nav_entry or nav_entry.show_sources %}<details class="catalog-source-picker">
-            <summary>來源：{{ source_summary }} <small>記住並套用至後續瀏覽</small></summary>
+            <summary>批次選擇來源 <small>{{ source_summary }}</small></summary>
             {% include 'components/_browse_sources.html' %}
           </details>{% endif %}
           {% if video_duration_presets %}

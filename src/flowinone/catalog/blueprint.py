@@ -944,7 +944,7 @@ def _navigator_results(service, query, *, album=None, classification_error=None)
     album_context_args = _album_page_context(
         service, query, effective_query, album, cover_album, large_inventory, classification_error,
     )
-    filter_fragment = fragment == "catalog-filters" and not album and not video_browse
+    filter_fragment = fragment == "catalog-filters" and not album
     renderer = render_album_detail if album else render_catalog_browse
     album_index = query.channel == 'album' and not query.album_reading
     return renderer(

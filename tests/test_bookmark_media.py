@@ -778,10 +778,11 @@ def test_desktop_copy_status(downloads, width, ui):
                     expect(page.locator(f"#item-{ids[name]}")).to_have_count(int(name in names))
 
             page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?channel=video&source=bookmarks&ui={ui}')
-            page.locator('.catalog-result-options > summary').click()
+            page.locator('.video-filters > summary').click()
+            video_panel = page.locator('.video-filters[open]').element_handle()
             page.get_by_label('收錄狀態', exact=True).select_option('local_only')
-            with page.expect_navigation():
-                page.get_by_role('button', name='套用篩選').click()
+            page.wait_for_url('**/*copy_status=local_only*')
+            assert video_panel.evaluate('el => el.isConnected && el.open')
             expect(page.locator(f"#item-{ids['video']}")).to_be_visible()
             expect(page.locator('select[name=copy_status]')).to_have_value('local_only')
             browser.close()

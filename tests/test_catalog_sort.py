@@ -111,6 +111,7 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
             page.on('request', lambda request: source_posts.append(request.url)
                     if request.method == 'POST' and request.url.endswith('/browse-sources/') else None)
             page.goto(base + '/navigator/?' + urlencode({'q': 'Reference', 'sort': 'title', 'ui': ui}), wait_until='networkidle')
+            original_grid = page.locator('[data-gallery-view]').element_handle()
             initial_url = page.url
             item_ids = lambda: page.locator('[data-navigator-item]').evaluate_all('(items) => items.map(item => item.dataset.navigatorItem)')
             initial_ids = item_ids()
@@ -149,12 +150,12 @@ def test_desktop_apply_sources_and_reverse_sort(sort_library, tmp_path, width, u
                 page.locator('#navigator-q').press('Enter')
             assert item_ids() == list(reversed(initial_ids))
             assert parse_qs(urlsplit(page.url).query)['reverse'] == ['1']
-            more.press('Enter')
             reverse.focus()
             with page.expect_navigation(wait_until='networkidle'):
                 page.keyboard.press('Enter')
             assert item_ids() == initial_ids
             assert reverse.get_attribute('aria-pressed') == 'false'
+            assert original_grid.evaluate('el => el.isConnected')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert errors == []
             browser.close()
@@ -196,3 +197,113 @@ def test_reverse_button_and_apply_work_without_javascript(sort_library):
     finally:
         server.shutdown()
         thread.join(timeout=5)
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+@pytest.mark.parametrize('action', ['view', 'tags', 'collection', 'settings'])
+def test_desktop_catalog_workspace(sort_library, width, action):
+    playwright = pytest.importorskip('playwright.sync_api')
+    expect = playwright.expect
+    server = make_server('127.0.0.1', 0, sort_library[0], threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as driver:
+            browser = driver.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.set_default_timeout(3500)
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?q=Reference&sort=title')
+            grid = page.locator('[data-gallery-view]')
+            original = grid.element_handle()
+            url = page.url
+
+            def capture():
+                if folder := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                    page.screenshot(path=Path(folder) / f'workspace-{action}-{width}.png')
+
+            if action == 'view':
+                page.locator('.navigator-advanced > summary').click()
+                filters = page.locator('.catalog-filter-panel')
+                position = filters.bounding_box()
+                if folder := os.environ.get('FLOWINONE_REVIEW_DIR'):
+                    page.screenshot(path=Path(folder) / f'workspace-filter-{width}.png')
+                choice = filters.locator('[data-live-sources] button[value=eagle]')
+                choice.click()
+                expect(grid.locator('[data-navigator-item]')).to_have_count(6)
+                expect(choice).to_have_attribute('aria-pressed', 'false')
+                assert filters.bounding_box() == position
+                choice.press('Enter')
+                expect(grid.locator('[data-navigator-item]')).to_have_count(8)
+                url = page.url
+                page.locator('.catalog-result-options > summary').click()
+                panel = page.locator('.catalog-result-options > .compact-menu-panel')
+                assert panel.bounding_box()['width'] <= 300
+                assert panel.evaluate('el => el.scrollWidth <= el.clientWidth')
+                page.locator('[data-gallery-columns-option="5"]').click()
+                expect(grid).to_have_attribute('data-gallery-columns', '5')
+                capture()
+                page.get_by_role('button', name='恢復預設').click()
+                expect(page.locator('[data-gallery-columns-option=auto]')).to_have_attribute('aria-pressed', 'true')
+                page.locator('.catalog-tools > summary').click()
+                page.locator('[data-save-search-open]').click()
+                page.locator('#navigator-saved-search-label').fill('Saved reference')
+                page.locator('[data-save-search-form] button[type=submit]').click()
+                expect(page.locator('[data-saved-group] a')).to_have_text('Saved reference')
+                expect(page.locator('[data-save-search-dialog]')).to_be_hidden()
+                page.keyboard.press('Control+k')
+                page.get_by_role('link', name='Saved reference').click()
+                page.wait_for_url('**/*context=*')
+                url = page.url
+                expect(grid.locator('[data-navigator-item]')).to_have_count(8)
+            elif action == 'tags':
+                card = grid.locator('.gallery-card').first
+
+                def editor():
+                    card.hover()
+                    card.locator('.gallery-card-more > summary').click()
+                    card.get_by_text('分類與標籤', exact=True).click()
+                    return page.get_by_role('dialog', name='分類與標籤')
+
+                drawer = editor()
+                tag = drawer.get_by_placeholder('輸入標籤後按 Enter')
+                tag.fill('Studio')
+                tag.press('Enter')
+                capture()
+                drawer.get_by_role('button', name='儲存分類').click()
+                expect(drawer).to_be_hidden()
+                expect(editor().get_by_role('button', name='移除 Studio')).to_be_visible()
+            elif action == 'collection':
+                page.locator('.navigator-advanced > summary').click()
+                page.locator('#navigator-only-favorite').check()
+                expect(grid.locator('[data-navigator-item]')).to_have_count(4)
+                url = page.url
+                page.get_by_text('存成集合', exact=True).click()
+                modal = page.get_by_role('dialog', name='存成智慧集合')
+                modal.locator('#collection-label').fill('Studio')
+                expect(modal).to_contain_text('只看最愛')
+                capture()
+                modal.get_by_role('button', name='預覽符合數量').click()
+                expect(modal.get_by_role('status')).to_contain_text('4 筆')
+                modal.get_by_role('button', name='建立集合').click()
+                expect(modal).to_be_hidden()
+                assert 'Studio' in page.request.get(f'{urlsplit(url).scheme}://{urlsplit(url).netloc}/library/collections/').text()
+            else:
+                page.locator('.app-settings').click()
+                hub = page.get_by_role('dialog', name='設定與管理')
+                expect(hub.get_by_role('tab')).to_have_count(4)
+                capture()
+                hub.get_by_role('searchbox').fill('偏好')
+                hub.get_by_role('link', name='偏好管理').click()
+                expect(page.frame_locator('dialog iframe').locator('main')).to_be_visible()
+                page.get_by_role('dialog', name='偏好管理').get_by_role('button', name='返回管理選單').click()
+                page.keyboard.press('Escape')
+                expect(hub).to_be_hidden()
+            assert page.url == url and original.evaluate('el => el.isConnected')
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

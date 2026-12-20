@@ -426,6 +426,9 @@
       }
     }
 
+    root.addEventListener?.('flowinone:tags-saved', () => {
+      if (dialog.open && activeId) void load(activeId);
+    });
     const boundLinks = new WeakSet();
     const bindLinks = (scope) => scope.querySelectorAll('[data-gallery-detail-open], [data-card-preview]').forEach((link) => {
       if (boundLinks.has(link)) return;

@@ -375,7 +375,7 @@ def test_desktop_search_enter_clear_and_back(search_library, width, ui):
             expect(search).to_be_visible()
             search.fill(QUALIFIED_SEARCH)
             form = page.locator('#navigator-query')
-            options = page.locator('.catalog-result-options > summary')
+            options = page.locator('.catalog-tools > summary')
             syntax = page.locator('.search-syntax > summary')
             panel = page.locator('.search-syntax-panel')
             expect(panel).to_be_hidden()

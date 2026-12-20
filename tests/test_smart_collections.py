@@ -279,7 +279,7 @@ def test_desktop_watercolor_collection_create_browse_edit_and_remove(library, wi
             assert page.locator('[data-navigator-item]').count() == 4
             page.locator('#navigator-q').fill('Practice')
             page.locator('#navigator-q').press('Enter')
-            page.wait_for_load_state('networkidle')
+            page.wait_for_url('**/*q=Practice*')
             assert page.locator('[data-navigator-item]').count() == 2
             page.locator('[data-navigator-item]').first.hover()
             page.locator('[data-gallery-detail-open]').first.click()

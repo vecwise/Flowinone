@@ -491,7 +491,7 @@ def test_mode_desktop_selection_reload_sources_search_and_recommendations(mode_l
                 assert {node for node in page.locator('[data-navigator-item]').evaluate_all('(nodes)=>nodes.map(n=>n.dataset.navigatorItem)')} == ids_for(ids, mode)
                 page.locator('#navigator-q').fill('Resume')
                 page.locator('#navigator-q').press('Enter')
-                page.wait_for_load_state('networkidle')
+                page.wait_for_url('**/*q=Resume*')
                 assert page.locator('[data-navigator-item]').count() == {'music': 1, 'nsfw': 6, 'general': 6}[mode]
                 if mode != 'music':
                     source = 'local' if mode == 'nsfw' else 'resources'

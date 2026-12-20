@@ -804,7 +804,10 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
                 expect(page.locator('#item-' + card)).to_be_visible()
             page.locator('.app-settings').click()
             expect(page.locator('#browse-mode-form')).to_have_count(0)
-            page.locator('[data-side-panel=manage]').get_by_role('link', name='Eagle 管理', exact=True).click()
+            page.get_by_role('tab', name='來源與同步').click()
+            page.locator('dialog.workspace').get_by_role('link', name='Eagle 管理', exact=True).click()
+            expect(page.frame_locator('dialog.workspace iframe').locator('#item-parent')).to_be_visible()
+            page.locator('[data-workspace-close]').click()
             assert urlsplit(page.url).path == '/EAGLE_folders/'
             expect(page.locator('#browse-mode-form')).to_have_count(0)
             assert page.goto(f'{base}/EAGLE_folders/?mode=nsfw&ui={ui}').ok

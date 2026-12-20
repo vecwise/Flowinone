@@ -103,7 +103,31 @@
         for (const key of ['ui', 'shape', 'names']) {
           if (current.searchParams.has(key)) destination.searchParams.set(key, current.searchParams.get(key));
         }
-        global.location.href = destination.pathname + destination.search;
+        const group = root.querySelector('[data-saved-group]');
+        const template = root.querySelector('[data-saved-template]');
+        if (group && template) {
+          const row = template.content.firstElementChild.cloneNode(true);
+          row.dataset.savedSearchId = result.id;
+          const link = row.querySelector('a');
+          link.href = destination.href;
+          link.textContent = result.label;
+          row.querySelector('summary').setAttribute('aria-label', '管理常用條件：' + result.label);
+          const remove = row.querySelector('button');
+          remove.dataset.deleteSavedSearch = result.id;
+          remove.setAttribute('aria-label', '移除常用條件：' + result.label);
+          bindDelete(remove);
+          group.hidden = false;
+          group.append(row);
+          const item = link.cloneNode(true);
+          item.className = 'navigator-command-item';
+          item.dataset.commandItem = '';
+          palette.querySelector('[data-command-palette-list]').append(item);
+          commandItems.push(item);
+        }
+        const share = root.querySelector('[data-context-share-url]');
+        if (share) share.value = destination.href;
+        close(saveDialog);
+        root.dispatchEvent(new CustomEvent('flowinone:notice', {detail: status.textContent}));
       } catch (error) {
         feedback.textContent = error.message;
         feedback.hidden = false;
@@ -111,7 +135,7 @@
         submit.disabled = false;
       }
     });
-    root.querySelectorAll('[data-delete-saved-search]').forEach((button) => {
+    function bindDelete(button) {
       button.addEventListener('click', async () => {
         const row = button.closest('[data-saved-search-id]');
         const name = row?.querySelector('a')?.textContent || '這組條件';
@@ -121,6 +145,11 @@
           const response = await global.fetch(`/api/catalog/saved-searches/${button.dataset.deleteSavedSearch}`, {method: 'DELETE'});
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || '無法移除常用條件');
+          const href = row.querySelector('a').href;
+          const share = root.querySelector('[data-context-share-url]');
+          if (share?.value === href) share.value = global.location.href;
+          const index = commandItems.findIndex(item => item.href === href);
+          if (index >= 0) commandItems.splice(index, 1)[0].remove();
           row.remove();
           status.textContent = `已移除常用條件：${name}`;
         } catch (error) {
@@ -128,7 +157,8 @@
           button.disabled = false;
         }
       });
-    });
+    }
+    root.querySelectorAll('[data-delete-saved-search]').forEach(bindDelete);
 
     return {openPalette, openSaveDialog, filterCommands};
   }

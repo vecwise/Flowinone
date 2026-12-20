@@ -1,0 +1,20 @@
+<dialog class="workspace" aria-labelledby="workspace-title">
+  <header>
+    <button type="button" data-hub-back aria-label="返回管理選單" hidden>←</button>
+    <h2 id="workspace-title"></h2>
+    <button type="button" data-workspace-close aria-label="關閉">×</button>
+  </header>
+  <div class="workspace-body"></div>
+  <p role="status" data-workspace-feedback></p>
+</dialog>
+<div class="workspace-notice" role="status"></div>
+<template id="management-hub">
+  <div class="hub">
+    <div role="tablist" aria-label="管理分類" aria-orientation="vertical"></div>
+    <section>
+      <input type="search" aria-label="搜尋管理功能" placeholder="搜尋管理功能">
+      <h3></h3>
+      <div class="hub-results"></div>
+    </section>
+  </div>
+</template>

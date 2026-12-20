@@ -1,12 +1,14 @@
 {% set values = collection_form %}{% set rules = values.rules %}{% set filters = rules.filters %}
 <section class="resource-surface smart-editor" aria-labelledby="smart-editor-title">
-  <div class="smart-heading"><div><h2 id="smart-editor-title">{{ '編輯' if editing else '建立' }}智慧 Collection</h2><p>集合只保存規則，不複製或搬動資源。首頁封面與數量會隨資源更新。</p></div><a href="{{ url_for('catalog.collection_settings') }}">全部自訂集合</a></div>
+  {% if not inline %}<div class="smart-heading"><div><h2 id="smart-editor-title">{{ '編輯' if editing else '建立' }}智慧 Collection</h2><p>集合只保存規則，不複製或搬動資源。首頁封面與數量會隨資源更新。</p></div><a href="{{ url_for('catalog.collection_settings') }}">全部自訂集合</a></div>{% endif %}
   {% for message in get_flashed_messages(category_filter=['collection']) %}<p class="resource-alert is-success" role="status">{{ message }}</p>{% endfor %}
   {% if collection_error %}<p class="resource-alert is-error" role="alert">{{ collection_error }}</p>{% endif %}
   {% if collection_preview is not none %}<p class="resource-alert is-success" role="status" data-collection-preview>預覽：{{ mode_labels.get(values.mode, values.mode) }} 模式與目前全局來源內，共 {{ collection_preview }} 個符合項目。尚未儲存這次修改。</p>{% endif %}
   <form method="post" class="smart-collection-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <div class="smart-fields"><label for="collection-label">集合名稱<input id="collection-label" name="label" maxlength="80" required value="{{ values.label }}" placeholder="例如：水彩"></label><label for="collection-mode">放在哪個模式首頁<select id="collection-mode" name="collection_mode">{% for key, label in mode_labels.items() %}<option value="{{ key }}" {% if values.mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label></div>
+    <div class="smart-fields"><label for="collection-label">集合名稱<input id="collection-label" name="label" maxlength="80" required value="{{ values.label }}" placeholder="例如：水彩"></label>{% if inline %}</div>
+    <details class="collection-advanced"><summary>進階規則與首頁位置</summary>
+    <div class="smart-fields">{% endif %}<label for="collection-mode">放在哪個模式首頁<select id="collection-mode" name="collection_mode">{% for key, label in mode_labels.items() %}<option value="{{ key }}" {% if values.mode == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label></div>
     <label for="collection-description">說明（選填）<input id="collection-description" name="description" maxlength="400" value="{{ values.description }}" placeholder="例如：閱讀、調色與寫生練習"></label>
     <fieldset><legend>收錄條件</legend><label for="collection-match">關鍵字、標籤與資料夾之間<select id="collection-match" name="match"><option value="any" {% if rules.match == 'any' %}selected{% endif %}>任一組符合就收錄</option><option value="all" {% if rules.match == 'all' %}selected{% endif %}>每一組都必須符合</option></select></label><p>只計算有填寫的組別；模式、來源與其他搜尋篩選一律都要符合。</p>
       <div class="smart-fields"><label for="collection-keywords">搜尋關鍵字<textarea id="collection-keywords" name="keywords" rows="5" placeholder="水彩&#10;調色&#10;寫生">{{ rules.keywords|join('\n') }}</textarea><small>最多 12 行，符合任一整行即可。同一行的條件都要符合。用雙引號搜尋片語，或用 tag:、country:、person: 限定欄位。</small></label>
@@ -32,7 +34,8 @@
       </select></label>
       {% if filters.site_domain %}<input type="hidden" name="site_domain" value="{{ filters.site_domain }}"><label><input type="checkbox" name="clear_site_domain" value="1">移除原始網站條件（{{ filters.site_domain }}）</label>{% endif %}
     </details>
-    <div class="smart-actions"><button class="action-button" type="submit" name="action" value="preview">預覽符合數量</button><button class="action-button primary" type="submit" name="action" value="save">儲存 Collection</button>{% if editing %}<a href="{{ url_for('catalog.collection_home', mode=editing.mode) }}">查看對應首頁</a><a href="{{ url_for('catalog.collection_entry', collection_key=editing.key) }}">瀏覽集合</a>{% endif %}</div>
+    {% if inline %}</details>{% endif %}
+    <div class="smart-actions"><button class="action-button" type="submit" name="action" value="preview">預覽符合數量</button><button class="action-button primary" type="submit" name="action" value="save">{{ '建立集合' if inline else '儲存 Collection' }}</button>{% if editing %}<a href="{{ url_for('catalog.collection_home', mode=editing.mode) }}">查看對應首頁</a><a href="{{ url_for('catalog.collection_entry', collection_key=editing.key) }}">瀏覽集合</a>{% endif %}</div>
   </form>
   {% if editing %}<details class="smart-delete"><summary>移除這個 Collection</summary><p>只刪除集合規則與首頁入口，原始資源不受影響。</p><form method="post" action="{{ url_for('catalog.collection_delete', key=editing.key) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" class="action-button">確認移除 {{ editing.label }}</button></form></details>{% endif %}
 </section>

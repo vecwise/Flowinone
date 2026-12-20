@@ -2,8 +2,7 @@
     <summary>主題／常用</summary>
     <div class="compact-menu-panel">
     <div data-fragment-part="topics">{% include 'components/_catalog_topic_list.html' %}</div>
-    {% if saved_searches %}
-    <div class="navigator-theme-row" aria-label="常用條件">
+    <div class="navigator-theme-row" aria-label="常用條件" data-saved-group{% if not saved_searches %} hidden{% endif %}>
       <span class="navigator-theme-label">常用</span>
       {% for saved in saved_searches %}
       <span class="navigator-saved-search" data-saved-search-id="{{ saved.id }}">
@@ -12,7 +11,12 @@
       </span>
       {% endfor %}
     </div>
-    {% endif %}
+    <template data-saved-template>
+      <span class="navigator-saved-search" data-saved-search-id="">
+        <a href="" title=""></a>
+        <details class="navigator-saved-search-tools"><summary aria-label="管理常用條件：">更多</summary><button class="navigator-saved-search-delete" type="button" data-delete-saved-search="" aria-label="移除常用條件：">移除</button></details>
+      </span>
+    </template>
     <div data-fragment-part="topic-cards">{% include 'components/_catalog_topic_cards.html' %}</div>
     </div>
   </details>

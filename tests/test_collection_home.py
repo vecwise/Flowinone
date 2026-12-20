@@ -296,8 +296,7 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             # A fresh submission of the same search must start at the top, not restore an old batch.
             page.locator('#navigator-q').press('Enter')
-            page.wait_for_load_state('networkidle')
-            assert page.locator('[data-navigator-item]').count() == 4
+            playwright.expect(page.locator('[data-navigator-item]')).to_have_count(4)
             assert page.evaluate('window.scrollY') < 100
             page.locator('[data-gallery-columns-option="1"]').click()
             assert page.locator('[data-navigator-item] h3').first.is_visible()
@@ -314,7 +313,7 @@ def test_career_desktop_journey_and_return_from_appended_batch(career_library, w
             if review_dir:
                 page.screenshot(path=str(review_dir / f'empty-{ui}-{width}.png'), full_page=True)
             page.locator('.gallery-empty a', has_text='清除頁內篩選').click()
-            page.wait_for_load_state('networkidle')
+            page.wait_for_url(lambda url: 'q' not in parse_qs(urlsplit(url).query))
             reset_params = parse_qs(urlsplit(page.url).query)
             assert reset_params['target'] == ['collection:career']
             assert reset_params['source'] == ['resources']

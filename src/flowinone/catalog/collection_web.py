@@ -68,6 +68,7 @@ def collection_editor(key=None):
         entry = service.get(key) if key else None
     except LookupError:
         abort(404, description='找不到這個自訂 Collection。')
+    inline = not key and request.headers.get('X-Flowinone-Fragment') == 'collection'
     values, error, count = None, None, None
     try:
         values = _posted_values() if request.method == 'POST' else _form_values(entry)
@@ -76,6 +77,8 @@ def collection_editor(key=None):
             rules = service.validate_rules(values['rules'])
             if request.form.get('action') == 'save':
                 saved = service.save(values['label'], mode, values['description'], rules, key=key)
+                if inline:
+                    return {'message': f'「{saved.label}」已儲存到 {MODE_LABELS[saved.mode]} 首頁。'}
                 flash(f'「{saved.label}」已儲存到 {MODE_LABELS[saved.mode]} 首頁。', 'collection')
                 return redirect(url_for('catalog.collection_editor', key=saved.key))
             if request.form.get('action') != 'preview':
@@ -89,6 +92,8 @@ def collection_editor(key=None):
     except ValueError as exc:
         error = str(exc)
         values = values or {'label': '', 'description': '', 'mode': current_mode(), 'rules': empty_rules()}
+    if inline and request.method == 'POST':
+        return ({'error': error}, 400) if error else {'count': count}
     options = dict(service.folder_options())
     for folder in values['rules']['folders']:
         options.setdefault(folder, '原資料夾（目前未在索引選單中，保留原參照） · ' + folder)
@@ -105,7 +110,8 @@ def collection_editor(key=None):
     except ValueError as exc:
         # Rendering a rejected captured filter must keep its correction controls usable.
         error, extra_active = error or str(exc), True
-    return render_template('manage.html', management='collection-editor', title='智慧 Collection · Flowinone',
+    template = 'components/_smart_collection_editor.html' if inline else 'manage.html'
+    return render_template(template, inline=inline, management='collection-editor', title='智慧 Collection · Flowinone',
                            copy_status_labels=COPY_STATUS_LABELS,
                            collection_form=values, editing=entry, collection_error=error, collection_preview=count,
                            folder_options=list(options.items()), mode_labels=MODE_LABELS, source_options=SOURCE_OPTIONS,

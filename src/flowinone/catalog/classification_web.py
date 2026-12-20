@@ -94,12 +94,16 @@ def classification_edit(item_id):
     except LookupError:
         abort(404)
     except ValueError as exc:
+        if request.headers.get('X-Flowinone-Fragment') == 'tags':
+            return {'error': str(exc)}, 400
         # Keep the submitted form available for correction, including empty overrides.
         from src.flowinone.web.ui import ITEM_TYPE_LABELS
         from .inventory import SOURCE_LABELS, STATUS_LABELS
         return render_template('manage.html', management='inventory-detail', item=InventoryService(_database()).get(item_id),
             fields=service.settings()['fields'], classification_error=str(exc), submitted=request.form,
             item_type_labels=ITEM_TYPE_LABELS, source_labels=SOURCE_LABELS, status_labels=STATUS_LABELS), 400
+    if request.headers.get('X-Flowinone-Fragment') == 'tags':
+        return {'message': '分類與個人標籤已儲存。'}
     flash('分類與個人標籤已儲存。', 'classification')
     return redirect(url_for('local.inventory_detail', item_id=item_id))
 

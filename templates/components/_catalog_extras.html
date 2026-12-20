@@ -12,9 +12,9 @@
       <button type="button" class="navigator-command-item" data-command-item data-command-action="focus-search">{{ '搜尋漫畫／圖集' if query.album_reading else '搜尋目前範圍' }}</button>
       <a class="navigator-command-item" data-command-item href="{{ (album_detail.search_url|ui_href) if album_detail else url_for('catalog.navigator_page', scope='all', channel=query.channel or none, mode=query.mode if query.channel else none) }}">{{ '查看全部' ~ browse_channel_label if query.channel in browse_media_channels else '查看全部收藏' }}</a>
       {% if not query.album_reading %}
-      <a class="navigator-command-item" data-command-item href="{{ quick_filter_urls.favorites }}">查看我的最愛</a>
-      <a class="navigator-command-item" data-command-item href="{{ quick_filter_urls.unviewed }}">查看尚未瀏覽</a>
-      <a class="navigator-command-item" data-command-item href="{{ random_url }}">隨機探索</a>
+      <a class="navigator-command-item" data-command-item data-quick-command="favorites" href="{{ quick_filter_urls.favorites }}">查看我的最愛</a>
+      <a class="navigator-command-item" data-command-item data-quick-command="unviewed" href="{{ quick_filter_urls.unviewed }}">查看尚未瀏覽</a>
+      <a class="navigator-command-item" data-command-item data-quick-command="random" href="{{ random_url }}">隨機探索</a>
       {% for saved in saved_searches %}
       <a class="navigator-command-item" data-command-item href="{{ saved.url }}">{{ saved.label }} <small>{{ saved.summary }}</small></a>
       {% endfor %}

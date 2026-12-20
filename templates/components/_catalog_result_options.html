@@ -1,25 +1,29 @@
+{% if capture_collection_url and not collection and not query.album_reading %}
+<a class="action-button collection-capture" href="{{ capture_collection_url }}" data-save-collection aria-haspopup="dialog">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 4H5v17l7-4 7 4V13M19 2v8m-4-4h8"/></svg>存成集合
+</a>
+{% endif %}
+{% if masonry_browse %}{% include 'components/_catalog_advanced_filters.html' %}{% endif %}
+{% if video_browse %}
+<details name="catalog-tools" class="compact-menu video-filters">
+  <summary>篩選</summary>
+  <div class="compact-menu-panel">
+    <div class="filter-body">{% include 'components/_copy_status.html' %}</div>
+    <div class="navigator-query-actions">
+      <a href="{{ reset_url }}">清除篩選</a>
+      <span class="filter-feedback" role="status" hidden></span>
+      <button type="button" data-filter-retry hidden>重試</button>
+      <button class="action-button primary" type="submit" form="navigator-query">套用篩選</button>
+    </div>
+  </div>
+</details>
+{% endif %}
 <details name="catalog-tools" class="compact-menu catalog-result-options"{% if not query %} data-grid-options{% endif %}>
-  <summary>{{ '檢視選項' if video_browse or masonry_browse else '更多' }}</summary>
+  <summary aria-label="檢視選項"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>檢視</summary>
   <div class="compact-menu-panel">
     {% if video_browse or masonry_browse %}
     {% include 'components/_browse_view_switch.html' %}
     {% include 'components/_gallery_columns.html' %}
-    {% include 'components/_catalog_topics.html' %}
-    {% endif %}
-    {% if video_browse %}
-    {% include 'components/_copy_status.html' %}
-    <button class="action-button primary" type="submit" form="navigator-query">套用篩選</button>
-    {% endif %}
-    {% if masonry_browse %}
-    {% if mixed_browse %}
-    {% include 'components/_catalog_quick_nav.html' %}
-    {% include 'components/_catalog_media_select.html' %}
-    {% include 'components/_search_syntax.html' %}
-    {% endif %}
-    {% endif %}
-    {% if album_detail %}
-      {% include 'components/_catalog_sort.html' %}
-      {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
     {% endif %}
     {% include 'components/_gallery_names.html' %}
     <label class="browse-shape-control" for="browse-shape">縮圖比例
@@ -31,14 +35,28 @@
     {% if nav_entry and query and not query.album_reading %}
     {% include 'components/_navigation_capture.html' %}
     {% endif %}
-    {% if query %}
+    <button type="button" data-reset-display>恢復預設</button>
+  </div>
+</details>
+{% if query %}
+<details name="catalog-tools" class="compact-menu catalog-tools">
+  <summary aria-label="更多工具" title="更多工具">•••</summary>
+  <div class="compact-menu-panel">
+    {% if video_browse or masonry_browse %}
+    {% include 'components/_catalog_topics.html' %}
+    {% endif %}
+    {% if mixed_browse %}
+    {% include 'components/_catalog_quick_nav.html' %}
+    {% include 'components/_catalog_media_select.html' %}
+    {% include 'components/_search_syntax.html' %}
+    {% endif %}
+    {% if album_detail %}
+      {% include 'components/_catalog_sort.html' %}
+      {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
+    {% endif %}
     {% include 'components/_thumbnail_tools.html' %}
     <div class="catalog-menu-actions">
-      {% if not nav_entry or nav_entry.show_sort %}<button type="submit" form="navigator-sort-form" name="reverse" value="{{ '0' if query.reverse else '1' }}" data-catalog-reverse aria-pressed="{{ 'true' if query.reverse else 'false' }}">反向排序</button>{% endif %}
-      {# For normal sort submissions without JS, preserve reverse after the submit button's value. #}
-      {% if query.reverse %}<input form="navigator-sort-form" type="hidden" name="reverse" value="1">{% endif %}
       <button type="button" data-command-palette-open>快速開啟 ⌘ K</button>
-      {% if capture_collection_url and not collection and not query.album_reading %}<a href="{{ capture_collection_url }}">存成 Collection</a>{% endif %}
       {% if not query.album_reading %}<button type="button" data-save-search-open>儲存條件</button>{% endif %}
     </div>
     <div class="catalog-share-context">
@@ -49,6 +67,6 @@
       </div>
       <span data-context-copy-status role="status"></span>
     </div>
-    {% endif %}
   </div>
 </details>
+{% endif %}

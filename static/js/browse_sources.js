@@ -5,6 +5,7 @@
     const buttons = [...shortcuts.querySelectorAll('[data-source-shortcut]')];
     let switching = false;
     shortcuts.addEventListener('submit', (event) => {
+      if (event.defaultPrevented) return;
       if (switching) { event.preventDefault(); return; }
       switching = true;
       shortcuts.querySelector('input[name="return_to"]').value = window.location.pathname + window.location.search + window.location.hash;
@@ -48,6 +49,7 @@
     });
   }
   form.addEventListener('submit', (event) => {
+    if (event.defaultPrevented) return;
     if (submitting) { event.preventDefault(); return; }
     if (!inputs.some((input) => input.checked) && !['all', 'add_bookmarks'].includes(event.submitter?.value)) {
       event.preventDefault();

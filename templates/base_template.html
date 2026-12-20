@@ -2,6 +2,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant" data-ui="{{ ui_key }}">
 <head>
+    <script>if (window !== window.top && window.name === "flow-management") document.documentElement.classList.add("in-management");</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ title|default('Flowinone') }}</title>
@@ -22,6 +23,7 @@
     {% block surface_style %}{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='css/shell.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/download_center.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace.css') }}">
 </head>
 {% set source_page = request.blueprint in ['chrome','eagle'] or request.endpoint in ['local.view_source_folders','local.view_both'] %}
 {% set viewing = video_watch_surface or album_single_page or detail is defined or request.endpoint in ['resource_library.resource_detail','resource_library.resource_versions'] %}
@@ -52,5 +54,7 @@
     <script src="{{ url_for('static', filename='js/browse_modes.js') }}"></script>
     {% if defer_stats or home_deferred or defer_related %}<script src="{{ url_for('static', filename='js/browse_fragments.js') }}" defer></script>{% endif %}
     {% if request.endpoint in ['catalog.collection_home','catalog.collection_directory','catalog.navigator_page'] %}<script src="{{ url_for('static', filename='js/home_discovery.js') }}"></script>{% endif %}
+    {% include 'components/_workspace.html' %}
+    <script src="{{ url_for('static', filename='js/workspace.js') }}"></script>
 </body>
 </html>

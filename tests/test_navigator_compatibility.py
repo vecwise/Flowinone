@@ -375,4 +375,4 @@ def test_topic_chips_do_not_query_preview_rows(client, topic_catalog, monkeypatc
 def test_result_options_offer_saved_conditions_in_workbench(client):
     response = client.get('/navigator/?ui=workbench')
     soup = BeautifulSoup(response.data, 'html.parser')
-    assert soup.select_one('.catalog-result-options [data-save-search-open]')
+    assert soup.select_one('.catalog-tools [data-save-search-open]')

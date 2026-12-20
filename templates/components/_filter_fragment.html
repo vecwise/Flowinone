@@ -1,4 +1,4 @@
-<div data-browse-fragment="catalog-filters">
-  {% if masonry_browse %}{% include 'components/_catalog_filters.html' %}{% endif %}
+<div data-browse-fragment="catalog-filters" data-favorites="{{ quick_filter_urls.favorites }}" data-unviewed="{{ quick_filter_urls.unviewed }}" data-random="{{ random_url }}">
+  {% if masonry_browse or video_browse %}{% include 'components/_catalog_filters.html' %}{% endif %}
   {% block page_content %}{% endblock %}
 </div>

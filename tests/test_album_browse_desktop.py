@@ -69,6 +69,7 @@ def test_album_browse_sort_cover_and_related_sections(album_detail_library, widt
             expect(grid).to_have_attribute('data-gallery-view', 'masonry')
             expect(grid).to_have_css('gap', '2px 16px')
             expect(grid).to_have_css('grid-auto-rows', '2px')
+            page.locator('.catalog-result-options > summary').click()
             page.get_by_role('button', name='網格', exact=True).click()
             expect(grid).to_have_css('gap', '22px 16px')
             page.locator('.catalog-result-options > summary').click()

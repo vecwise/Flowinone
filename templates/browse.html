@@ -82,7 +82,6 @@
         <button type="button" class="action-button primary" data-quick-add aria-haspopup="dialog">＋ 新增</button>
       </div>
       {% endif %}
-      {% if masonry_browse %}{% include 'components/_catalog_advanced_filters.html' %}{% endif %}
       {% include 'components/_catalog_result_options.html' %}
     </div>
     {% include 'components/_catalog_channel_toolbar.html' %}
@@ -177,7 +176,7 @@
       {% if search_mode_links or reset_url %}
       <div class="gallery-empty-actions">
         {% for label, url in search_mode_links %}<a class="action-button" href="{{ url|ui_href }}">改用 {{ label }} 搜尋</a>{% endfor %}
-        {% if reset_url %}<a class="action-button" href="{{ reset_url }}">清除頁內篩選</a>{% endif %}
+        {% if reset_url %}<a class="action-button" data-clear-results href="{{ reset_url }}">清除頁內篩選</a>{% endif %}
       </div>
       {% endif %}
     </section>{% endif %}
@@ -210,7 +209,7 @@
 {% if browse.kind == 'catalog' %}{% include 'components/_catalog_extras.html' %}{% endif %}
 <script src="{{ url_for('static', filename='js/gallery_columns.js') }}"></script>
 {% if browse.kind == 'catalog' %}<script src="{{ url_for('static', filename='js/workbench.js') }}"></script>{% endif %}
-{% if browse.kind == 'catalog' and not video_browse %}<script src="{{ url_for('static', filename='js/catalog_filters.js') }}"></script>{% endif %}
+{% if browse.kind == 'catalog' %}<script src="{{ url_for('static', filename='js/catalog_filters.js') }}"></script>{% endif %}
 {% if browse.kind == 'catalog' and not video_browse %}<script src="{{ url_for('static', filename='js/catalog_quick_explore.js') }}" defer></script>{% endif %}
 {% if browse.kind != 'catalog' %}<script src="{{ url_for('static', filename='js/navigator_view.js') }}"></script>{% endif %}
 <script src="{{ url_for('static', filename='js/browse_controls.js') }}"></script>

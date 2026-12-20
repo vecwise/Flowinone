@@ -1,6 +1,6 @@
 <div class="gallery-columns-control" role="group" aria-label="每列項目數">
   <span>每列</span>
-  <button type="button" data-gallery-columns-option="1" aria-label="1 欄（連續閱讀）" title="1 欄（連續閱讀）" aria-pressed="{{ 'true' if view == 'list' else 'false' }}">1</button>
+  {% if not (masonry_browse or video_browse) %}<button type="button" data-gallery-columns-option="1" aria-label="1 欄（連續閱讀）" title="1 欄（連續閱讀）" aria-pressed="{{ 'true' if view == 'list' else 'false' }}">1</button>{% endif %}
   {% if masonry_browse or video_browse %}<button type="button" data-gallery-columns-option="auto" aria-pressed="{{ 'true' if view != 'list' else 'false' }}">自動</button>{% endif %}
   {% for count in ([2,4,5,6,7] if masonry_browse or nav_entry else [2,4,5,7]) %}<button type="button" data-gallery-columns-option="{{ count }}" aria-pressed="{{ 'true' if view != 'list' and not masonry_browse and not video_browse and count == 4 else 'false' }}">{{ count }}<span class="sr-only"> 個項目</span></button>{% endfor %}
 </div>

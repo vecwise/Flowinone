@@ -31,6 +31,9 @@
       url.hash = '';
       // Explicit zero also overrides an earlier saved position for this sort order.
       url.searchParams.set('resume_scroll', '0');
+      if (global.CustomEvent && root.dispatchEvent && !root.dispatchEvent(
+        new global.CustomEvent('flowinone:sort', {cancelable: true, detail: url})
+      )) return;
       try {
         global.sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
           identity: identity(), sort: value, reverse: reversed, value: search.value,
