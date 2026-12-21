@@ -34,11 +34,14 @@ def _links(conn, kind, mode, aliases):
         return
     identities = defaultdict(list)
     if kind == 'people':
-        for ref, name in conn.execute(text('SELECT id,display_name FROM people ORDER BY id')):
+        refs_by_id = {}
+        for ref, name, metadata in conn.execute(text('SELECT id,display_name,metadata_json FROM people ORDER BY id')):
+            refs_by_id[ref] = json.loads(metadata).get('directory_ref', ref)
             if name:
-                identities[normalized(aliases.canonical('people', name))].append(ref)
+                identities[normalized(aliases.canonical('people', name))].append(refs_by_id[ref])
         for ref, name, item in conn.execute(text("""SELECT p.id,p.display_name,ip.catalog_item_id
                 FROM people p JOIN item_people ip ON ip.person_id=p.id""")):
+            ref = refs_by_id[ref]
             label = aliases.canonical('people', name or '') or '未命名人物'
             if aliases.known('people', name):
                 ref = identities[normalized(label)][0]
@@ -135,6 +138,10 @@ def _build(database, kind, mode, sources):
         if kind == 'people' and 'eagle' in sources:
             owners = assign_candidates(conn, rows, visible, edges)
             _portraits(conn, rows, owners)
+            from .person_suggestions import add_suggestions
+            for row in rows.values():
+                row["suggestions"] = {}
+            add_suggestions(conn, rows, owners, visible)
     return rows
 
 

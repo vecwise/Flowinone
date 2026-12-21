@@ -183,3 +183,7 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 [人物封面測試](../tests/test_directories.py) 的 `test_solo_portrait_without_group` 重現未配對圖集的裁切被忽略，`test_offline_portrait_refresh_without_groups` 用合成畫面驗證離線掃描、快取和人物卡片。`test_best_portrait_follows_visible_credits_and_source_revision` 會隱藏作品、調整署名及替換來源，確認不會沿用失效的人臉。`test_person_portraits_desktop` 在兩種桌面尺寸檢查自動封面、多人候選、手動指定及恢復自動封面。[相簿測試](../tests/test_album_face_groups.py) 另驗證僅一張照片也可產生裁切。
 
 實機另執行 `catalog-refresh-person-portraits` 和 `--retry-missing`，逐頁檢查人物縮圖可解碼，並比對人物詳情與候選封面。實際模型及私人作品不進 CI，人物身分仍需使用者確認。
+
+### 人物推薦與審核
+
+[人物推薦測試](../tests/test_person_suggestions.py) 在兩種桌面尺寸確認從目錄進入推薦、排除、恢復、批次加入、保留人物網址與撤銷單筆。合成資料也涵蓋影片時間點、不同模式、來源限制、隱藏及來源版本變更後拒絕過期操作。

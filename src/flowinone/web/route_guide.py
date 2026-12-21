@@ -33,6 +33,15 @@ def _examples(database, flags):
         ), {'mode': mode}).scalar()
         if manual:
             examples['manual_collection'] = {'key': f'dir-manual-{mode}-{manual}', 'mode': mode, 'source': sources}
+        if flags.get('eagle') and 'eagle' in sources:
+            from ..catalog.aliases import AliasMap
+            from ..catalog.directories import _links
+            sql, params = catalog.membership_query(CatalogQuery.create(mode=mode, sources=('eagle',)))
+            visible = set(connection.execute(text(sql), params).scalars())
+            for ref, _, item in _links(connection, 'people', mode, AliasMap(connection)):
+                if item in visible:
+                    examples['person'] = dict(key=f'dir-people-{mode}-{ref}', mode=mode, source='eagle')
+                    break
         topic_key = connection.execute(text(
             'SELECT id FROM catalog_topic_collections ORDER BY id LIMIT 1'
         )).scalar()
@@ -177,6 +186,8 @@ def build_route_guide(database):
     browse.extend([
         entry('catalog.collection_home', 'Collection 首頁', 'collection_home.html'),
         entry('catalog.directory_page', '人物與作品目錄', 'directory.html', values={'kind': 'people'}),
+        entry('catalog.person_suggestions', '人物作品待確認', 'person_suggestions.html', sample='person',
+              feature='eagle', fallback='catalog.directory_page', fallback_values={'kind': 'people'}),
         entry('catalog.directory_edit', '整理集合與封面', 'directory_edit.html', sample='manual_collection',
               fallback='catalog.directory_page', fallback_values={'kind': 'manual'}),
         entry('catalog.collection_directory', '全部主題集合', 'collection_home.html'),

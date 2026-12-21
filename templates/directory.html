@@ -25,6 +25,7 @@
     <article>
       <a href="{{ link('collection_entry',collection_key=row.key,presentation='works' if row.kind=='smart' else none) }}">
         {{ ui.cover(row) }}<strong>{{ row.label }}</strong><small>{{ row.count }} 作品</small>
+        {% if row.pending %}<small>＋{{ row.pending }} 待確認</small>{% endif %}
       </a>
       {{ ui.favorite(row) }}
     </article>

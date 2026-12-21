@@ -263,3 +263,70 @@ def directory_edit(key):
                            portraits=portraits[start:start+24], face_page=face_page, more_faces=len(portraits)>start+24,
                            media_labels=MEDIA_LABELS, query=query, items=items, link=_url,
                            next_cursor=payload['next_cursor'])
+
+
+def _review_cards(db, row, entries):
+    import json
+    from .albums import album_detail_link
+    from .person_suggestions import token
+    from .video_face_candidates import _timecode
+
+    ids = [item for item, _ in entries]
+    covers = HomeDiscoveryService(db).covers([dict(key=i, sample_ids=[i]) for i in ids], ('eagle',))
+    with db.engine.connect() as conn:
+        items = {r.id: r for r in conn.execute(text("""SELECT id,title,item_type FROM catalog_items
+            WHERE id IN (SELECT value FROM json_each(:ids))"""), {'ids': json.dumps(ids)})}
+    query = CatalogQuery.create(mode=row['mode'], sources=('eagle',))
+    back = _url('collection_entry', collection_key=row['key'])
+    for item, suggestion in entries:
+        evidence = suggestion['evidence']
+        work = items[item]
+        times = []
+        if work.item_type == 'video':
+            def watch(t):
+                return url_for('catalog.video_watch', item_id=item, mode=row['mode'], source='eagle', t=t, return_to=back)
+            times = [(_timecode(t), watch(t)) for _, t, _ in evidence.get('times', [])]
+            link = times[0][1] if times else watch(0)
+        elif work.item_type == 'album':
+            link = album_detail_link(dict(id=item), query, return_to=back)
+        else:
+            link = url_for('catalog.catalog_image_content', item_id=item, mode=row['mode'], source='eagle')
+        yield dict(title=work.title, link=link, times=times, evidence=evidence, token=token(row, item),
+                   cover=next((v['url'] for v in covers.get(item, ())), ''))
+
+
+@bp.route('/directory/<key>/suggestions/', methods=['GET', 'POST'])
+def person_suggestions(key):
+    from collections import Counter
+    from .person_suggestions import STATUSES, review
+
+    db = _database()
+    revision = CatalogService(db).catalog_revision()
+    row = _row(key)
+    if row['kind'] != 'people' or 'suggestions' not in row:
+        abort(404)
+    status = request.args.get('status', 'pending')
+    scope = request.args.get('credits', 'all')
+    if status not in STATUSES or scope not in ('all', 'solo', 'shared'):
+        abort(400)
+    page = max(1, request.args.get('page', 1, type=int))
+    if request.method == 'POST':
+        try:
+            if not request.form.getlist("selection"):
+                return redirect(request.full_path.rstrip("?"), 303)
+            review(db, row, request.form.getlist('selection'), request.form.get('action'), revision)
+        except ValueError as exc:
+            abort(409, description=str(exc))
+        return redirect(_url('person_suggestions', key=key, status=status, credits=scope, page=page), 303)
+    entries = [(i, s) for i, s in row['suggestions'].items() if scope == 'all' or
+               s['evidence']['conflict'] == (scope == 'shared')]
+    counts = Counter(s['status'] for _, s in entries)
+    entries = [(i, s) for i, s in entries if s['status'] == status]
+    entries.sort(key=lambda pair: (pair[1]['evidence']['conflict'], pair[1]['evidence']['tier'] != 'strong',
+                                   -pair[1]['evidence'].get('score', 0), pair[0]))
+    pages = max(1, (len(entries) + 23) // 24)
+    page = min(page, pages)
+    cards = list(_review_cards(db, row, entries[(page-1)*24:page*24]))
+    return render_template('person_suggestions.html', title=row['label'] + ' · 推薦作品',
+                           row=decorate(db, [row], _sources())[0], cards=cards, link=_url,
+                           status=status, statuses=STATUSES, counts=counts, scope=scope, pages=pages, page=page)

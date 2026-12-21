@@ -30,3 +30,7 @@
 .editor .directory-bar button { font-size:.85rem; cursor:pointer; }
 .editor .directory-bar button:disabled { opacity:.45; cursor:default; }
 .editor label { display:flex; justify-content:space-between; }
+.review-grid { grid-template-columns:repeat(auto-fill,minmax(245px,1fr)); }
+.review-grid article { display:grid; align-content:start; gap:10px; overflow-wrap:anywhere; }
+.review-grid label { display:flex; gap:10px; align-items:center; cursor:pointer; }
+.review-actions { position:sticky; top:76px; z-index:2; padding:12px; background:var(--fo-surface); }
