@@ -238,6 +238,7 @@ def _pick_id(key):
 
 def choices(conn, row):
     """Show ambiguous faces only as explicit choices for this person's visible works."""
+    from .portrait_references import available, vector_id
     items = row.get('face_items')
     if not items:
         return []
@@ -248,21 +249,25 @@ def choices(conn, row):
         for face in json.loads(data):
             image = face['image']
             token = sha256((item + image).encode()).hexdigest()
-            options.append(dict(token=token, item=item, image=image, score=face['score']))
+            options.append(dict(token=token, item=item, image=image, score=face['score'],
+                                vector=vector_id(item,image)))
+    indexed = available(conn, {face['vector'] for face in options})
+    for face in options:
+        face['can_match'] = face.pop('vector') in indexed
     return sorted(options, key=lambda f: (-f['score'], f['token']))
 
 
-def choose(conn, row, token):
+def choose(conn, row, token, *, use_for_matching=True):
     """Pin a copy so future scans cannot silently change a manual choice."""
     face = next((f for f in choices(conn, row) if f['token'] == token), None)
     if not face:
         raise LookupError('候選封面已變動，請重新選擇。')
     conn.execute(text("""INSERT OR REPLACE INTO catalog_artifacts
-        (id,catalog_item_id,artifact_type,content_json,content_text,provider,version,input_fingerprint,created_at)
-        SELECT :id,catalog_item_id,'person_pick',:data,content_text,provider,version,input_fingerprint,:now
+        (id,catalog_item_id,artifact_type,content_json,content_text,provider,version,input_fingerprint,created_at,model)
+        SELECT :id,catalog_item_id,'person_pick',:data,content_text,provider,version,input_fingerprint,:now,:policy
         FROM catalog_artifacts WHERE catalog_item_id=:item AND artifact_type=:kind AND is_current=1"""),
         dict(id=_pick_id(row['key']), item=face['item'], data=json.dumps(face['image']),
-             kind=ARTIFACT, now=utc_now_text()))
+             kind=ARTIFACT, now=utc_now_text(), policy=None if use_for_matching else 'display-only'))
     conn.execute(text("UPDATE directory_preferences SET cover_id=NULL WHERE target=:key"), {'key':row['key']})
 
 
@@ -271,23 +276,33 @@ def forget_choice(conn, key):
                  {'id':_pick_id(key)})
 
 
-def apply_portraits(conn, cards):
+def selected_portraits(conn, cards):
     people = {_pick_id(row['key']): row for row in cards if row.get('face_items')}
     if not people:
-        return
+        return {}
     ids = [row['auto_face'] for row in people.values() if 'auto_face' in row]
-    sql = 'SELECT a.id,a.catalog_item_id,a.content_json' + _ELIGIBLE + """
+    sql = 'SELECT a.id,a.catalog_item_id,a.content_json,a.model' + _ELIGIBLE + """
         AND ((a.artifact_type=:kind AND i.id IN (SELECT value FROM json_each(:ids)))
           OR (a.artifact_type='person_pick' AND a.id IN (SELECT value FROM json_each(:keys))))"""
     automatic, chosen = {}, {}
-    for key, item, data in conn.execute(text(sql), dict(kind=ARTIFACT, ids=json.dumps(ids), keys=json.dumps(list(people)))):
+    for key, item, data, policy in conn.execute(text(sql), dict(kind=ARTIFACT, ids=json.dumps(ids), keys=json.dumps(list(people)))):
         if key in people:
             if item in people[key]['face_items']:
-                chosen[key] = json.loads(data)
+                chosen[key] = (item, json.loads(data), 'display-only' if policy == 'display-only' else 'manual_cover')
         elif faces := json.loads(data):
-            automatic[item] = faces[0]['image']
+            automatic[item] = (item, faces[0]['image'], 'auto_cover')
+    selected = {}
     for key, row in people.items():
-        image = chosen.get(key) or automatic.get(row.get('auto_face'))
-        if image:
+        choice = chosen.get(key) or automatic.get(row.get('auto_face'))
+        if choice:
+            selected[row['key']] = choice
+    return selected
+
+
+def apply_portraits(conn, cards):
+    selected = selected_portraits(conn,cards)
+    for row in cards:
+        if row['key'] in selected:
+            _, image, _ = selected[row['key']]
             row['cover'] = 'data:image/jpeg;base64,' + image
             row['frame'] = (50, 50, 1)

@@ -169,9 +169,10 @@ def _change(row, sources):
     data = dict(key=row['key'], ref=row['ref'], item=item)
     manual = row['kind'] == 'manual'
     if action == 'face' and row['kind'] == 'people':
-        with db.write_transaction() as conn:
+        with user_state_transaction(db) as conn:
             try:
-                choose(conn, row, request.form.get('token'))
+                choose(conn, row, request.form.get('token'),
+                       use_for_matching=request.form.get('match_cover') == '1')
             except LookupError as exc:
                 abort(409, description=str(exc))
         return redirect(_url('collection_entry', collection_key=row['key']), 303)
@@ -183,7 +184,8 @@ def _change(row, sources):
             abort(400)
     elif action not in ('reset', 'edit', 'delete') and item not in row['members']:
         abort(400)
-    transaction = db.write_transaction() if action in ('cover', 'reset') else user_state_transaction(db)
+    transaction = (db.write_transaction() if action in ('cover', 'reset') and row['kind'] != 'people'
+                   else user_state_transaction(db))
     with transaction as conn:
         if action in ('cover', 'reset'):
             if row['kind'] == 'people':
@@ -295,6 +297,8 @@ def _review_cards(db, row, entries):
     covers = HomeDiscoveryService(db).covers([dict(key=i, sample_ids=[i]) for i in ids], ('eagle',))
     with db.engine.connect() as conn:
         images = face_images(conn,observations,visible)
+        if row.get('cover_reference') in observations:
+            images[row['cover_reference']] = row['reference_image']
         items = {r.id: r for r in conn.execute(text("""SELECT id,title,item_type FROM catalog_items
             WHERE id IN (SELECT value FROM json_each(:ids))"""), {'ids': json.dumps(ids+list(seeds))})}
     query = CatalogQuery.create(mode=row['mode'], sources=('eagle',))

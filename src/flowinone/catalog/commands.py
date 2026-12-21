@@ -69,21 +69,27 @@ def register_catalog_commands(app: Flask) -> None:
     @click.option('--workers', type=click.IntRange(1, 6), default=3)
     @click.option('--force', is_flag=True, help='Rescan unchanged works.')
     @click.option('--retry-missing', is_flag=True, help='Sample more frames in solo videos without a portrait.')
-    def refresh_person_portraits(mode, model_dir, workers, force, retry_missing):
+    @click.option('--vectors-only', is_flag=True, help='Index existing face covers without reading original media.')
+    def refresh_person_portraits(mode, model_dir, workers, force, retry_missing, vectors_only):
         """Pick clear faces in indexed Eagle photos and video frames without grouping."""
         import json
         import shutil
         from .person_portraits import refresh
+        from .portrait_references import refresh as refresh_vectors
 
         def progress(done, total, errors):
             click.echo(f'{done}/{total}，讀取失敗 {errors}', err=True)
 
         ffmpeg = shutil.which('ffmpeg')
-        if not ffmpeg:
+        if vectors_only and (force or retry_missing):
+            raise click.UsageError('--vectors-only 無法與 --force 或 --retry-missing 合用。')
+        if not ffmpeg and not vectors_only:
             raise click.ClickException('請先安裝 FFmpeg。')
         try:
-            stats = refresh(_database(), mode, model_dir, workers, ffmpeg, progress,
-                            force=force, retry_missing=retry_missing)
+            db = _database()
+            stats = {} if vectors_only else refresh(db, mode, model_dir, workers, ffmpeg, progress,
+                                                    force=force, retry_missing=retry_missing)
+            stats['cover_vectors'] = refresh_vectors(db, mode, model_dir, workers)
         except (ImportError, ValueError, RuntimeError, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
         click.echo(json.dumps(stats))

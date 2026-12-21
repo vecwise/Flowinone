@@ -10,6 +10,7 @@ from .browse import CatalogService
 from .face_index import LIVE, MODEL
 from .person_portraits import _pick_id
 from .person_suggestions import ensure_person
+from .portrait_references import fallbacks
 from .user_state import user_state_transaction
 
 # Use the same cosine distances as the video matcher. Similarity is not a probability.
@@ -65,17 +66,28 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
         return
     matrix = np.stack(vectors)
     references = []
+    remaining = {}
     for key, row in rows.items():
         refs = pinned[key] or _automatic(provisional[key],matrix)
         row['reference_count'] = len(pinned[key])
         row['auto_reference'] = bool(refs and not pinned[key])
-        references.extend((key, i) for i in refs)
+        if refs:
+            row['reference_source'] = 'pinned' if pinned[key] else 'verified_pair'
+            references.extend((key, *faces[i], matrix[i]) for i in refs)
+        else:
+            remaining[key] = row
+    for key, source, seed, ident, image, blob in fallbacks(conn, remaining, parents, decisions):
+        vector = np.frombuffer(blob, dtype='<f4')
+        if vector.shape != matrix.shape[1:] or not np.isfinite(vector).all():
+            continue
+        rows[key].update(reference_source=source, cover_reference=ident,
+                         reference_image='data:image/jpeg;base64,' + image)
+        references.append((key,ident,seed,None,vector))
     # Batch exact dot products to bound memory, even with many manual references.
     for start in range(0,len(references),32):
         group = references[start:start+32]
-        scores = matrix[[i for _,i in group]] @ matrix.T
-        for (key, i), similarities in zip(group,scores):
-            face, seed, current = faces[i]
+        scores = np.stack([ref[-1] for ref in group]) @ matrix.T
+        for (key, face, seed, current, _), similarities in zip(group,scores):
             for j in np.flatnonzero(similarities >= REVIEW):
                 peer, item, timestamp = faces[j]
                 if item in rows[key]['face_items']:
@@ -84,6 +96,8 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
                 evidence = dict(kind='face', tier='strong' if score >= STRONG else 'review',
                                 score=score, model=MODEL, reference=face, peer=peer, photo=item,
                                 manual=bool(pinned[key]))
+                if face.startswith('cover-'):
+                    evidence['cover_source'] = rows[key]['reference_source']
                 if timestamp is not None:
                     evidence['times'] = [[current, timestamp, round(1-score,5)]]
                 for work in parents.get(item) or [item]:

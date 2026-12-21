@@ -194,4 +194,6 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 
 ### 跨媒體參考臉
 
+[人物封面比對測試](../tests/test_portrait_references.py) 使用合成臉部向量驗證四層優先順序、邊界補白、過期來源與封面快取。兩種桌面尺寸驗證比對來源標示、並排人臉、設定封面時停用與啟用比對，以及署名和審核紀錄保持不變。
+
 [跨媒體測試](../tests/test_person_suggestions.py) 的 `test_person_references_desktop` 在 1280×900 與 1440×900 指定多張參考、同步選封面、解碼左右人臉並移除參考。其餘合成案例驗證跨媒體配對、跳到影片時間點、內頁歸入圖集、隱藏與替換來源、增量更新保留人工參考，以及 GIF 首幀解碼。實際 buffalo_l 模型和私人媒體不進 CI。實機可用 `catalog-refresh-face-index` 後在「待確認」開啟配對照片或影片比對，確認來源與時間點。

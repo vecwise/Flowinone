@@ -51,6 +51,9 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="token" value="{{ face.token }}">
         <span class="directory-cover portrait"><img loading="lazy" src="data:image/jpeg;base64,{{ face.image }}" alt=""></span>
+        {% if face.can_match %}
+        <label><input type="checkbox" name="match_cover" value="1" checked> 缺少其他參考時用此封面比對</label>
+        {% else %}<small>僅供顯示，尚無可用的比對特徵</small>{% endif %}
         <button class="action-button" name="action" value="face">設為人物封面</button>
       </form>
       {% endfor %}
