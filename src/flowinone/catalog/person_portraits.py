@@ -52,7 +52,7 @@ def _inputs(database, mode, retry_missing):
         return signature, root, _origins(conn, works)
 
 
-def _frames(root, row, ffmpeg, retry_missing):
+def timed_frames(root, row, ffmpeg, retry_missing=False, samples=None):
     from .album_face_scan import _original
     from .video_face_scan import _original as video_original, _decode, SCALE, EAGLE_KEY
     from src.file_handler.item_db import _get_video_duration_seconds
@@ -65,8 +65,15 @@ def _frames(root, row, ffmpeg, retry_missing):
         path = _original(root, row.source_key, row.ext)
         frame = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
-            raise ValueError('無法解碼圖片。')
-        yield frame
+            # Some OpenCV builds have no GIF decoder. Read only the first frame.
+            from PIL import Image, ImageOps
+            try:
+                with Image.open(path) as image:
+                    rgb = ImageOps.exif_transpose(image).convert('RGB')
+                    frame = cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
+            except Image.DecompressionBombError as exc:
+                raise ValueError('圖片過大。') from exc
+        yield None, frame
         return
     path = video_original(root, row.source_key, row.ext)
     duration = row.duration_seconds or _get_video_duration_seconds(str(path))
@@ -76,6 +83,8 @@ def _frames(root, row, ffmpeg, retry_missing):
     ratios = [.1, .25, .4, .55, .7, .85, .04, .18, .33, .48, .63, .78, .92]
     if retry_missing:
         ratios.extend((n + .5) / 96 for n in range(96))
+    if samples:
+        ratios = [(n + .5) / samples for n in range(samples)]
     for ratio in ratios:
         try:
             data = _decode(ffmpeg, path, duration * ratio, SCALE).stdout
@@ -85,9 +94,14 @@ def _frames(root, row, ffmpeg, retry_missing):
             frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
             if frame is not None:
                 decoded = True
-                yield frame
+                yield duration * ratio, frame
     if not decoded:
         raise ValueError('無法解碼影片。')
+
+
+def _frames(root, row, ffmpeg, retry_missing):
+    for _, frame in timed_frames(root, row, ffmpeg, retry_missing):
+        yield frame
 
 
 def _crop(model, frame, face):

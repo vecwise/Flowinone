@@ -1,3 +1,4 @@
+import re
 from threading import Thread
 
 import pytest
@@ -108,3 +109,158 @@ def test_person_suggestions_desktop(review_library, width):
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def seed_faces(db, ids):
+    from io import BytesIO
+    from PIL import Image
+    from src.flowinone.catalog.face_index import MODEL
+    from src.flowinone.catalog.video_face_candidates import SOURCE_REVISION
+
+    np = pytest.importorskip('numpy')
+    with db.write_transaction() as c:
+        c.exec_driver_sql('DELETE FROM catalog_video_face_matches')
+        c.exec_driver_sql('DELETE FROM catalog_album_face_profiles')
+        for n, (name, seconds, single) in enumerate([
+            ('eagle-general-video', 8, False), ('eagle-general-image', None, True),
+            ('video', 18, True), ('eagle-general-video', 24, False),
+        ]):
+            item = ids[name]
+            c.exec_driver_sql(f"""INSERT OR IGNORE INTO face_scan_inputs SELECT i.id,?,o.source_key,
+                {SOURCE_REVISION},?,3 FROM catalog_items i JOIN catalog_origins o ON o.catalog_item_id=i.id
+                WHERE i.id=?""", ('a'*64, MODEL, item))
+            jpeg = BytesIO()
+            Image.new('RGB',(224,224),(n*40,80,120)).save(jpeg,'JPEG')
+            vector = np.zeros(512,dtype='<f4')
+            vector[0] = 1
+            c.exec_driver_sql('INSERT INTO face_observations VALUES(?,?,?,?,?,?,?,?)',
+                (f'face-{n}',item,vector.tobytes(),10-n,single,seconds,'[]',jpeg.getvalue()))
+        CatalogService.mark_browse_data_changed(db, connection=c)
+
+
+def test_face_index_scope_and_automatic_seeds(review_library):
+    app,db,ids,key = review_library
+    seed_faces(db, ids)
+    def current():
+        return directory(db,'people','general',('eagle',))[key]
+    assert current()['pending']==0
+    with db.write_transaction() as c:
+        c.exec_driver_sql("UPDATE face_observations SET single_subject=1")
+        c.exec_driver_sql("INSERT INTO catalog_album_members VALUES (?,?)",(ids['album'], ids['eagle-general-image']))
+        CatalogService.mark_browse_data_changed(db, connection=c)
+    assert current()['auto_reference']
+    assert set(current()['suggestions'])=={ids['album'],ids['video']}
+    html = BeautifulSoup(app.test_client().get('/directory/'+key+'/suggestions/'+SCOPE).data,'html.parser')
+    assert len(html.select('.face-pair img'))==4
+    assert html.find('a',string='查看配對照片 ↗')['href'].startswith('/catalog/items/')
+    assert 't=18' in html.find('a',string='00:18.000')['href']
+    CatalogService(db).record_event(ids['eagle-general-image'],'hide')
+    assert set(current()['suggestions'])=={ids['video']}
+    with db.write_transaction() as c:
+        c.exec_driver_sql("UPDATE face_scan_inputs SET source_revision='outdated' WHERE item_id=?",(ids['video'],))
+        CatalogService.mark_browse_data_changed(db, connection=c)
+    assert current()['pending']==0
+
+
+@pytest.mark.parametrize('width',[1280,1440])
+def test_person_references_desktop(review_library,width):
+    from playwright.sync_api import sync_playwright, expect
+    app,db,ids,key = review_library
+    seed_faces(db, ids)
+    server = make_server('127.0.0.1',0,app,threaded=True)
+    thread = Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport=dict(width=width,height=900))
+            page.set_default_timeout(6000)
+            base = f'http://127.0.0.1:{server.server_port}'
+            page.goto(base+'/collections/'+key+'/'+SCOPE)
+            page.get_by_text('選擇封面',exact=True).click()
+            refs = page.locator('#references')
+            refs.get_by_label('同時設為封面').first.check()
+            refs.get_by_text('設為比對參考',exact=True).first.click()
+            expect(refs.get_by_text('移除參考臉')).to_have_count(1)
+            refs.get_by_text('設為比對參考',exact=True).first.click()
+            expect(refs.get_by_text('移除參考臉')).to_have_count(2)
+            refs.get_by_text('查看推薦作品').click()
+            expect(page.locator('.face-pair')).to_have_count(2)
+            expect(page.locator('.directory-profile img')).to_have_attribute('src',re.compile('^data:image/jpeg'))
+            assert page.locator('.face-pair img').evaluate_all('async imgs=>{await Promise.all(imgs.map(i=>i.decode()));return imgs.every(i=>i.naturalWidth===224)}')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            page.get_by_text('管理參考臉',exact=True).click()
+            refs.get_by_text('移除參考臉').first.click()
+            expect(refs.get_by_text('移除參考臉')).to_have_count(1)
+            refs.get_by_text('移除參考臉').first.click()
+            expect(refs.get_by_text('移除參考臉')).to_have_count(0)
+            refs.get_by_text('查看推薦作品').click()
+            expect(page.get_by_text('待確認 0',exact=True)).to_be_visible()
+            with db.engine.connect() as c:
+                assert not c.exec_driver_sql('SELECT 1 FROM item_people').first()
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_face_index_incremental_and_pinned_frames(review_library, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from src.flowinone.catalog import album_face_model, face_index, video_face_scan
+    from src.flowinone.catalog.face_matching import set_reference
+
+    np = pytest.importorskip('numpy')
+    cv = pytest.importorskip('cv2')
+    app,db,ids,key = review_library
+    item = ids['eagle-general-video']
+    face = np.array([60,60,110,110,90,95,130,95,0,0,0,0,0,0,.95])
+    model = SimpleNamespace(cv=cv,np=np,detect=lambda frame:[face],encode=lambda *_:np.ones(512))
+    monkeypatch.setattr(album_face_model,'BuffaloFaceModels',lambda *a,**k:model)
+    monkeypatch.setattr(video_face_scan,'indexed_root',lambda *_:('a'*64,tmp_path))
+    monkeypatch.setattr(face_index,'inputs',lambda *_:{item})
+    monkeypatch.setattr(face_index,'timed_frames',lambda *a,samples: [
+        (n+.5,np.zeros((250,250,3),np.uint8)) for n in range(samples)])
+    args = db,'general',tmp_path,1,'ffmpeg',lambda *_:None
+    assert face_index.refresh(*args)==dict(checked=1,observations=3,errors=0)
+    assert face_index.refresh(*args)['checked']==0
+    with db.engine.connect() as c:
+        ident = c.exec_driver_sql('SELECT id FROM face_observations WHERE seconds=2.5').scalar_one()
+    row = directory(db,'people','general',('eagle',))[key]
+    set_reference(db,row,ident,False,False,CatalogService(db).catalog_revision())
+    assert face_index.refresh(*args,frames=1,force=True)['checked']==1
+    assert directory(db,'people','general',('eagle',))[key]['reference_count']==1
+    with db.write_transaction() as c:
+        c.exec_driver_sql("""UPDATE catalog_origins SET metadata_json=json_set(metadata_json,
+            '$.source_fingerprint','rev2') WHERE catalog_item_id=?""",(item,))
+    assert face_index.refresh(*args)['checked']==1
+    with db.write_transaction() as c:
+        c.exec_driver_sql("UPDATE catalog_origins SET metadata_json=json_set(metadata_json,'$.ext','url') WHERE catalog_item_id=?",(item,))
+    assert face_index.refresh(*args,force=True)['checked']==0
+    with db.engine.connect() as c:
+        assert not c.exec_driver_sql('SELECT 1 FROM person_face_references').first()
+        assert not c.exec_driver_sql('PRAGMA foreign_key_check').all()
+
+
+def test_offline_gif_decode(tmp_path,monkeypatch,review_library):
+    from types import SimpleNamespace
+    from PIL import Image
+    from src.flowinone.catalog.person_portraits import timed_frames
+    cv = pytest.importorskip('cv2')
+    monkeypatch.setattr(cv,'imdecode',lambda *_:None)
+    folder = tmp_path / 'ABC.info'
+    folder.mkdir()
+    Image.new('RGB',(120,80),'blue').save(folder/'test.gif')
+    row = SimpleNamespace(source_key='ABC',item_type='image',ext='gif')
+    seconds, frame = next(timed_frames(tmp_path,row,'ffmpeg'))
+    assert seconds is None and frame.shape==(80,120,3)
+    assert frame[0,0].tolist()==[255,0,0]
+
+
+def test_index_refuses_inactive_library(review_library, monkeypatch):
+    from src.flowinone.catalog.eagle_library import EagleLibraryService
+    from src.flowinone.catalog.face_index import inputs
+    _, db, _, _ = review_library
+    monkeypatch.setattr(EagleLibraryService, 'status', lambda self: {'allowed': False})
+    with pytest.raises(ValueError, match='主要資源庫'):
+        inputs(db, 'general', 4)

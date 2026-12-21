@@ -5,6 +5,13 @@
 <main id="main-content" class="container directory">
   <a href="{{ link('collection_entry',collection_key=row.key) }}">← 返回人物集合</a>
   <div class="directory-profile">{{ ui.cover(row) }}<h1>{{ row.label }} · 推薦作品</h1></div>
+  <div class="directory-bar">
+    {% if row.reference_count %}<span>已指定 {{ row.reference_count }} 張參考臉</span>
+    {% elif row.auto_reference %}<span>使用單人署名作品中的相似人臉比對</span>
+    {% else %}<span>目前僅依同群作品推薦</span>{% endif %}
+    <a href="{{ link('directory_edit',key=row.key) }}#references">管理參考臉</a>
+    <a href="{{ link('person_suggestions',key=row.key,status=status,credits=scope,page=page,refresh=1) }}">重新比對</a>
+  </div>
   <nav class="directory-bar" aria-label="確認狀態">
     {% for key,label in statuses.items() %}<a href="{{ link('person_suggestions',key=row.key,status=key,credits=scope) }}" {% if status==key %}aria-current="page"{% endif %}>{{ label }} {{ counts[key] }}</a>{% endfor %}
   </nav>
@@ -29,12 +36,20 @@
       {% for card in cards %}
       <article>
         <label><input type="checkbox" name="selection" value="{{ card.token }}"> {{ card.title }}</label>
+        {% if card.reference and card.peer %}
+        <div class="face-pair">
+          <div><span class="directory-cover portrait"><img src="{{ card.reference }}" alt="參考臉"></span>{{ '已指定' if card.evidence.manual else '自動參考' }}</div>
+          <div><span class="directory-cover portrait"><img src="{{ card.peer }}" alt="候選臉"></span>待比對</div>
+        </div>
+        {% endif %}
         <a target="_blank" rel="noopener" href="{{ card.link }}">
           {% if card.cover %}<span class="directory-cover"><img loading="lazy" src="{{ card.cover }}" alt=""></span>{% endif %}
           查看作品 ↗
         </a>
         {% if card.evidence.conflict %}<strong>已有其他署名</strong>{% endif %}
-        <small>{{ '同群相簿' if card.evidence.kind=='album' else '同群影片' }} · {{ '強候選' if card.evidence.tier=='strong' else '待複核' }}</small>
+        <small>{{ {'album':'同群相簿','video':'同群影片','face':'人臉比對'}[card.evidence.kind] }} · {{ '強候選' if card.evidence.tier=='strong' else '待複核' }}</small>
+        {% if card.photo %}<a target="_blank" rel="noopener" href="{{ card.photo }}">查看配對照片 ↗</a>{% endif %}
+        {% if card.known %}<a target="_blank" rel="noopener" href="{{ card.known }}">對照已署名作品 ↗</a>{% endif %}
         <div class="directory-bar">{% for time,url in card.times %}<a target="_blank" rel="noopener" href="{{ url }}">{{ time }}</a>{% endfor %}</div>
       </article>
       {% endfor %}

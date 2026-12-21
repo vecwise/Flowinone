@@ -159,6 +159,8 @@ conda run -n py3.11 flask --app run catalog-refresh-person-portraits --mode nsfw
 
 依目錄選擇 `--mode general`、`--mode nsfw` 或 `--mode music`。預設跳過版本未變的作品。`--force` 重掃全部符合範圍的作品。`--retry-missing` 只針對尚無自動人臉候選的人物，在單獨署名影片多取 96 幀。結果存入本機 Flowinone 資料庫，不改動 Eagle。詳見[選擇封面](docs/smart-collections.md#選擇封面)。
 
+跨媒體推薦另用 `catalog-refresh-face-index` 建立本機特徵索引。人物集合的「待確認」可逐筆或批次確認、排除、稍後處理與撤銷。詳見[人物作品推薦與參考臉](docs/smart-collections.md#人物作品推薦)。
+
 ### 同群影片
 
 「影片資訊」會列出「同群影片」。展開可查看目前模式與來源下的強候選、待複核影片和兩邊的代表畫面時間。點本片時間可跳到畫面，點候選時間可開啟對方影片並定位。演員署名由原有的人工確認流程管理。

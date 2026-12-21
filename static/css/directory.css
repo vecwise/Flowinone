@@ -34,3 +34,6 @@
 .review-grid article { display:grid; align-content:start; gap:10px; overflow-wrap:anywhere; }
 .review-grid label { display:flex; gap:10px; align-items:center; cursor:pointer; }
 .review-actions { position:sticky; top:76px; z-index:2; padding:12px; background:var(--fo-surface); }
+.face-pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; text-align:center; font-size:.88rem; }
+.face-pair .portrait { margin-bottom:6px; }
+#references { scroll-margin-top:96px; }

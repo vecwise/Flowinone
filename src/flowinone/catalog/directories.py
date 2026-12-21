@@ -70,12 +70,12 @@ def _links(conn, kind, mode, aliases):
         yield ref, label, item
 
 
-def directory(database, kind, mode, sources):
+def directory(database, kind, mode, sources, *, refresh=False):
     if kind not in KINDS or mode not in HOME_MODES or kind in ('smart', 'favorites'):
         raise LookupError(kind)
     cache = g.setdefault('directory_rows', {}) if has_request_context() else {}
     context = (database.path, kind, mode, tuple(sources))
-    if context in cache:
+    if not refresh and context in cache:
         return cache[context]
     # A new request for sorting, paging or opening a card shares the same projection.
     # Keep the order and member sets immutable to callers. Preferences are overlaid separately.
@@ -85,7 +85,7 @@ def directory(database, kind, mode, sources):
     with _LOCK:
         recent = _CACHE.setdefault(database, OrderedDict())
         hit = recent.get(key)
-        if hit and hit[0] == revision:
+        if not refresh and hit and hit[0] == revision:
             recent.move_to_end(key)
             cache[context] = hit[1]
             return hit[1]
@@ -141,7 +141,7 @@ def _build(database, kind, mode, sources):
             from .person_suggestions import add_suggestions
             for row in rows.values():
                 row["suggestions"] = {}
-            add_suggestions(conn, rows, owners, visible)
+            add_suggestions(conn, rows, owners, visible, edges)
     return rows
 
 
@@ -158,14 +158,14 @@ def _portraits(conn, rows, owners):
             row.setdefault("portrait", (crop.photo, crop.x, crop.y, crop.zoom))
 
 
-def resolve(database, key, sources=None):
+def resolve(database, key, sources=None, *, refresh=False):
     if sources is None:
         from src.flowinone.web.browse_sources import current_sources
         sources = current_sources() if has_request_context() else CATALOG_SOURCES
     parts = key.split('-', 3)
     if len(parts) != 4:
         raise LookupError(key)
-    row = directory(database, parts[1], parts[2], sources).get(key)
+    row = directory(database, parts[1], parts[2], sources, refresh=refresh).get(key)
     if not row:
         raise LookupError(key)
     return row

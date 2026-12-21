@@ -1,0 +1,136 @@
+"""Compare local observations to confirmed faces or consistent solo credits."""
+from collections import defaultdict
+import base64
+import json
+
+from sqlalchemy import text
+
+from src.flowinone.identifiers import utc_now_text
+from .browse import CatalogService
+from .face_index import LIVE, MODEL
+from .person_portraits import _pick_id
+from .person_suggestions import ensure_person
+from .user_state import user_state_transaction
+
+# Use the same cosine distances as the video matcher. Similarity is not a probability.
+REVIEW = .50
+STRONG = .60
+
+
+def _parents(edges, visible):
+    parents = defaultdict(list)
+    for album, photo in edges:
+        if (album in visible and photo in visible and visible[album]['item_type'] == 'album'
+                and visible[photo]['item_type'] == 'image'):
+            parents[photo].append(album)
+    return parents
+
+
+def _automatic(indices, matrix):
+    """A provisional reference must agree with another independent frame."""
+    for pos, i in enumerate(indices):
+        for j in indices[pos+1:]:
+            if matrix[i] @ matrix[j] >= STRONG:
+                return [i,j]
+    return []
+
+
+def match(conn, rows, owners, visible, edges, decisions, offer):
+    if not rows or not conn.exec_driver_sql('SELECT 1 FROM face_observations LIMIT 1').first():
+        return
+    try:
+        import numpy as np
+    except ImportError:
+        # A portable DB can be opened with just the base dependencies.
+        return
+    parents = _parents(edges, visible)
+    confirmed = set(conn.exec_driver_sql('SELECT target,face_id FROM person_face_references').tuples().all())
+    pinned, provisional = defaultdict(list), defaultdict(list)
+    faces, vectors = [], []
+    sql = 'SELECT f.id,f.item_id,f.seconds,f.single_subject,f.embedding' + LIVE + ' ORDER BY f.quality DESC,f.id'
+    for ident, item, seconds, single, blob in conn.execute(text(sql), {'model':MODEL}):
+        if item not in visible:
+            continue
+        index = len(faces)
+        faces.append((ident,item,seconds))
+        vectors.append(np.frombuffer(blob, dtype='<f4'))
+        keys = owners.get(item, ())
+        for key in keys:
+            if (key,ident) in confirmed:
+                pinned[key].append(index)
+            elif (single and len(keys)==1 and len(provisional[key]) < 24
+                  and not any(decisions.get((key,i)) == 'accepted' for i in [item,*parents.get(item,())])):
+                provisional[key].append(index)
+    if not faces:
+        return
+    matrix = np.stack(vectors)
+    references = []
+    for key, row in rows.items():
+        refs = pinned[key] or _automatic(provisional[key],matrix)
+        row['reference_count'] = len(pinned[key])
+        row['auto_reference'] = bool(refs and not pinned[key])
+        references.extend((key, i) for i in refs)
+    # Batch exact dot products to bound memory, even with many manual references.
+    for start in range(0,len(references),32):
+        group = references[start:start+32]
+        scores = matrix[[i for _,i in group]] @ matrix.T
+        for (key, i), similarities in zip(group,scores):
+            face, seed, current = faces[i]
+            for j in np.flatnonzero(similarities >= REVIEW):
+                peer, item, timestamp = faces[j]
+                if item in rows[key]['face_items']:
+                    continue
+                score = round(min(1., float(similarities[j])), 5)
+                evidence = dict(kind='face', tier='strong' if score >= STRONG else 'review',
+                                score=score, model=MODEL, reference=face, peer=peer, photo=item,
+                                manual=bool(pinned[key]))
+                if timestamp is not None:
+                    evidence['times'] = [[current, timestamp, round(1-score,5)]]
+                for work in parents.get(item) or [item]:
+                    offer(key, seed, work, evidence)
+
+
+def face_images(conn, ids, visible):
+    if not ids:
+        return {}
+    sql = 'SELECT f.id,f.item_id,f.jpeg' + LIVE + ' AND f.id IN (SELECT value FROM json_each(:ids))'
+    return {face: 'data:image/jpeg;base64,' + base64.b64encode(jpeg).decode('ascii')
+            for face, item, jpeg in conn.execute(text(sql), dict(model=MODEL,ids=json.dumps(sorted(ids))))
+            if item in visible}
+
+
+def reference_options(conn, row, page):
+    sql = """SELECT f.id, EXISTS(SELECT 1 FROM person_face_references r
+        WHERE r.target=:key AND r.face_id=f.id) pinned""" + LIVE + """
+        AND f.item_id IN (SELECT value FROM json_each(:items))
+        ORDER BY pinned DESC,f.quality DESC,f.id LIMIT 25 OFFSET :offset"""
+    values = dict(model=MODEL,key=row['key'],items=json.dumps(sorted(row['face_items'])),offset=24*(page-1))
+    choices = conn.execute(text(sql),values).all()
+    images = face_images(conn,{r.id for r in choices[:24]},row['face_items'])
+    return [dict(id=r.id,image=images[r.id],pinned=r.pinned) for r in choices[:24] if r.id in images], len(choices)>24
+
+
+def set_reference(db, row, face, remove, cover, revision):
+    now = utc_now_text()
+    with user_state_transaction(db) as conn:
+        conn.exec_driver_sql('BEGIN IMMEDIATE')
+        if CatalogService(db).catalog_revision() != revision:
+            raise ValueError('作品已變更，請重新整理。')
+        sql = 'SELECT f.item_id,f.jpeg,s.library,s.source_key,s.source_revision' + LIVE + ' AND f.id=:id'
+        selected = conn.execute(text(sql), dict(model=MODEL,id=face)).first()
+        if not selected or selected.item_id not in row['face_items']:
+            raise ValueError('請重新選擇人物參考臉。')
+        if remove:
+            conn.exec_driver_sql('DELETE FROM person_face_references WHERE target=? AND face_id=?',
+                                 (row['key'],face))
+            return
+        person = ensure_person(conn,row,now)
+        conn.exec_driver_sql('INSERT OR IGNORE INTO person_face_references VALUES(?,?,?,?)',
+                             (row['key'],person,face,now))
+        if cover:
+            data = json.dumps(base64.b64encode(selected.jpeg).decode('ascii'))
+            conn.exec_driver_sql("""INSERT OR REPLACE INTO catalog_artifacts
+                (id,catalog_item_id,artifact_type,content_json,content_text,provider,version,input_fingerprint,created_at)
+                VALUES(?,?,'person_pick',?,?,?,?,?,?)""", (_pick_id(row['key']),selected.item_id,data,
+                selected.source_key,selected.library,MODEL,selected.source_revision,now))
+            conn.exec_driver_sql('UPDATE directory_preferences SET cover_id=NULL WHERE target=?',(row['key'],))

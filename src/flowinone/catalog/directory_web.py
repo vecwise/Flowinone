@@ -29,9 +29,9 @@ def _url(endpoint, **values):
     return url_for('catalog.' + endpoint, mode=current_mode(), source=explicit_sources(), **values)
 
 
-def _row(key):
+def _row(key, *, refresh=False):
     try:
-        row = resolve(_database(), key, _sources())
+        row = resolve(_database(), key, _sources(), refresh=refresh)
     except LookupError:
         abort(404)
     if row['mode'] != current_mode():
@@ -233,7 +233,18 @@ def _change(row, sources):
 
 @bp.route('/directory/<key>/edit/', methods=['GET', 'POST'])
 def directory_edit(key):
+    from .face_matching import reference_options, set_reference
+    revision = CatalogService(_database()).catalog_revision()
     row, sources = _row(key), _sources()
+    if request.method == 'POST' and request.form.get('action') in ('reference','unreference'):
+        if not row.get('face_items') or 'eagle' not in sources:
+            abort(404)
+        try:
+            set_reference(_database(), row, request.form.get('observation'), request.form['action']=='unreference',
+                          bool(request.form.get('cover')), revision)
+        except ValueError as exc:
+            abort(409, description=str(exc))
+        return redirect(_url('directory_edit',key=key,refs=1) + '#references',303)
     if request.method == 'POST':
         try:
             return _change(row, sources)
@@ -254,13 +265,17 @@ def directory_edit(key):
         abort(400)
     items = visible_items(catalog, payload, query) if sources else []
     portraits = []
+    references, more_refs = [], False
+    ref_page = min(100000, max(1,request.args.get('refs',1,type=int)))
     if row['kind'] == 'people' and 'eagle' in sources:
         with _database().engine.connect() as conn:
             portraits = choices(conn, row)
+            references, more_refs = reference_options(conn,row,ref_page)
     face_page = max(1, request.args.get('faces', 1, type=int))
     start = (face_page - 1) * 24
     return render_template('directory_edit.html', title='整理集合 · Flowinone', row=row, pick=pick,
                            portraits=portraits[start:start+24], face_page=face_page, more_faces=len(portraits)>start+24,
+                           references=references, more_refs=more_refs, ref_page=ref_page,
                            media_labels=MEDIA_LABELS, query=query, items=items, link=_url,
                            next_cursor=payload['next_cursor'])
 
@@ -268,20 +283,38 @@ def directory_edit(key):
 def _review_cards(db, row, entries):
     import json
     from .albums import album_detail_link
+    from .face_matching import face_images
+    from .home_scope import browse_scope
     from .person_suggestions import token
     from .video_face_candidates import _timecode
 
     ids = [item for item, _ in entries]
+    visible, edges = browse_scope(db,row['mode'],('eagle',))
+    seeds = {s['evidence']['seed'] for _,s in entries if s['evidence']['seed'] in row['face_items']}
+    observations = {s['evidence'][k] for _,s in entries for k in ('reference','peer') if k in s['evidence']}
     covers = HomeDiscoveryService(db).covers([dict(key=i, sample_ids=[i]) for i in ids], ('eagle',))
     with db.engine.connect() as conn:
+        images = face_images(conn,observations,visible)
         items = {r.id: r for r in conn.execute(text("""SELECT id,title,item_type FROM catalog_items
-            WHERE id IN (SELECT value FROM json_each(:ids))"""), {'ids': json.dumps(ids)})}
+            WHERE id IN (SELECT value FROM json_each(:ids))"""), {'ids': json.dumps(ids+list(seeds))})}
     query = CatalogQuery.create(mode=row['mode'], sources=('eagle',))
     back = _url('collection_entry', collection_key=row['key'])
     for item, suggestion in entries:
         evidence = suggestion['evidence']
         work = items[item]
         times = []
+        photo = None
+        seed = evidence['seed']
+        known = None
+        if seed in seeds and seed in visible:
+            if items[seed].item_type == 'video':
+                t = evidence.get('times', [[0]])[0][0]
+                known = url_for('catalog.video_watch', item_id=seed, mode=row['mode'], source='eagle',
+                                t=t or 0, return_to=back)
+            elif items[seed].item_type == 'album':
+                known = album_detail_link(dict(id=seed), query, return_to=back)
+            else:
+                known = url_for('catalog.catalog_image_content', item_id=seed,mode=row['mode'],source='eagle')
         if work.item_type == 'video':
             def watch(t):
                 return url_for('catalog.video_watch', item_id=item, mode=row['mode'], source='eagle', t=t, return_to=back)
@@ -289,9 +322,13 @@ def _review_cards(db, row, entries):
             link = times[0][1] if times else watch(0)
         elif work.item_type == 'album':
             link = album_detail_link(dict(id=item), query, return_to=back)
+            if evidence.get('photo') in visible and (item,evidence['photo']) in edges:
+                photo = url_for('catalog.catalog_image_content', item_id=evidence['photo'],mode=row['mode'],source='eagle')
         else:
             link = url_for('catalog.catalog_image_content', item_id=item, mode=row['mode'], source='eagle')
         yield dict(title=work.title, link=link, times=times, evidence=evidence, token=token(row, item),
+                   photo=photo, known=known,
+                   reference=images.get(evidence.get('reference')),peer=images.get(evidence.get('peer')),
                    cover=next((v['url'] for v in covers.get(item, ())), ''))
 
 
@@ -302,7 +339,7 @@ def person_suggestions(key):
 
     db = _database()
     revision = CatalogService(db).catalog_revision()
-    row = _row(key)
+    row = _row(key, refresh=request.args.get('refresh') == '1')
     if row['kind'] != 'people' or 'suggestions' not in row:
         abort(404)
     status = request.args.get('status', 'pending')

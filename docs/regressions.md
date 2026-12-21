@@ -191,3 +191,7 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 ### 人物推薦與審核
 
 [人物推薦測試](../tests/test_person_suggestions.py) 在兩種桌面尺寸確認從目錄進入推薦、排除、恢復、批次加入、保留人物網址與撤銷單筆。合成資料也涵蓋影片時間點、不同模式、來源限制、隱藏及來源版本變更後拒絕過期操作。
+
+### 跨媒體參考臉
+
+[跨媒體測試](../tests/test_person_suggestions.py) 的 `test_person_references_desktop` 在 1280×900 與 1440×900 指定多張參考、同步選封面、解碼左右人臉並移除參考。其餘合成案例驗證跨媒體配對、跳到影片時間點、內頁歸入圖集、隱藏與替換來源、增量更新保留人工參考，以及 GIF 首幀解碼。實際 buffalo_l 模型和私人媒體不進 CI。實機可用 `catalog-refresh-face-index` 後在「待確認」開啟配對照片或影片比對，確認來源與時間點。

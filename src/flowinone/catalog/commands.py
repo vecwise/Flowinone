@@ -17,6 +17,39 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-refresh-face-index')
+    @click.option('--mode', required=True, type=click.Choice(['general', 'nsfw', 'music']))
+    @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)
+    @click.option('--workers', type=click.IntRange(1, 6), default=3)
+    @click.option('--photos', type=click.IntRange(2, 256), default=4, show_default=True)
+    @click.option('--frames', type=click.IntRange(1, 64), default=3, show_default=True)
+    @click.option('--force', is_flag=True, help='Rescan unchanged works.')
+    def refresh_face_index(mode, model_dir, workers, photos, frames, force):
+        """Index visible Eagle photos and video frames for person review."""
+        import json
+        import shutil
+        from filelock import FileLock, Timeout
+        from .face_index import refresh
+
+        db = _database()
+        def progress(done, total, errors):
+            click.echo(f'{done}/{total}，讀取失敗 {errors}', err=True)
+
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            raise click.ClickException('請先安裝 FFmpeg。')
+        try:
+            with FileLock(str(db.path) + '.faces.lock', timeout=0):
+                stats = refresh(db, mode, model_dir, workers, ffmpeg, progress,
+                                photos=photos, frames=frames, force=force)
+        except Timeout as exc:
+            raise click.ClickException('已有另一個人臉索引作業。') from exc
+        except (ImportError, ValueError, RuntimeError, OSError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(json.dumps(stats))
+        if stats['errors']:
+            raise click.ClickException('部分作品未能讀取，重跑可接續。')
+
     @app.cli.command('catalog-refresh-person-portraits')
     @click.option('--mode', required=True, type=click.Choice(['general', 'nsfw', 'music']))
     @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)

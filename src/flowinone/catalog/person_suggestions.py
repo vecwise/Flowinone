@@ -38,7 +38,7 @@ def _pairs(conn, library, visible):
                 yield right, left, dict(kind='video', tier=tier, times=[[b,a,d] for a,b,d in times])
 
 
-def add_suggestions(conn, rows, owners, visible):
+def add_suggestions(conn, rows, owners, visible, edges):
     library = conn.exec_driver_sql("SELECT source_signature FROM catalog_sync_state WHERE source_kind='eagle'").scalar()
     if not library:
         return
@@ -71,6 +71,8 @@ def add_suggestions(conn, rows, owners, visible):
             key = next(iter(keys))
             if decisions.get((key, seed)) != 'accepted':
                 offer(key, seed, item, evidence)
+    from .face_matching import match
+    match(conn, rows, owners, visible, edges, decisions, offer)
     for row in rows.values():
         row['pending'] = sum(s['status'] == 'pending' for s in row['suggestions'].values())
 
