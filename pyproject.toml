@@ -33,6 +33,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "playwright"]
 vision = ["pytesseract>=0.3.13"]
+image-search = ["openai-clip>=1.0.1", "torch>=2", "torchvision", "numpy>=1.26", "opencv-python>=4.8"]
 face-groups = [
     "filelock>=3.13",
     "numpy>=1.26",

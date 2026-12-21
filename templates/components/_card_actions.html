@@ -27,11 +27,7 @@
   {% elif item.menu_root in ['internal','external'] and item.collection_path %}
     <a href="{{ url_for('local.view_both', folder_path=item.collection_path, src=item.menu_root, mode=mode)|ui_href }}">{{ icon('M2 6h8l2 2h10v12H2Z') }}前往所在資料夾</a>
   {% endif %}
-  {% if item.catalog_item and item.item_type == 'image' and item.launch_source == 'local' %}
-  <button type="button" data-catalog-similar-item="{{ item.id }}">{{ icon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6') }}找相似圖片</button>
-  {% elif catalog_id %}
-  <button type="button" data-card-related="{{ catalog_id }}" {% if eagle_management %}data-item-mode="{{ item.browse_mode }}"{% endif %} aria-haspopup="dialog">{{ icon('M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6') }}找相似作品</button>
-  {% endif %}
+  {% include 'components/_explore_actions.html' %}
   {% if catalog_id %}
   <a data-edit-tags aria-haspopup="dialog" href="{{ url_for('local.inventory_detail', item_id=catalog_id) }}">{{ icon('M3 3h9l9 9-9 9-9-9ZM8 8h.1') }}分類與標籤</a>
   {% endif %}

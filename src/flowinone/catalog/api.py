@@ -365,6 +365,42 @@ def _preview_query() -> CatalogQuery:
         mode=request.args.get('mode'), folder=request.args.get("folder"), bookmark_group=request.args.get("bookmark_group"), archive=request.args.get("archive")))
 
 
+@bp.get('/api/catalog/items/<item_id>/explore')
+def api_explore(item_id):
+    from .explore import explore
+    try:
+        payload = explore(CatalogService(_database()), _preview_query(), item_id,
+                          request.args.get('kind'), request.args.get('selected', ''),
+                          request.args.get('include') == '1')
+    except LookupError:
+        return api_error('目前瀏覽範圍找不到此項目，請重新選擇。', 404)
+    except ImportError:
+        return api_error('請安裝本機搜尋所需的 numpy。', 503)
+    except ValueError as exc:
+        return api_error(str(exc), 400)
+    return payload, 200, {'Cache-Control': 'private, no-store'}
+
+
+@bp.route('/api/catalog/items/<item_id>/explore-analysis', methods=['GET', 'POST'])
+def api_explore_analysis(item_id):
+    from .explore import analysis_target
+    db = _database()
+    queue = JobQueue(db)
+    if request.method == 'GET':
+        job = queue.get(request.args.get('job', ''))
+        if not job or job['job_type'] != 'catalog_explore' or job['payload']['item_id'] != item_id:
+            return api_error('找不到分析工作。', 404)
+        return {'status': job['status']}, 200, {'Cache-Control': 'no-store'}
+    parse_json(EmptyRequest)
+    try:
+        query = _preview_query()
+        target = analysis_target(db, query.mode, query.sources, item_id, request.args.get('kind'))
+    except LookupError:
+        return api_error('找不到可分析的作品。', 404)
+    job = queue.queue('catalog_explore', resource_id=None, payload=target, force=True, priority=25)
+    return {'job': job['id']}, 202
+
+
 @bp.get("/api/catalog/items/<item_id>/similar-images")
 def api_similar_images(item_id: str):
     query = parse_query(SimilarImageQuery, list_fields=('source',))

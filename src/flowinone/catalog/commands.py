@@ -17,6 +17,19 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-refresh-visual-index')
+    @click.option('--source', type=click.Choice(['local', 'eagle']), required=True)
+    @click.option('--force', is_flag=True)
+    def refresh_visual_index(source, force):
+        """Encode new or changed images with local CLIP weights."""
+        from .visual_index import encoder, refresh
+        try:
+            stats = refresh(_database(), source, encoder(),
+                            lambda n, total, counts: click.echo(f'{n}/{total} {counts}', err=True), force)
+        except (ImportError, ValueError, RuntimeError, OSError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(stats)
+
     @app.cli.command('catalog-refresh-face-index')
     @click.option('--mode', required=True, type=click.Choice(['general', 'nsfw', 'music']))
     @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)

@@ -27,43 +27,6 @@
     dialog.showModal();
   }
 
-  async function related(id, mode) {
-    show('相似作品');
-    content.textContent = '正在尋找相關作品…';
-    const query = new URLSearchParams({mode: mode || document.body.dataset.browseMode, limit: 12});
-    const current = new URL(location.href);
-    for (const source of current.searchParams.getAll('source')) query.append('source', source);
-    const channel = current.searchParams.get('channel');
-    if (channel) query.set('channel', channel);
-    const controller = new AbortController();
-    dialog.addEventListener('close', () => controller.abort(), {once: true});
-    try {
-      const response = await fetch('/api/catalog/items/' + encodeURIComponent(id) + '/related?' + query,
-        {signal: controller.signal});
-      if (!response.ok) throw new Error();
-      const {items} = await response.json();
-      content.replaceChildren();
-      for (const item of items) {
-        const target = item.album_detail_uri || item.watch_uri || item.launch_uri;
-        if (!target) continue;
-        const url = new URL(target, location.origin);
-        if (!['http:', 'https:'].includes(url.protocol)) continue;
-        const link = document.createElement('a');
-        link.className = 'card-related';
-        link.href = url;
-        if (url.origin !== location.origin) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
-        const image = document.createElement('img');
-        image.alt = '';
-        image.src = item.thumbnail_ref || '/static/default_thumbnail.svg';
-        link.append(image, item.title);
-        content.append(link);
-      }
-      if (!content.childElementCount) content.textContent = '目前沒有相似作品。';
-    } catch (_) {
-      if (!controller.signal.aborted) content.textContent = '無法取得相似作品，請稍後再試。';
-    }
-  }
-
   async function hide(id, card, hidden) {
     const response = await fetch('/api/catalog/items/' + encodeURIComponent(id) + '/events', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -91,15 +54,19 @@
     positionMenu(menu, event.clientX, event.clientY);
   });
 
+  function menuTop() {
+    return Math.max(0, document.querySelector('.app-header')?.getBoundingClientRect().bottom || 0) + 8;
+  }
+
   function positionMenu(menu, x, y) {
     const panel = menu.querySelector('.gallery-card-more-actions');
-    panel.style.maxHeight = '';
+    panel.style.maxHeight = Math.min(innerHeight * .65, innerHeight - menuTop() - 8) + 'px';
     panel.style.right = '0';
     panel.style.top = '0';
     panel.style.bottom = 'auto';
     const rect = panel.getBoundingClientRect();
     panel.style.right = (rect.left - Math.max(8, Math.min(x, innerWidth - rect.width - 8))) + 'px';
-    panel.style.top = (Math.max(8, Math.min(y, innerHeight - rect.height - 8)) - rect.top) + 'px';
+    panel.style.top = (Math.max(menuTop(), Math.min(y, innerHeight - rect.height - 8)) - rect.top) + 'px';
     menu.dataset.atPointer = JSON.stringify([x, y]);
   }
 
@@ -139,8 +106,9 @@
     if (bounds.left < 8) panel.style.right = (bounds.left - 8) + 'px';
     const anchor = menu.querySelector('summary').getBoundingClientRect();
     const maxHeight = menu.closest('[data-gallery-view="list"]') ? 340 : innerHeight * .65;
-    if (bounds.bottom > window.innerHeight - 8 && anchor.top > window.innerHeight - anchor.bottom) {
-      panel.style.maxHeight = Math.min(maxHeight, anchor.top - 16) + 'px';
+    const above = anchor.top - menuTop();
+    if (bounds.bottom > window.innerHeight - 8 && above > window.innerHeight - anchor.bottom) {
+      panel.style.maxHeight = Math.min(maxHeight, above - 8) + 'px';
       panel.style.top = 'auto';
       panel.style.bottom = 'calc(100% + 6px)';
     } else {
@@ -156,7 +124,7 @@
     const title = menu.dataset.actionTitle || card.querySelector('h3')?.textContent.trim();
     const thumb = card.querySelector('.gallery-card-media img') || menu.closest('.album-reader-image')?.querySelector('img');
     if (button.matches('[data-card-preview]') && card.hasAttribute('data-navigator-item')) return;
-    if (!button.matches('a, [data-card-preview], [data-card-related], [data-card-copy], [data-card-favorite], [data-card-hide], [data-trash-ticket], [data-detach-ticket], [data-catalog-similar-item]')) return;
+    if (!button.matches('a, [data-card-preview], [data-card-related], [data-explore], [data-card-copy], [data-card-favorite], [data-card-hide], [data-trash-ticket], [data-detach-ticket], [data-catalog-similar-item]')) return;
     closeMenu(menu);
     if (button.matches('[data-card-preview]')) {
       show(title);
@@ -169,8 +137,11 @@
       const info = card.querySelector('[data-card-info]').cloneNode(true);
       info.hidden = false;
       content.append(info);
-    } else if (button.dataset.cardRelated) {
-      await related(button.dataset.cardRelated, button.dataset.itemMode);
+    } else if (button.dataset.cardRelated || button.dataset.explore) {
+      const anchor = menu.querySelector('[data-card-related]');
+      show(button.textContent.trim());
+      window.FlowinoneExplore(dialog, anchor.dataset.cardRelated, button.dataset.explore || 'related',
+        anchor.dataset.itemMode || document.body.dataset.browseMode, title, thumb?.src);
     } else if (button.hasAttribute('data-card-copy')) {
       try {
         await navigator.clipboard.writeText(menu.querySelector('.gallery-card-open').href);

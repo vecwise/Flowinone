@@ -264,3 +264,70 @@ def test_index_refuses_inactive_library(review_library, monkeypatch):
     monkeypatch.setattr(EagleLibraryService, 'status', lambda self: {'allowed': False})
     with pytest.raises(ValueError, match='主要資源庫'):
         inputs(db, 'general', 4)
+
+
+def seed_explore(db, ids):
+    seed_faces(db, ids)
+    import numpy as np
+    with db.write_transaction() as c:
+        for face, angle in [('face-1', 1.2), ('face-2', 1.3), ('face-3', 2.7)]:
+            vector = np.zeros(512, dtype='<f4')
+            vector[:2] = np.cos(angle), np.sin(angle)
+            c.exec_driver_sql('UPDATE face_observations SET embedding=? WHERE id=?', (vector.tobytes(), face))
+
+
+def test_explore_scope_and_reference(review_library):
+    from src.flowinone.catalog.face_matching import set_reference
+    app, db, ids, key = review_library
+    seed_explore(db, ids)
+    client = app.test_client()
+    url = '/api/catalog/items/' + ids['video'] + '/explore' + SCOPE + '&kind=faces'
+    assert client.get(url.replace('general', 'nsfw')).status_code == 404
+    assert client.get(url.replace('eagle', 'local')).status_code == 404
+    assert client.get(url + '&selected=face-1').status_code == 404
+    result = client.get(url).get_json()
+    assert result['selected'] == 'face-2'
+    assert [i['id'] for i in result['items']] == [ids['eagle-general-video']]
+    row = directory(db, 'people', 'general', ('eagle',))[key]
+    set_reference(db, row, 'face-0', False, False, CatalogService(db).catalog_revision())
+    assert client.get(url).json['groups'][0]['label'] == 'Taylor'
+    assert len(client.get(url + '&include=1').json['items']) == 2
+    with db.write_transaction() as c:
+        c.exec_driver_sql("UPDATE face_scan_inputs SET source_revision='old' WHERE item_id=?", (ids['video'],))
+    assert not client.get(url).json['choices']
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_face_explore_desktop(review_library, width):
+    from playwright.sync_api import sync_playwright, expect
+    app, db, ids, key = review_library
+    seed_explore(db, ids)
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport=dict(width=width, height=900))
+            page.set_default_timeout(5000)
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/{SCOPE}&channel=video')
+            card = page.locator(f'[data-navigator-item="{ids["eagle-general-video"]}"]').first
+            card.hover()
+            card.locator('.gallery-card-more summary').click()
+            card.get_by_text('找相似長相').click()
+            dialog = page.locator('.explore-dialog')
+            expect(dialog.locator('.explore-strip button')).to_have_count(2)
+            dialog.get_by_role('button', name='人臉 1').click()
+            expect(dialog.get_by_role('button', name='相似人物')).to_have_attribute('aria-pressed', 'true')
+            expect(dialog.locator('.explore-grid button')).to_have_count(1)
+            dialog.get_by_text('未確認人物', exact=True).click()
+            expect(dialog.locator('.explore-grid a')).to_have_count(2)
+            dialog.get_by_text('← 返回').click()
+            dialog.get_by_text('相關作品').click()
+            expect(dialog.locator('.explore-grid a')).to_have_count(2)
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()

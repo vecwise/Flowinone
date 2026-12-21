@@ -1,0 +1,17 @@
+{% if catalog_id %}
+<div class="explore-divider" role="separator"></div>
+<button type="button" data-card-related="{{ catalog_id }}" {% if eagle_management %}data-item-mode="{{ item.browse_mode or '' }}"{% endif %} aria-haspopup="dialog">
+  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6"/></svg>找相似作品
+</button>
+{% if item.launch_source in ['local','eagle'] and (item.item_type == 'image' or item.is_eagle_album) %}
+<button type="button" data-explore="visual" data-catalog-similar-item="{{ catalog_id }}" aria-haspopup="dialog">
+  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 17l5-5 4 4 4-6 5 7M10 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0"/></svg>找相似圖片
+</button>
+{% endif %}
+{% if item.launch_source == 'eagle' and (item.item_type in ['image','video'] or item.is_eagle_album) %}
+<button type="button" data-explore="faces" aria-haspopup="dialog">
+  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M8 9v2m8-2v2M8 15q4 4 8 0"/></svg>找相似長相
+</button>
+{% endif %}
+<div class="explore-divider" role="separator"></div>
+{% endif %}

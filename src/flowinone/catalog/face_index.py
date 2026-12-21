@@ -15,7 +15,7 @@ from .video_face_candidates import SOURCE_REVISION
 
 MODEL = 'buffalo_l/1'
 # A face is usable only while its exact Eagle input is still current.
-LIVE = f""" FROM face_observations f JOIN face_scan_inputs s ON f.item_id=s.item_id
+_CURRENT = f"""
     JOIN catalog_items i ON i.id=s.item_id
     JOIN catalog_origins o ON o.catalog_item_id=i.id AND o.source_kind='eagle'
       AND o.source_key=s.source_key AND o.stale=0
@@ -24,11 +24,23 @@ LIVE = f""" FROM face_observations f JOIN face_scan_inputs s ON f.item_id=s.item
       AND s.source_revision=CAST({SOURCE_REVISION} AS TEXT)"""
 
 
-def inputs(database, mode, photos):
+LIVE_INPUTS = ' FROM face_scan_inputs s' + _CURRENT
+LIVE = ' FROM face_observations f JOIN face_scan_inputs s ON f.item_id=s.item_id' + _CURRENT
+
+
+def inputs(database, mode, photos, item_id=None):
     from .eagle_library import EagleLibraryService
     if not EagleLibraryService(database).status()['allowed']:
         raise ValueError('請先開啟 Eagle 並切換至已同步的主要資源庫。')
     visible, edges = browse_scope(database, mode, ('eagle',))
+    if item_id:
+        if item_id not in visible:
+            raise LookupError(item_id)
+        if visible[item_id]['item_type'] in ('image', 'video'):
+            return {item_id}
+        members = sorted(i for parent, i in edges if parent == item_id and i in visible
+                         and visible[i]['item_type'] == 'image')
+        return set(_sample(members, photos))
     albums = defaultdict(list)
     ids = {k for k, v in visible.items() if v['item_type'] in ('image','video')}
     for album, photo in edges:
@@ -99,10 +111,10 @@ def publish(db, signature, root, batch):
                 conn.exec_driver_sql('INSERT OR IGNORE INTO face_observations VALUES(?,?,?,?,?,?,?,?)', faces)
 
 
-def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=3, force=False):
+def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=3, force=False, item_id=None):
     from .album_face_model import BuffaloFaceModels
     from .video_face_scan import indexed_root
-    ids = inputs(db, mode, photos)
+    ids = inputs(db, mode, photos, item_id)
     with db.engine.connect() as conn:
         signature, root = indexed_root(db, conn)
         rows = _origins(conn, ids)

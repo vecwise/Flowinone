@@ -100,7 +100,7 @@
     });
     const boundButtons = new WeakSet();
     const bindButtons = (scope) => scope.querySelectorAll('[data-catalog-similar-item]').forEach((button) => {
-      if (boundButtons.has(button)) return;
+      if (button.dataset.explore || boundButtons.has(button)) return;
       boundButtons.add(button);
       button.addEventListener('click', async () => {
         show();

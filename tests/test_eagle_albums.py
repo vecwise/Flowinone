@@ -890,3 +890,36 @@ def test_five_star_image_removal_desktop(albums, width):
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def test_eagle_visual_index_and_album_cover(albums, monkeypatch, tmp_path):
+    from PIL import Image
+    import numpy as np
+    from src.flowinone.catalog import visual_index
+    app, client, db, sync, catalog, source, folders, items, signature, _ = albums
+    for n, key in enumerate(('PHOTO1', 'PHOTO2', 'PHOTO3')):
+        items.append(dict(id=key, name=key + '.jpg', media_type='image', ext='jpg',
+                          folders=['work'], tags=[], modified_at='1'))
+        path = tmp_path / (key + '.info')
+        path.mkdir()
+        Image.new('RGB', (64, 64), (n*90, 0, 0)).save(path / 'original.jpg')
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
+    monkeypatch.setattr('src.flowinone.catalog.video_face_scan.indexed_root', lambda *args: (signature, tmp_path))
+    def refresh():
+        return visual_index.refresh(db, 'eagle', lambda images: np.eye(len(images), 512), lambda *_: None)
+    assert refresh()['indexed'] == 3
+    assert refresh()['skipped'] == 3
+    book = album(catalog)['id']
+    with db.engine.connect() as conn:
+        ids = dict(conn.exec_driver_sql("SELECT source_key,catalog_item_id FROM catalog_origins WHERE source_key LIKE 'PHOTO%'").all())
+    from src.flowinone.catalog.albums import set_album_cover
+    set_album_cover(db, book, ids['PHOTO1'])
+    url = f'/api/catalog/items/{book}/explore?kind=visual&source=eagle&mode=general'
+    result = client.get(url).json
+    assert result['selected'] == ids['PHOTO1']
+    assert {i['id'] for i in result['items']} == {ids['PHOTO2'], ids['PHOTO3']}
+    assert client.get(url + '&selected=' + ids['PHOTO2']).json['selected'] == ids['PHOTO2']
+    assert client.get(url + '&selected=unknown').status_code == 404
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE visual_index SET revision='stale' WHERE item_id=?", (ids['PHOTO2'],))
+    assert [r['id'] for r in client.get(url).json['items']] == [ids['PHOTO3']]

@@ -215,3 +215,106 @@ def test_duplicate_review_page_and_safe_actions_use_current_local_duplicate_item
     navigator_html = BeautifulSoup(navigator.data, "html.parser")
     assert navigator_html.select_one("[data-catalog-similar-dialog]")
     assert navigator_html.select_one('[data-catalog-similar-item]')
+
+
+def test_visual_index_and_search(monkeypatch, tmp_path, automatic_local):
+    import numpy as np
+    from src.flowinone.catalog import visual_index
+
+    db, ids = _local_catalog(monkeypatch, tmp_path)
+    def encode(images):
+        return np.eye(512, dtype='<f4')[[int(i.getpixel((0, 0))[0] == 0) for i in images]]
+
+    def refresh():
+        return visual_index.refresh(db, 'local', encode, lambda *_: None)
+
+    assert refresh()['indexed'] == 3
+    assert refresh()['skipped'] == 3
+    app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(db.path),
+                      'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})
+    client = app.test_client()
+    url = f'/api/catalog/items/{ids["original.png"]}/explore?mode=general&source=local&kind='
+    result = client.get(url + 'visual')
+    assert result.status_code == 200, result.data
+    assert [row['title'] for row in result.json['items']] == ['duplicate.png', 'visually-similar.png']
+    copies = client.get(url + 'copies').json['items']
+    assert copies[0]['title'] == 'duplicate.png'
+    assert [r['recommendation_reason'] for r in copies] == ['完全相同檔案', '近似圖片 · 相差 0 位元']
+    CatalogService(db).record_event(ids['duplicate.png'], 'hide')
+    assert [r['title'] for r in client.get(url + 'visual').json['items']] == ['visually-similar.png']
+    Image.new('RGB', (30, 40), 'green').save(tmp_path / 'media' / 'original.png')
+    assert refresh()['indexed'] == 1
+
+
+def _check_explore(page, width, base, item):
+    from playwright.sync_api import expect
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.goto(base + '/navigator/?scope=gallery&mode=general&source=local')
+    card = page.locator(f'[data-navigator-item="{item}"]').first
+    card.hover()
+    card.locator('.gallery-card-more summary').click()
+    expect(card.get_by_text('找相似作品')).to_be_visible()
+    expect(card.get_by_text('找相似長相')).to_have_count(0)
+    card.get_by_text('找相似圖片').click()
+    dialog = page.locator('.explore-dialog')
+    expect(dialog.locator('.explore-grid a')).to_have_count(2)
+    dialog.get_by_text('重複與近似').click()
+    expect(dialog.locator('.explore-grid a').first).to_contain_text('duplicate.png')
+    dialog.get_by_text('以此圖搜尋').first.click()
+    expect(dialog.locator('.explore-bar')).to_contain_text('duplicate.png')
+    dialog.get_by_text('← 返回').click()
+    expect(dialog.locator('.explore-bar')).to_contain_text('original.png')
+    page.keyboard.press('Escape')
+    expect(page.locator('dialog[open]')).to_have_count(0)
+
+
+def test_visual_explore_desktop(monkeypatch, tmp_path, automatic_local):
+    from threading import Thread
+    import numpy as np
+    from playwright.sync_api import sync_playwright
+    from werkzeug.serving import make_server
+    from src.flowinone.catalog import visual_index
+
+    db, ids = _local_catalog(monkeypatch, tmp_path)
+    app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(db.path),
+                      'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})
+    CatalogSimilarityService(db).analyze_local_images()
+    url = f'/api/catalog/items/{ids["original.png"]}/explore?mode=general&source=local&kind=copies'
+    assert len(app.test_client().get(url).json['items']) == 2
+    monkeypatch.setattr(visual_index, 'encoder', lambda: lambda images: np.eye(len(images), 512))
+    result = app.test_cli_runner().invoke(args=['catalog-refresh-visual-index', '--source', 'local'])
+    assert result.exit_code == 0, result.output
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page()
+            page.set_default_timeout(5000)
+            for width in (1280, 1440):
+                _check_explore(page, width, f'http://127.0.0.1:{server.server_port}', ids['original.png'])
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+def test_explore_analyzes_only_requested_item(monkeypatch, tmp_path, automatic_local):
+    import numpy as np
+    from src.flowinone.catalog import visual_index
+    db, ids = _local_catalog(monkeypatch, tmp_path)
+    app = create_app({'TESTING': True, 'FLOWINONE_RESOURCE_DB_PATH': str(db.path),
+                      'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False})
+    client = app.test_client()
+    monkeypatch.setattr(visual_index, 'encoder', lambda: lambda images: np.eye(len(images), 512))
+    base = f'/api/catalog/items/{ids["original.png"]}/explore'
+    params = '?mode=general&source=local&kind=visual'
+    assert not client.get(base + params).json['analyzed']
+    assert client.post(base + '-analysis' + params.replace('local', 'eagle'), json={}).status_code == 404
+    response = client.post(base + '-analysis' + params, json={})
+    assert response.status_code == 202
+    assert ResourceWorker(db).run_until_idle() == 1
+    assert client.get(base + '-analysis?job=' + response.json['job']).json['status'] == 'complete'
+    assert client.get(base + params).json['analyzed']
+    assert not client.get(base.replace(ids['original.png'], ids['duplicate.png']) + params).json['analyzed']
