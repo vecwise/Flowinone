@@ -4,6 +4,7 @@
 {% block page_content %}
 <main id="main-content" class="container directory">
   <nav class="directory-bar" aria-label="集合目錄">
+    <a href="{{ link('faces') }}">人臉探索</a>
     {% for key,name in kinds.items() %}<a href="{{ link('directory_page',kind=key) }}" {% if key==kind %}aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
   </nav>
   <div class="directory-bar">

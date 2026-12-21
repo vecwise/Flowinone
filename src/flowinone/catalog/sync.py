@@ -747,6 +747,7 @@ class CatalogSyncService(EagleSyncMixin):
             # invalidate non-lock failures as well as fully successful results.
             # Do not attempt another write after a final SQLite lock failure.
             CatalogService.mark_browse_data_changed(self.database)
+        self._schedule_face_index(result)
         return result
 
     def sync_if_empty(self, sources: Iterable[str] = CATALOG_SOURCES) -> dict[str, dict[str, Any]]:
@@ -764,7 +765,16 @@ class CatalogSyncService(EagleSyncMixin):
             result = self._sync_selected(selected)
         if self._browse_data_may_have_changed(result):
             CatalogService.mark_browse_data_changed(self.database)
+        self._schedule_face_index(result)
         return result
+
+    def _schedule_face_index(self, result):
+        if result.get("eagle", {}).get("status") == "complete":
+            from .face_jobs import enqueue
+            try:
+                enqueue(self.database)
+            except Exception:
+                logging.getLogger(__name__).exception("Unable to schedule face indexing")
 
     @staticmethod
     def _browse_data_may_have_changed(result: dict[str, dict[str, Any]]) -> bool:

@@ -37,3 +37,14 @@
 .face-pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; text-align:center; font-size:.88rem; }
 .face-pair .portrait { margin-bottom:6px; }
 #references { scroll-margin-top:96px; }
+.face-library summary, .face-choices label { cursor:pointer; }
+.face-library select { max-width:320px; }
+.face-people a, .face-choices label { text-align:center; }
+.face-people a strong, .face-library .review-grid a strong { padding-right:0; }
+.face-people .portrait, .face-choices .portrait { width:88%; margin:0 auto 6px; }
+.face-choices label:has(:checked) .portrait { outline:3px solid var(--fo-primary); outline-offset:3px; }
+.face-library .review-grid .directory-bar a { color:var(--fo-primary); text-decoration:underline; }
+.face-merge { margin-bottom:24px; }
+.face-merge form, .face-settings form { margin-top:14px; }
+.face-settings[open] { flex-basis:100%; max-width:640px; }
+.face-choices article a { margin-top:6px; font-size:.88rem; color:var(--fo-primary); text-decoration:underline; text-align:center; }

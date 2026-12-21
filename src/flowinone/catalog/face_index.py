@@ -43,6 +43,8 @@ def inputs(database, mode, photos, item_id=None):
         return set(_sample(members, photos))
     albums = defaultdict(list)
     ids = {k for k, v in visible.items() if v['item_type'] in ('image','video')}
+    if photos is None:
+        return ids
     for album, photo in edges:
         if album in visible and photo in visible and visible[photo]['item_type'] == 'image':
             albums[album].append(photo)
@@ -106,17 +108,22 @@ def publish(db, signature, root, batch):
                 (row.id, signature, row.source_key, str(row.revision), MODEL, samples))
             conn.exec_driver_sql("""DELETE FROM face_observations WHERE item_id=?
                 AND NOT EXISTS(SELECT 1 FROM person_face_references r WHERE r.face_id=face_observations.id)
+                AND NOT EXISTS(SELECT 1 FROM face_members m WHERE m.face=face_observations.id AND m.pinned)
                 AND id NOT IN (SELECT value FROM json_each(?))""", (row.id,json.dumps([f[0] for f in faces])))
             if faces:
                 conn.exec_driver_sql('INSERT OR IGNORE INTO face_observations VALUES(?,?,?,?,?,?,?,?)', faces)
 
 
-def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=3, force=False, item_id=None):
+def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=3, force=False,
+            item_id=None, expected_library=None):
+    from .face_clusters import grouped
     from .album_face_model import BuffaloFaceModels
     from .video_face_scan import indexed_root
     ids = inputs(db, mode, photos, item_id)
     with db.engine.connect() as conn:
         signature, root = indexed_root(db, conn)
+        if expected_library and expected_library != signature:
+            raise ValueError("Eagle 來源已變更。")
         rows = _origins(conn, ids)
         cached = {(i,k,v):n for i,k,v,n in conn.execute(text("""SELECT item_id,source_key,source_revision,samples
             FROM face_scan_inputs WHERE library=:library AND model_version=:model"""),
@@ -130,6 +137,7 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
         if force or not row.revision or cached.get((row.id,row.source_key,str(row.revision)),0) < count:
             work.append((row,count))
     if not work:
+        grouped(db, mode)
         return dict(checked=0, errors=0)
     model = BuffaloFaceModels(Path(model_dir), threads=1)
 
@@ -143,6 +151,11 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
     errors = total = 0
     with ThreadPoolExecutor(workers) as pool:
         for start in range(0, len(work), 128):
+            if expected_library:
+                from .face_jobs import enabled
+                with db.engine.connect() as conn:
+                    if enabled(conn).get(mode) != expected_library:
+                        return dict(checked=start, observations=total, errors=errors)
             batch = work[start:start+128]
             results = [(r,n,f) for (r,n),f in zip(batch,pool.map(scan,batch)) if f is not None]
             errors += len(batch) - len(results)
@@ -150,4 +163,5 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
             if results:
                 publish(db, signature, root, results)
             progress(start + len(batch), len(work), errors)
+    grouped(db, mode)
     return dict(checked=len(work), observations=total, errors=errors)

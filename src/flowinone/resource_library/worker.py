@@ -100,6 +100,9 @@ class ResourceWorker:
                 from src.flowinone.catalog.media_thumbnails import generate_image_cover
 
                 generate_image_cover(job['payload'])
+            elif job.get('job_type') == 'catalog_face_index':
+                from src.flowinone.catalog.face_jobs import run
+                run(self.database, **job['payload'])
             elif job.get('job_type') == 'catalog_explore':
                 from src.flowinone.catalog.explore import analyze
                 analyze(self.database, **job['payload'])

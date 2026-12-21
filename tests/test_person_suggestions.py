@@ -226,14 +226,23 @@ def test_face_index_incremental_and_pinned_frames(review_library, tmp_path, monk
     assert face_index.refresh(*args)['checked']==0
     with db.engine.connect() as c:
         ident = c.exec_driver_sql('SELECT id FROM face_observations WHERE seconds=2.5').scalar_one()
+        cover, cluster = c.exec_driver_sql("""SELECT f.id,m.cluster FROM face_observations f
+            JOIN face_members m ON m.face=f.id WHERE f.seconds=1.5 AND m.mode='general'""").one()
+    client = app.test_client()
+    detail = '/faces/'+cluster+'/'+SCOPE+'&tab=manage'
+    token = BeautifulSoup(client.get(detail).data,'html.parser').select_one('[name=csrf_token]')['value']
+    assert client.post(detail,data=dict(csrf_token=token,action='cover',face=cover)).status_code==303
     row = directory(db,'people','general',('eagle',))[key]
     set_reference(db,row,ident,False,False,CatalogService(db).catalog_revision())
     assert face_index.refresh(*args,frames=1,force=True)['checked']==1
+    with db.engine.connect() as c:
+        assert c.exec_driver_sql('SELECT cover FROM face_clusters WHERE id=?',(cluster,)).scalar_one()==cover
     assert directory(db,'people','general',('eagle',))[key]['reference_count']==1
     with db.write_transaction() as c:
         c.exec_driver_sql("""UPDATE catalog_origins SET metadata_json=json_set(metadata_json,
             '$.source_fingerprint','rev2') WHERE catalog_item_id=?""",(item,))
     assert face_index.refresh(*args)['checked']==1
+    assert client.get(detail).status_code==404
     with db.write_transaction() as c:
         c.exec_driver_sql("UPDATE catalog_origins SET metadata_json=json_set(metadata_json,'$.ext','url') WHERE catalog_item_id=?",(item,))
     assert face_index.refresh(*args,force=True)['checked']==0
@@ -331,3 +340,139 @@ def test_face_explore_desktop(review_library, width):
     finally:
         server.shutdown()
         thread.join()
+
+
+def test_face_library_persistence_scope_and_auto(review_library, monkeypatch):
+    from src.flowinone.catalog import face_index, face_jobs
+    from src.flowinone.resource_library.jobs import JobQueue
+    app, db, ids, key = review_library
+    seed_faces(db, ids)
+    client = app.test_client()
+    base = '/faces/' + SCOPE
+    html = BeautifulSoup(client.get(base).data, 'html.parser')
+    card = html.select_one('.face-people a')
+    assert '2 影片 · 1 圖片' in card.text
+    url = card['href']
+    assert client.get(url.replace('eagle','local')).status_code == 404
+    assert client.get(url.replace('general','nsfw')).status_code == 404
+    token = html.select_one('input[name=csrf_token]')['value']
+
+    def post(action, **values):
+        return client.post(url, data=dict(csrf_token=token, action=action, **values))
+
+    assert post('identity', target='invalid').status_code == 400
+    assert post('identity', target=key, label='Example').status_code == 303
+    assert post('exclude', face='face-1').status_code == 303
+    assert post('cover', face='face-1').status_code == 400
+    with db.write_transaction() as c:
+        c.exec_driver_sql("""INSERT INTO face_observations SELECT 'new',item_id,embedding,quality,
+            single_subject,36,bbox,jpeg FROM face_observations WHERE id='face-2'""")
+    result = client.get(url).get_data(as_text=True)
+    assert '00:36.000' in result and 'Example' in result and 'Taylor' in result
+    assert '圖片 0' in result
+    assert post('restore',face='face-1').status_code == 303
+    assert '圖片 1' in client.get(url).get_data(as_text=True)
+    with db.engine.connect() as c:
+        assert not c.exec_driver_sql('SELECT 1 FROM item_people').first()
+        assert c.exec_driver_sql('SELECT COUNT(*) FROM face_clusters').scalar()==1
+    CatalogService(db).record_event(ids['video'],'hide')
+    assert '00:36.000' not in client.get(url).get_data(as_text=True)
+    assert post('split',face='face-2').status_code == 400
+    with db.write_transaction() as c:
+        c.exec_driver_sql("UPDATE face_scan_inputs SET source_revision='old'")
+    assert client.get(url).status_code == 404
+    auto = '/faces/auto/'+SCOPE
+    assert client.post(auto,data=dict(csrf_token=token,enable='1')).status_code==303
+    job, = JobQueue(db).list_active('catalog_face_index')
+    calls = []
+    monkeypatch.setattr(face_index,'refresh',lambda *args,**kw: calls.append(kw) or dict(errors=0))
+    monkeypatch.setattr(face_jobs.shutil,'which',lambda _: 'ffmpeg')
+    face_jobs.run(db, **job['payload'])
+    assert calls == [dict(photos=None,expected_library='a'*64)]
+    assert client.post(auto,data=dict(csrf_token=token,enable='0')).status_code==303
+    face_jobs.run(db, **job['payload'])
+    assert len(calls)==1
+
+
+@pytest.mark.parametrize('width',[1280,1440])
+def test_face_library_desktop(review_library,width,tmp_path):
+    from playwright.sync_api import sync_playwright, expect
+    app, db, ids, key = review_library
+    seed_faces(db, ids)
+    with db.write_transaction() as c:
+        c.exec_driver_sql("INSERT INTO catalog_album_members VALUES (?,?)",(ids['album'],ids['eagle-general-image']))
+        CatalogService.mark_browse_data_changed(db,connection=c)
+    server = make_server('127.0.0.1',0,app,threaded=True)
+    thread = Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport=dict(width=width,height=900))
+            page.set_default_timeout(5000)
+            page.goto(f'http://127.0.0.1:{server.server_port}/directory/people/{SCOPE}')
+            page.get_by_text('人臉探索',exact=True).click()
+            expect(page.locator('.face-people article')).to_have_count(1)
+            page.screenshot(path=tmp_path/f'overview-{width}.png')
+            page.locator('.face-people a').click()
+            expect(page.locator('.review-grid article')).to_have_count(3)
+            expect(page.get_by_text('00:18.000')).to_have_attribute('href', re.compile(r't=18'))
+            page.get_by_text('圖集 1',exact=True).click()
+            expect(page.locator('.review-grid article')).to_have_count(1)
+            expect(page.locator('.review-grid a').first).to_have_attribute('href',re.compile(ids['eagle-general-image']))
+            page.get_by_text('管理人臉',exact=True).click()
+            page.get_by_label('關聯人物').select_option(key)
+            page.get_by_text('儲存人物',exact=True).click()
+            expect(page.locator('h1')).to_have_text('Taylor')
+            page.screenshot(path=tmp_path/f'manage-{width}.png')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            page.locator('[value="face-2"]').check()
+            page.get_by_text('設為封面',exact=True).click()
+            expect(page.locator('.face-choices label',has_text='目前封面').locator('input')).to_have_value('face-2')
+            page.locator('[value="face-1"]').check()
+            page.get_by_text('拆成新群組',exact=True).click()
+            expect(page.locator('.face-choices input')).to_have_count(1)
+            page.get_by_text('← 人臉探索').click()
+            expect(page.locator('.face-people article')).to_have_count(2)
+            page.get_by_text('Taylor',exact=True).click()
+            page.get_by_text('管理人臉',exact=True).click()
+            page.get_by_text('合併其他群組').click()
+            page.get_by_label('要合併的群組').select_option(index=1)
+            page.locator('.face-merge input[type=checkbox]').check()
+            page.get_by_text('確認合併').click()
+            expect(page.locator('.face-choices input')).to_have_count(4)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+def test_face_library_all_batches_and_excluded_only(review_library):
+    import numpy as np
+    from src.flowinone.catalog.face_clusters import grouped
+
+    app, db, ids, _ = review_library
+    seed_faces(db, ids)
+    # More than the similarity dialog's 512 observations and 36 groups.
+    with db.write_transaction() as conn:
+        vectors = np.eye(50, 512, dtype='<f4')
+        conn.exec_driver_sql("""INSERT INTO face_observations
+            SELECT ?,item_id,?,quality,single_subject,seconds,bbox,jpeg FROM face_observations WHERE id='face-2'""",
+            [(f'extra-{i}',vectors[1+i%49].tobytes()) for i in range(520)])
+    rows = grouped(db,'general')
+    assert len(rows)==524 and len({r.cluster for r in rows})==50
+    assert len({r.cluster for r in rows if r.id in ('extra-0','extra-490')})==1
+    client = app.test_client()
+    url = '/faces/'+SCOPE
+    html = BeautifulSoup(client.get(url+'&page=2&tab=video').data,'html.parser')
+    assert len(html.select('.face-people article'))==2
+    token = html.select_one('[name=csrf_token]')['value']
+    key = next(r.cluster for r in rows if r.id=='face-1')
+    detail = '/faces/'+key+'/'+SCOPE
+    selected = [r.id for r in rows if r.cluster==key]
+    assert client.post(detail,data=dict(action='exclude',face=selected,csrf_token=token)).status_code==303
+    assert '未命名人物 '+key[:6].upper() not in client.get(url+'&tab=image').get_data(as_text=True)
+    html = BeautifulSoup(client.get(url+'&state=excluded').data,'html.parser')
+    assert key in html.select_one('.face-people a')['href']
+    assert client.post(detail,data=dict(action='restore',face='face-1',csrf_token=token)).status_code==303
+    assert '圖片 1' in client.get(detail).get_data(as_text=True)

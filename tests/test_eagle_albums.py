@@ -923,3 +923,58 @@ def test_eagle_visual_index_and_album_cover(albums, monkeypatch, tmp_path):
     with db.write_transaction() as conn:
         conn.exec_driver_sql("UPDATE visual_index SET revision='stale' WHERE item_id=?", (ids['PHOTO2'],))
     assert [r['id'] for r in client.get(url).json['items']] == [ids['PHOTO3']]
+
+
+def test_sync_indexes_new_face_pages_and_opens_reader(albums, monkeypatch, tmp_path):
+    from io import BytesIO
+    from PIL import Image
+    import numpy as np
+    from src.flowinone.catalog import face_index, face_jobs
+    from src.flowinone.resource_library.worker import ResourceWorker
+
+    app, client, db, sync, catalog, source, folders, items, signature, _ = albums
+    scans = []
+    jpeg = BytesIO()
+    Image.new('RGB', (224,224), 'teal').save(jpeg, 'JPEG')
+
+    def observe(model, row, frames, library):
+        scans.append(row.source_key)
+        if row.source_key not in ('page-90','NEWPHOTO'):
+            return []
+        vector = np.eye(1,512,dtype='<f4').tobytes()
+        return [(row.source_key,row.id,vector,1,1,None,'[]',jpeg.getvalue())]
+
+    monkeypatch.setattr('src.flowinone.catalog.video_face_scan.indexed_root', lambda *args: (signature,tmp_path))
+    monkeypatch.setattr('src.flowinone.catalog.album_face_model.BuffaloFaceModels', lambda *a,**kw: object())
+    monkeypatch.setattr(face_index,'observe',observe)
+    monkeypatch.setattr(face_index,'timed_frames',lambda *a,**kw: [])
+    monkeypatch.setattr(face_jobs.shutil,'which',lambda _: 'ffmpeg')
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO face_auto_index VALUES (?,'general')",(signature,))
+    worker = ResourceWorker(db)
+    def update():
+        assert sync.sync(['eagle'])['eagle']['status']=='complete'
+        job, = worker.queue.list_active('catalog_face_index')
+        claimed = next(j for j in worker._claim(100) if j['id']==job['id'])
+        worker._process(claimed)
+        result = worker.queue.get(job['id'])
+        assert result['status']=='complete', result['error_message']
+
+    update()
+    assert 'page-90' in scans
+    root = BeautifulSoup(client.get('/faces/?mode=general&source=eagle').data,'html.parser')
+    url = root.select_one('.face-people a')['href']
+    page = BeautifulSoup(client.get(url).data,'html.parser')
+    link = page.select_one('.review-grid a')['href']
+    assert 'resume_page=' in link
+    reader = BeautifulSoup(client.get(link).data,'html.parser')
+    assert reader.select_one('[data-single-album-reader]')
+    assert json.loads(reader.select_one('[data-album-reader]')['data-album-reader'])['resume_page'] == parse_qs(urlsplit(link).query)['resume_page'][0]
+    scans.clear()
+    items.append(dict(id='NEWPHOTO',name='More.jpg',media_type='image',ext='jpg',
+                      folders=['work'],tags=[],modified_at='1'))
+    update()
+    assert 'NEWPHOTO' in scans and 'page-90' not in scans
+    page = BeautifulSoup(client.get(url).data,'html.parser')
+    assert len(page.select('.review-grid article')) == 1
+    assert page.find('a',string='照片 2')

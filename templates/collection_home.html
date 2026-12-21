@@ -21,6 +21,7 @@
   </section>
   <script defer src="{{ url_for('static', filename='js/eagle_startup.js') }}"></script>
   <nav class="home-types" aria-label="作品目錄">
+    <a href="{{ url_for('catalog.faces',mode=mode,source=browse_explicit_sources) }}">人臉探索</a>
     {% for kind_key,kind_name in [("people","人物目錄"),("studios","Studio"),("series","系列"),("topics","主題"),("countries","國家／地區"),("manual","手動集合"),("smart","智慧集合"),("favorites","已收藏集合")] %}
     <a href="{{ url_for('catalog.directory_page',kind=kind_key,mode=mode,source=browse_explicit_sources) }}">{{ kind_name }}</a>
     {% endfor %}
