@@ -4,6 +4,10 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## Eagle 每日探索
+
+收藏沒有新增時，開啟入口仍應每日輪替。[桌面測試](../tests/test_home_discovery_desktop.py) 的 `test_daily_eagle_desktop` 和 `test_home_layouts_persist_and_follow_sources` 使用合成 Eagle 資料，於 1280×900、1440×900 驗證每日探索預設值、重整、換一批及首頁主題輪替。[排序與快取測試](../tests/test_daily_discovery.py) 固定日期，驗證跨日、主題及人物數量失衡、置頂與重疊集合、游標及閱讀順序。push 與 pull request 分別由 desktop 和 core 收集。
+
 ## 收藏工具與設定管理
 
 [桌面操作測試](../tests/test_catalog_sort.py) 的 `test_desktop_catalog_workspace` 在 1280×900 與 1440×900 從收藏列表操作來源選項、欄數、恢復預設、儲存與重開常用條件。確認檢視寬度不超過 300px、沒有橫向捲動、篩選位置不變，原結果容器仍在同一份文件。從卡片選單開啟分類側欄，輸入個人標籤、儲存並重新開啟確認。從即時篩選結果建立智慧集合，核對預覽筆數與儲存結果。從齒輪搜尋四組管理功能，進入偏好管理後返回，確認原頁保留。

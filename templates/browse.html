@@ -44,7 +44,7 @@
     <div class="catalog-quick-bar">
       {% include 'components/_catalog_source_shortcuts.html' %}
       {% include 'components/_catalog_quick_nav.html' %}
-      {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
+      {% include 'components/_catalog_reshuffle.html' %}
       {% if not query.album_reading %}
       {% if not collection %}
       <div class="workbench-media-slot" data-workbench-media-slot></div>

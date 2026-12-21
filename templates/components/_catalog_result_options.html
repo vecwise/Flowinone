@@ -52,7 +52,7 @@
     {% endif %}
     {% if album_detail %}
       {% include 'components/_catalog_sort.html' %}
-      {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
+      {% include 'components/_catalog_reshuffle.html' %}
     {% endif %}
     {% include 'components/_thumbnail_tools.html' %}
     <div class="catalog-menu-actions">

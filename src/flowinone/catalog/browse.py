@@ -74,7 +74,8 @@ class _CatalogBrowseCache:
         self.max_entries = max(1, max_entries)
         self._entries: OrderedDict[tuple[str, str], _BrowseCacheEntry] = OrderedDict()
         self._album_domains: tuple[str, dict[str, str]] | None = None
-        self._bookmark_indexes = {}
+        self._metadata_indexes = {}
+        self._daily_orders = OrderedDict()
         self._lock = RLock()
 
     def _entry(self, key: tuple[str, str]) -> _BrowseCacheEntry:
@@ -134,21 +135,34 @@ class _CatalogBrowseCache:
         with self._lock:
             self._album_domains = revision, domains
 
-    def bookmark_index(self, key, revision, load):
+    def metadata_index(self, key, revision, load):
         with self._lock:
-            cached = self._bookmark_indexes.get(key)
+            cached = self._metadata_indexes.get(key)
             if cached is not None and cached[0] == revision:
                 return cached[1]
         index = load()
         with self._lock:
-            self._bookmark_indexes[key] = revision, index
+            self._metadata_indexes[key] = revision, index
         return index
+
+    def daily_order(self, key, load):
+        with self._lock:
+            if key in self._daily_orders:
+                self._daily_orders.move_to_end(key)
+                return self._daily_orders[key]
+        order = load()
+        with self._lock:
+            self._daily_orders[key] = order
+            while len(self._daily_orders) > 8:
+                self._daily_orders.popitem(last=False)
+        return order
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
             self._album_domains = None
-            self._bookmark_indexes.clear()
+            self._metadata_indexes.clear()
+            self._daily_orders.clear()
 
 
 _BROWSE_CACHES: WeakKeyDictionary[ResourceDatabase, _CatalogBrowseCache] = (
@@ -248,13 +262,13 @@ class CatalogService(BrowseHistoryMixin):
         return revision.get("catalog_revision", revision.get("revision", ""))
 
     def bookmark_recommendation_index(self, query: CatalogQuery, load):
-        return self._browse_cache.bookmark_index((query.mode, query.archive), self.catalog_revision(), load)
+        return self._browse_cache.metadata_index((query.mode, query.archive), self.catalog_revision(), load)
 
     def eagle_album_source_index(self, platform, load):
-        return self._browse_cache.bookmark_index(('album_sources', platform), self.catalog_revision(), load)
+        return self._browse_cache.metadata_index(('album_sources', platform), self.catalog_revision(), load)
 
     def eagle_video_source_index(self, load):
-        return self._browse_cache.bookmark_index(('video_sources',), self.catalog_revision(), load)
+        return self._browse_cache.metadata_index(('video_sources',), self.catalog_revision(), load)
 
     def _navigator_cache_context(self, query):
         normalized = replace(query, sources=tuple(sorted(query.sources)))
@@ -503,7 +517,7 @@ class CatalogService(BrowseHistoryMixin):
             conditions.append(f"({media_category_sql(reviewed=True)})=:media")
         if query.copy_status:
             from .bookmark_media import bookmark_copy_statuses
-            statuses = self._browse_cache.bookmark_index(
+            statuses = self._browse_cache.metadata_index(
                 ('copy_status',), self.catalog_revision(), lambda: bookmark_copy_statuses(self))
             params['copy_ids'] = statuses[query.copy_status]
             conditions.append('i.id IN (SELECT value FROM json_each(:copy_ids))')
@@ -640,6 +654,58 @@ class CatalogService(BrowseHistoryMixin):
 
         return joins, conditions, params, rank_expression, match_select, search_prefix, eagle_allowed
 
+    def _daily_ids(self, query, joins, conditions, params, prefix, candidates=None):
+        from .daily import memberships, mix, today
+
+        scope, revision = self._navigator_cache_context(query)
+        seed = f'{query.seed}:{scope}'
+
+        persist = candidates is None and query.seed == today() and not query.q
+        context = seed, revision
+
+        def build():
+            if persist:
+                saved = home_cache.load(self.database, 'navigator:daily', context)
+                if isinstance(saved, list) and all(isinstance(item, str) for item in saved):
+                    return saved
+            sql = f"{prefix} SELECT i.id FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}"
+            with self.database.engine.connect() as conn:
+                ids = set(conn.execute(text(sql), params).scalars())
+                if len(ids) < 2:
+                    return list(ids)
+                # Share directory metadata between the main row and its topic previews.
+                mode = query.mode or 'general'
+                groups = self._browse_cache.metadata_index(
+                    ('daily-groups', mode), self.catalog_revision(), lambda: memberships(conn, mode))
+            order = mix(ids, groups, seed)
+            if persist:
+                home_cache.store(self.database, 'navigator:daily', context, order)
+            return order
+
+        return self._browse_cache.daily_order(context, build) if candidates is None else build()
+
+    def prepare_daily(self, query):
+        joins, conditions, params, _, _, prefix, _ = self._selection_plan(query, browse_results=True)
+        self._daily_ids(query, joins, conditions, params, prefix)
+
+    def _ordered_source(self, query, joins, conditions, params, prefix, *, page=False, candidates=None):
+        if query.sort != 'daily':
+            return 'catalog_items i'
+        ids = self._daily_ids(query, joins, conditions, params, prefix, candidates)
+        start, end = 0, len(ids)
+        if page:
+            cursor = self._decode_cursor(query)
+            if cursor and not isinstance(cursor.get('sort'), int):
+                raise ValueError('無效的每日探索游標')
+            if query.reverse:
+                end = cursor['sort'] if cursor else end
+                start = max(0, end - query.limit - 1)
+            else:
+                start = cursor['sort'] + 1 if cursor else 0
+                end = start + query.limit + 1
+        params.update(daily_ids=json.dumps(ids[start:end]), daily_start=start, daily_total=len(ids))
+        return 'json_each(:daily_ids) daily CROSS JOIN catalog_items i ON i.id=daily.value'
+
     @staticmethod
     def _ordering(query, rank_expression, params, profile=None, eagle_allowed=True):
         secondary_expression = None
@@ -657,6 +723,8 @@ class CatalogService(BrowseHistoryMixin):
             )
         elif query.sort == "title":
             sort_expression, direction = "lower(i.title)", "ASC"
+        elif query.sort == "daily":
+            sort_expression, direction = "daily.key + :daily_start", "ASC"
         elif query.sort == "random":
             # Deterministic and seed-sensitive; changing the seed changes the
             # coefficients instead of adding the same constant to every row.
@@ -702,6 +770,7 @@ class CatalogService(BrowseHistoryMixin):
         joins, conditions, params, rank, _, prefix, eagle_allowed = self._selection_plan(
             query, browse_results=True, search_details=query.sort == 'relevance',
         )
+        source = self._ordered_source(query, joins, conditions, params, prefix)
         sort, direction, secondary, id_direction = self._ordering(query, rank, params, profile, eagle_allowed)
         tie = f'{secondary} {direction}, ' if secondary else ''
         with self.database.engine.connect() as conn:
@@ -710,7 +779,7 @@ class CatalogService(BrowseHistoryMixin):
                     {prefix}
                     SELECT i.id, LAG(i.id) OVER ordered AS previous, LEAD(i.id) OVER ordered AS next,
                            ROW_NUMBER() OVER ordered AS position, COUNT(*) OVER () AS total
-                    FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}
+                    FROM {source} {' '.join(joins)} WHERE {' AND '.join(conditions)}
                     WINDOW ordered AS (ORDER BY ({sort}) {direction}, {tie}i.id {id_direction})
                 ), anchor AS (
                     SELECT *, CASE WHEN total <= :window THEN 1 ELSE max(1, position - 1) END
@@ -827,14 +896,15 @@ class CatalogService(BrowseHistoryMixin):
                 new_page_ids = list(conn.execute(text(ids_sql), {**params, 'limit': NAVIGATOR_PAGE_MAX + 1}).scalars())
                 prepared_ids = new_page_ids
             if include_items:
-                page_source = "catalog_items i"
+                page_source = self._ordered_source(query, joins, conditions, params, search_prefix,
+                                                   page=True, candidates=candidate_ids)
                 card_prefix, card_joins, card_filter = search_prefix, page_joins, page_filter
                 if prepared_ids is not None:
                     # A cold visit already selected the IDs for the shared
                     # cache. Hydrate that slice in the same read snapshot.
                     page_source = "json_each(:prepared_ids) prepared CROSS JOIN catalog_items i ON i.id=prepared.value"
                     params['prepared_ids'] = json.dumps(prepared_ids[:query.limit + 1])
-                elif not query.q and (page_context or not include_total):
+                elif query.sort != 'daily' and not query.q and (page_context or not include_total):
                     # Sort IDs before loading card metadata and aggregates.
                     secondary_column = f', {secondary_expression} AS preference_added' if secondary_expression else ''
                     card_prefix = f"""WITH live_page AS MATERIALIZED (
@@ -847,7 +917,9 @@ class CatalogService(BrowseHistoryMixin):
                     FROM {page_source} {card_joins} WHERE {card_filter}
                     ORDER BY {order_by} LIMIT :limit"""
                 rows = list(conn.execute(text(sql), params).mappings())
-            if needs_total:
+            if needs_total and 'daily_total' in params:
+                total = params['daily_total']
+            elif needs_total:
                 count_sql = f"{search_prefix} SELECT COUNT(DISTINCT i.id) FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(filter_conditions)}"
                 count_params = {key: value for key, value in params.items() if key not in {"limit", "cursor_sort", "cursor_id"}}
                 total = int(conn.execute(text(count_sql), count_params).scalar() or 0)
@@ -903,6 +975,7 @@ class CatalogService(BrowseHistoryMixin):
         if not image_sources:
             return []
         joins, conditions, params, rank, match_select, prefix, eagle_allowed = self._selection_plan(query, browse_results=True)
+        source = self._ordered_source(query, joins, conditions, params, prefix)
         conditions.append("i.item_type='image'")
         conditions.append(f"""EXISTS (
             SELECT 1 FROM catalog_origins o WHERE o.catalog_item_id=i.id
@@ -917,7 +990,7 @@ class CatalogService(BrowseHistoryMixin):
                 profile = load_profile(conn, query.mode or 'general')
         order, direction, secondary, id_direction = self._ordering(query, rank, params, profile, eagle_allowed)
         secondary_order = f', ({secondary}) {direction}' if secondary else ''
-        sql = f"""{prefix} SELECT i.id, i.item_type, i.media_category, {match_select} i.title FROM catalog_items i {' '.join(joins)}
+        sql = f"""{prefix} SELECT i.id, i.item_type, i.media_category, {match_select} i.title FROM {source} {' '.join(joins)}
             WHERE {' AND '.join(conditions)}
             ORDER BY ({order}) {direction}{secondary_order}, i.id {id_direction}"""
         with self.database.engine.connect() as conn:

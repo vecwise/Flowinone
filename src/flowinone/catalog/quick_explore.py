@@ -1,6 +1,7 @@
 """Counts and links for Navigator's single-choice filter rows."""
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import re
 from dataclasses import replace
@@ -25,7 +26,10 @@ def is_explore_tag(label):
 def topic_queries(query, facets):
     item_count = sum(facets["types"].values())
     candidates = [tag for tag in facets["tags"] if tag["count"] < item_count * 0.9]
-    for tag in (candidates or facets["tags"])[:6]:
+    pool = candidates or facets["tags"]
+    if query.sort == 'daily':
+        pool = sorted(pool, key=lambda tag: sha256(f"{query.seed}:{tag['name']}".encode()).digest())
+    for tag in pool[:6]:
         yield tag, CatalogQuery.create(**{
             **query.public_dict(), "tags": (tag["name"],), "tag_mode": "any", "cursor": "", "target": "",
         })

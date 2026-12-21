@@ -29,6 +29,6 @@
     </nav>
   </details>{% endif %}
   {% if not nav_entry or nav_entry.show_sort %}{% include 'components/_catalog_sort.html' %}{% endif %}
-  {% if query.sort == 'random' %}<a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>{% endif %}
+  {% include 'components/_catalog_reshuffle.html' %}
   <h2 id="navigator-results-heading" data-fragment-part="total">{{ '正在計算筆數…' if browse.total is none else '{:,}'.format(browse.total) ~ (' 部影片' if video_browse else ' 個項目' if mixed_browse else ' 本圖集') }}</h2>
 </div>

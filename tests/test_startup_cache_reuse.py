@@ -256,7 +256,7 @@ def test_video_visit_prepares_page_and_topics_without_folder_caches(discovery_li
         statements.append(sql)
 
     event.listen(db.engine, 'before_cursor_execute', capture_sql)
-    path = '/navigator/?channel=video&mode=nsfw&ui=workbench'
+    path = '/navigator/?channel=video&mode=nsfw&ui=workbench&sort=recently_added'
     try:
         with template_rendered.connected_to(capture_template, app):
             assert client.get(path).status_code == 200

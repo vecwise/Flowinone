@@ -87,7 +87,17 @@ ITEM_TYPE_LABELS = {
 
 def _navigator_query(params=None) -> CatalogQuery:
     try:
-        query = query_from_params(request.args if params is None else params, scopes=("all", "gallery"))
+        args = request.args if params is None else params
+        query = query_from_params(args, scopes=("all", "gallery"))
+        if not args.get('sort') and not query.q:
+            sort = 'daily'
+            if query.album_reading:
+                sort = 'page_order'
+            elif query.target.startswith('collection:dir-manual-'):
+                sort = 'manual_order'
+            elif query.target.startswith(('collection:series-', 'collection:dir-series-')):
+                sort = 'series_order'
+            query = CatalogQuery.create(**{**query.public_dict(), 'sort': sort})
         return apply_mode_preference(query if query.mode else replace(query, mode=current_mode()))
     except ValueError as exc:
         abort(400, description=str(exc))
@@ -173,7 +183,7 @@ def _gallery_home(query: CatalogQuery) -> bool:
                     query.tags, query.attribute, query.site_domain, query.copy_status,
                     query.favorite, query.unviewed, query.duration_min is not None,
                     query.duration_max is not None, query.added_from, query.added_to,
-                    query.cursor, query.sort != "recently_added", query.reverse, query.archive == "archived"))
+                    query.cursor, query.sort not in {"recently_added", "daily"}, query.reverse, query.archive == "archived"))
 
 
 def _gallery_filter_chips(query: CatalogQuery) -> list[dict]:
@@ -341,7 +351,7 @@ def _navigator_recent_sessions(service: CatalogService, query: CatalogQuery) -> 
             or session_query.duration_min is not None
             or session_query.duration_max is not None
             or session_query.sources != NAVIGATOR_SCOPE_SOURCES[scope]
-            or session_query.sort != "recently_added"
+            or session_query.sort not in {"recently_added", "daily"}
             or session_query.reverse
             or session.get("focused_item_id")
             or session_query.cursor
@@ -459,8 +469,10 @@ def collection_entry(collection_key):
     if collection.key.startswith('dir-'):
         return _directory_web.open_directory_entry(collection)
     topic = collection.key.startswith('topic-')
+    recent = collection.key.startswith('auto-') and (collection.rules or {}).get('relative_days')
     query = apply_mode_preference(CatalogQuery.create(
         target=f'collection:{collection.key}', media=collection.default_media,
+        sort='recently_added' if recent else 'daily',
         mode=current_mode() if request.args.get('mode') else collection.mode,
         sources=current_sources(),
         presentation='works' if topic or collection.key.startswith('auto-') or request.args.get('presentation') == 'works' else '',
@@ -770,12 +782,16 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
         mode=query.mode, channel=query.channel, album_reading=query.album_reading,
         presentation=query.presentation, bookmark_group=query.bookmark_group,
         target=query.target if collection or query.album_reading else '',
-        sort=query.sort if collection else 'page_order' if query.album_reading else 'recently_added',
+        sort=query.sort if collection else 'page_order' if query.album_reading else 'daily',
         reverse=collection and query.sort != 'relevance' and query.reverse,
         seed=query.seed if collection else 0,
     )
     random_values = query.public_dict()
     random_values.update({"sort": "random", "seed": 0, "cursor": ""})
+    daily_url = None
+    if query.sort == 'daily':
+        seed = (query.seed + secrets.randbelow(2_147_483_645)) % 2_147_483_646 + 1
+        daily_url = _navigator_url(replace(query, seed=seed, cursor=''), keep_view=True)
     active_context = getattr(g, "navigator_context", None)
     share_url = (
         url_for(
@@ -821,7 +837,8 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
                                 "favorite", "unviewed", "duration_min", "duration_max"})
     if query.channel not in MEDIA_CHANNELS:
         search_excluded.add("media")
-    if not query.q and query.sort == "recently_added":
+    if not query.q and query.sort in {"recently_added", "daily"}:
+        search_excluded.add("seed")
         search_excluded.add("sort")  # A new search defaults to relevance.
     search_fields = [pair for pair in applied_pairs if pair[0] not in search_excluded]
     if query.album_reading:
@@ -848,6 +865,7 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
             "return_url": None,
         } if show_context else None,
         reset_url=_navigator_url(reset_query, keep_view=keep_filter_view),
+        daily_url=daily_url,
         random_url=_navigator_url(CatalogQuery.create(**random_values), keep_view=keep_filter_view),
         metrics_refresh_url=url_for('catalog.refresh_website_metrics') + '?' + urlencode(applied_pairs),
         all_sources_url=_navigator_url(_with_scope(query, "all"), keep_view=keep_filter_view),
@@ -860,6 +878,9 @@ def _navigator_filter_context(query, collection, view, video_browse, mixed_brows
 def _navigator_results(service, query, *, album=None, classification_error=None):
     fragment = request.headers.get('X-Flowinone-Fragment', '') if request.method == 'GET' else ''
     batch = fragment == 'gallery'
+    if (query.target.startswith('collection:dir-') and query.sort == 'recently_added'
+            and not request.args.get('sort') and not query.q):
+        query = CatalogQuery.create(**{**query.public_dict(), 'sort': 'daily'})
     canonical = _navigator_redirect(service, query, album, classification_error)
     if canonical is not None:
         return canonical

@@ -14,7 +14,7 @@
       {% if not query.album_reading %}
       <a class="navigator-command-item" data-command-item data-quick-command="favorites" href="{{ quick_filter_urls.favorites }}">查看我的最愛</a>
       <a class="navigator-command-item" data-command-item data-quick-command="unviewed" href="{{ quick_filter_urls.unviewed }}">查看尚未瀏覽</a>
-      <a class="navigator-command-item" data-command-item data-quick-command="random" href="{{ random_url }}">隨機探索</a>
+      <a class="navigator-command-item" data-command-item data-quick-command="random" href="{{ random_url }}">純隨機</a>
       {% for saved in saved_searches %}
       <a class="navigator-command-item" data-command-item href="{{ saved.url }}">{{ saved.label }} <small>{{ saved.summary }}</small></a>
       {% endfor %}
@@ -117,7 +117,7 @@
   const defaultSources = query.scope === 'gallery' ? ['local', 'eagle', 'bookmarks'] : ['local', 'eagle', 'bookmarks', 'resources'];
   const meaningfulQuery = Boolean(
     query.q || query.copy_status || query.type || query.folder || query.target || query.tags.length || query.attribute?.length || query.favorite || query.unviewed || query.archive === 'archived' ||
-    query.duration_min != null || query.duration_max != null || query.sort !== 'recently_added' ||
+    query.duration_min != null || query.duration_max != null || !['daily', 'recently_added'].includes(query.sort) ||
     query.sources.join(',') !== defaultSources.join(',')
   );
   if (meaningfulQuery) saveSession({query, scroll_position: Number(restoredScroll || 0)});

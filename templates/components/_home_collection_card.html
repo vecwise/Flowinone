@@ -1,4 +1,4 @@
-<article class="home-collection" data-home-section="{{ shelf_name }}">
+<article class="home-collection" data-home-section="{{ shelf_name }}"{% if entry.pinned %} data-home-pinned{% endif %}>
   <a class="collection-card" data-collection="{{ entry.key }}" data-home-entry="{{ entry.key }}" href="{{ url_for('catalog.collection_entry', collection_key=entry.key, presentation='works',source=browse_explicit_sources) }}">
     {% set covers = cover_map.get(entry.key, []) %}
     <div class="collection-cover home-cover{% if covers|length > 1 %} has-collage{% endif %}">

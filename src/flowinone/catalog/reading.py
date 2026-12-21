@@ -20,7 +20,8 @@ from src.flowinone.identifiers import utc_now_text
 def ordered_rows(catalog, query):
     """Use Catalog's exact membership and sort, without decorating every work."""
     query=replace(query,cursor='')
-    joins,conditions,params,rank,_,prefix,eagle=catalog._selection_plan(query)
+    joins,conditions,params,rank,_,prefix,eagle=catalog._selection_plan(query, browse_results=query.sort == 'daily')
+    source=catalog._ordered_source(query,joins,conditions,params,prefix)
     profile=None
     if query.sort=='personalized':
         from .preferences import load_profile
@@ -30,7 +31,7 @@ def ordered_rows(catalog, query):
     extra=f',({secondary}) {direction}' if secondary else ''
     with catalog.database.engine.connect() as conn:
         return [dict(row) for row in conn.execute(text(f'''{prefix} SELECT i.id,i.title,({order}) sort_value
-            FROM catalog_items i {' '.join(joins)} WHERE {' AND '.join(conditions)}
+            FROM {source} {' '.join(joins)} WHERE {' AND '.join(conditions)}
             ORDER BY ({order}) {direction}{extra},i.id {id_direction}'''),params).mappings()]
 
 

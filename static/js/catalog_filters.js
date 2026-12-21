@@ -296,7 +296,7 @@
     event.preventDefault();
     link.closest('dialog[open]')?.close();
     const url = new URL(link.href);
-    if (link.matches('[data-catalog-reshuffle]')) {
+    if (link.matches('[data-catalog-reshuffle]') && url.searchParams.get('sort') !== 'daily') {
       url.searchParams.delete('seed');
       url.searchParams.set('sort', 'random');
     }

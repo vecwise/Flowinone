@@ -10,6 +10,7 @@ from weakref import WeakKeyDictionary
 from sqlalchemy import text
 
 from .browse import CatalogService
+from .daily import today
 from .collection_candidates import CollectionCandidateService, MIN_IMAGES, MIN_WORKS
 from .collections import ALL_COLLECTIONS, all_collections
 from . import home_cache
@@ -169,7 +170,7 @@ class HomeDiscoveryService:
         from .home_preferences import HomePreferenceService
         preferences = {row['entry_key']: row for row in HomePreferenceService(self.database).list(mode)}
         return (self.candidates.legacy_context(mode), sources, discovery_limit,
-                datetime.now(timezone.utc).date().isoformat(), preferences)
+                (datetime.now(timezone.utc).date().isoformat(), today()), preferences)
 
     def prepare_entries(self, mode, sources, discovery_limit):
         with home_cache.build_lock(self.database, 'home', (mode,)), home_cache.on_demand():
@@ -204,6 +205,12 @@ class HomeDiscoveryService:
                        and not preferences.get(d[0].key,{}).get('hidden') and not preferences.get(d[0].key,{}).get('pinned')]
             required=[d for d in definitions if not d[0].key.startswith('auto-') or
                       preferences.get(d[0].key,{}).get('pinned') or preferences.get(d[0].key,{}).get('last_visited_at')]
+            # Rotate before applying the bounded statistics budget. Otherwise
+            # lower-volume topics never reach the daily draw.
+            automatic.sort(key=lambda d: sha256(d[0].key.encode()).digest())
+            if automatic:
+                offset = today() * max(1, discovery_limit - len(context)) % len(automatic)
+                automatic = automatic[offset:] + automatic[:offset]
             chosen=[*automatic[:max(0,discovery_limit-len(context))],*context,*required]
             definitions=list({d[0].key:d for d in chosen}.values())
         output = []
@@ -239,19 +246,22 @@ class HomeDiscoveryService:
             store(self.database,'entries',persistent_context,[{**entry,'members':sorted(entry['members'])} for entry in output])
         return output
 
-    def shelves(self, entries, *, batch=0):
+    @staticmethod
+    def shelves(entries, *, batch=0):
         # Stable within a day. Diversity is checked on real, scoped members.
-        day = datetime.now(timezone.utc).date().isoformat()
+        day = str(today())
         pinned=sorted((e for e in entries if e['pinned']),key=lambda e:(e['sort_order'],e['label'],e['key']))
         topics = [e for e in entries if not e['pinned'] and e['count'] and e['kind'] not in {'person','context'}
                   and not e['key'].endswith('-all')]
-        topics.sort(key=lambda e:(e['kind'] not in {'saved','builtin'},
-            sha256((day+e['key']).encode()).hexdigest()))
+        topics.sort(key=lambda e: sha256((day+e['key']).encode()).digest())
         by_type = {key:[entry for entry in topics if entry['content_kind']==key]
                    for key in ('mixed','album','video','image','page')}
         balanced = []
+        # Vary which media lead without giving large collections extra tickets.
+        media = sorted(by_type, key=lambda kind: sha256((day+kind).encode()).digest())
         for index in range(len(topics)):
-            for values in by_type.values():
+            for kind in media:
+                values = by_type[kind]
                 if index < len(values):
                     balanced.append(values[index])
         chosen, kinds = [], Counter()
@@ -269,7 +279,7 @@ class HomeDiscoveryService:
             offset = (batch * max(1,featured_slots)) % len(chosen)
             chosen = chosen[offset:] + chosen[:offset]
         chosen=pinned+chosen
-        people = sorted((e for e in entries if e['kind']=='person'),key=lambda e:(-e['count'],e['label']))[:6]
+        people = sorted((e for e in entries if e['kind']=='person'),key=lambda e:sha256((day+e['key']).encode()).digest())[:6]
         recent = sorted((e for e in entries if e['new_count'] and not e['key'].endswith('-all')),
                         key=lambda e:(e['updated_at'],e['key']), reverse=True)
         recent_diverse = []

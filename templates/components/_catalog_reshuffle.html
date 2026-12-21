@@ -1,0 +1,5 @@
+{% if query.sort == 'daily' %}
+  <a class="catalog-reshuffle" href="{{ daily_url }}" data-catalog-reshuffle>換一批</a>
+{% elif query.sort == 'random' %}
+  <a class="catalog-reshuffle" href="{{ random_url }}" data-catalog-reshuffle>再隨機一次</a>
+{% endif %}

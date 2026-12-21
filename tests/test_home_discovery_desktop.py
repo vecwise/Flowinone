@@ -227,6 +227,17 @@ def test_home_layouts_persist_and_follow_sources(desktop_home, width):
             for link in page.locator('.shelf .row a').all():
                 params = parse_qs(urlsplit(link.get_attribute('href')).query)
                 assert params['source'] == ['eagle'] and params['ui'] == ['workbench']
+            topics = page.locator('.tile.t0 a')
+            initial = topics.evaluate_all('links => links.map(link => link.href)')
+            page.reload()
+            expect(page.locator('.tile.t0').first).to_be_visible()
+            assert topics.evaluate_all('links => links.map(link => link.href)') == initial
+            page.locator('[data-mix="0"]').click()
+            rotated = topics.evaluate_all('links => links.map(link => link.href)')
+            assert rotated != initial
+            page.reload()
+            expect(page.locator('.tile.t0').first).to_be_visible()
+            assert topics.evaluate_all('links => links.map(link => link.href)') == rotated
             layout.select_option('youtube')
             expect(page.locator('aside')).to_have_count(1)
             expect(page.locator('.app-nav input[type=search]')).to_have_count(1)
@@ -260,3 +271,44 @@ def test_home_layouts_persist_and_follow_sources(desktop_home, width):
     finally:
         server.shutdown()
         thread.join(timeout=3)
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_daily_eagle_desktop(desktop_home, width):
+    from playwright.sync_api import sync_playwright, expect
+    app, _ = desktop_home
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}/navigator/?source=eagle&mode=nsfw&channel=video')
+            sort = page.locator('[data-catalog-sort]')
+            assert sort.input_value() == 'daily'
+            cards = page.locator('[data-navigator-item]')
+            def order():
+                return cards.evaluate_all('nodes => nodes.map(node => node.dataset.navigatorItem)')
+            first = order()
+            assert len(first) >= 30
+            page.reload()
+            assert order() == first
+            shuffle = page.locator('[data-catalog-reshuffle]').first
+            if not shuffle.is_visible():
+                page.locator('.catalog-result-options > summary').click()
+            shuffle.click()
+            page.wait_for_url('**/*seed=*')
+            page.wait_for_load_state('networkidle')
+            shuffled = order()
+            assert shuffled != first and sorted(shuffled) == sorted(first)
+            expect(sort).to_have_value('daily')
+            page.reload()
+            assert order() == shuffled
+            page.go_back(wait_until='networkidle')
+            assert order() == first
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()

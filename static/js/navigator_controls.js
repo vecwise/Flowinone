@@ -28,6 +28,10 @@
       if (reversed) url.searchParams.set('reverse', '1');
       else url.searchParams.delete('reverse');
       ['cursor', 'resume_scroll', 'context', 'seed'].forEach((key) => url.searchParams.delete(key));
+      if (value === 'daily') {
+        const current = JSON.parse(page.dataset.navigatorQueryPayload);
+        if (current.sort === 'daily' && current.seed) url.searchParams.set('seed', current.seed);
+      }
       url.hash = '';
       // Explicit zero also overrides an earlier saved position for this sort order.
       url.searchParams.set('resume_scroll', '0');
@@ -47,6 +51,7 @@
       navigate(sort.value, false, reverse.getAttribute('aria-pressed') !== 'true');
     });
     root.querySelector('[data-catalog-reshuffle]')?.addEventListener('click', (event) => {
+      if (sort.value === 'daily') return;
       event.preventDefault();
       navigate('random', true);
     });

@@ -12,8 +12,8 @@ from .media import MEDIA_LABELS
 from .modes import ModeService
 from .query import CATALOG_SOURCES
 
-SORTS = {'recently_added':'最近加入', 'recently_viewed':'最近瀏覽', 'most_viewed':'我的開啟次數',
-         'title':'標題', 'random':'隨機探索', 'personalized':'符合偏好', 'website_views':'原站觀看次數',
+SORTS = {'daily':'每日探索', 'recently_added':'最近加入', 'recently_viewed':'最近瀏覽', 'most_viewed':'我的開啟次數',
+         'title':'標題', 'random':'純隨機', 'personalized':'符合偏好', 'website_views':'原站觀看次數',
          'favorites':'最愛優先'}
 VIEWS = {'grid':'網格', 'masonry':'瀑布流', 'list':'列表'}
 COLUMNS = ('auto','2','4','5','6','7')
@@ -22,7 +22,7 @@ FLAGS = ('show_sources','show_mode','show_sort','favorite','unviewed','reverse')
 
 def initial(key, name, **overrides):
     return dict({'key':key, 'name':name, 'media':'', 'sources':list(CATALOG_SOURCES),
-                 'mode':'general', 'group':'', 'target':'', 'sort':'recently_added', 'view':'masonry',
+                 'mode':'general', 'group':'', 'target':'', 'sort':'daily', 'view':'masonry',
                  'columns':'auto', 'show_sources':True, 'show_mode':True, 'show_sort':True,
                  'favorite':False, 'unviewed':False, 'reverse':False}, **overrides)
 

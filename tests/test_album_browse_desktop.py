@@ -74,7 +74,7 @@ def test_album_browse_sort_cover_and_related_sections(album_detail_library, widt
             expect(grid).to_have_css('gap', '22px 16px')
             page.locator('.catalog-result-options > summary').click()
             sort = page.get_by_role('combobox', name='結果排序', exact=True)
-            expect(sort).to_have_value('recently_added')
+            expect(sort).to_have_value('daily')
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(review) / f'album-index-{width}.png'))
             with page.expect_navigation():

@@ -299,6 +299,7 @@ class CatalogListQuery(ApiQuery):
     added_to: str = Field(default="", max_length=40)
     sort: Literal[
         "newest",
+        "daily",
         "recently_added",
         "relevance",
         "title",

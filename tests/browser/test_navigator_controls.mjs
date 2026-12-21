@@ -92,3 +92,15 @@ test('reverse toggles both ways, preserves filters and draft, and clears stale p
   next.reverse.click({preventDefault() {}});
   assert.equal(new URL(next.location.destination).searchParams.has('reverse'), false);
 });
+
+test('reversing a daily batch preserves its seed and clears the old cursor', () => {
+  const state = harness({
+    query: {...applied, sort: 'daily', seed: 123},
+    href: 'http://localhost/navigator/?sort=daily&seed=123&cursor=old',
+  });
+  state.reverse.click({preventDefault() {}});
+  const target = new URL(state.location.destination);
+  assert.equal(target.searchParams.get('seed'), '123');
+  assert.equal(target.searchParams.get('reverse'), '1');
+  assert.equal(target.searchParams.has('cursor'), false);
+});

@@ -282,7 +282,7 @@
   }
   let generation = 0;
   const canPrefetchQuery = () => catalogQuery && !catalogQuery.favorite && !catalogQuery.unviewed
-    && ['recently_added', 'title', 'relevance', 'random', 'page_order', 'series_order'].includes(catalogQuery.sort);
+    && ['daily', 'recently_added', 'title', 'relevance', 'random', 'page_order', 'series_order'].includes(catalogQuery.sort);
   let canPrefetch = canPrefetchQuery();
   let storageKey = `flowinone-gallery-batches:${positionIdentity}`;
   let savedPosition;

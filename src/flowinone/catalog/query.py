@@ -32,7 +32,7 @@ CATALOG_FILTER_KEYS = frozenset({
     'duration_min', 'duration_max', 'added_from', 'added_to', 'target', 'folder', 'bookmark_group', 'presentation',
 })
 CATALOG_SORTS = (
-    "newest", "recently_added", "relevance", "title", "random",
+    "newest", "daily", "recently_added", "relevance", "title", "random",
     "most_viewed", "recently_viewed", "favorites", "page_order", "series_order", "manual_order", "website_views", "personalized",
 )
 
@@ -157,6 +157,10 @@ class CatalogQuery:
             seed = max(0, int(values.get("seed") or 0))
         except (TypeError, ValueError):
             seed = 0
+
+        if sort == 'daily' and not seed:
+            from .daily import today
+            seed = today()
 
         def number(name: str) -> float | None:
             try:

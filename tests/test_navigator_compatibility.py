@@ -162,7 +162,8 @@ def test_home_topics_follow_catalog_and_open_themed_navigator(client, topic_cata
     assert not BeautifulSoup(client.get('/', follow_redirects=True).data, 'html.parser').select('[data-navigator-item]')
     soup = BeautifulSoup(client.get("/navigator/").data, "html.parser")
     cards = soup.select(".navigator-topic-card")
-    assert [card["data-topic"] for card in cards] == ["Design", "photo", "code"]
+    assert {card["data-topic"] for card in cards} == {"Design", "photo", "code"}
+    cards.sort(key=lambda card: card["data-topic"] != "Design")
     assert cards[0].select_one("header small").get_text() == "6 個項目"
     assert len(cards[0].select("[data-topic-item]")) == 3
     assert ids["resource"] in {link["data-topic-item"] for link in soup.select("[data-topic-item]")}
@@ -171,7 +172,7 @@ def test_home_topics_follow_catalog_and_open_themed_navigator(client, topic_cata
     params = parse_qs(target.query)
     assert params["tags"] == ["design"]
     assert params["scope"] == ["all"]
-    assert params["sort"] == ["recently_added"]
+    assert params["sort"] == ["daily"]
     assert target.fragment == f"item-{preview['data-topic-item']}"
     themed = BeautifulSoup(client.get(preview["href"]).data, "html.parser")
     assert themed.select_one(f"#{target.fragment}") is not None
@@ -269,7 +270,11 @@ def test_topic_previews_are_stable_and_do_not_repeat_on_next_batch(client, topic
     first = BeautifulSoup(client.get(path).data, "html.parser")
     second = BeautifulSoup(client.get(path).data, "html.parser")
     preview_ids = lambda soup: [item["data-topic-item"] for item in soup.select('[data-topic="Design"] [data-topic-item]')]
-    assert preview_ids(first) == preview_ids(second) == [ids[f"design-{index}"] for index in (4, 3, 2)]
+    assert preview_ids(first) == preview_ids(second)
+    assert len(set(preview_ids(first))) == 3
+    assert set(preview_ids(first)) <= {ids[f"design-{i}"] for i in range(5)}
+    recent = BeautifulSoup(client.get(path + "&sort=recently_added").data, "html.parser")
+    assert preview_ids(recent) == [ids[f"design-{index}"] for index in (4, 3, 2)]
     assert first.select_one('[data-topic="Design"] header small').get_text() == "5 個項目"
     # A small batch size must still include every linked preview on arrival.
     for link in first.select('[data-topic="Design"] [data-topic-item]'):

@@ -5,6 +5,7 @@ import os
 from threading import Event
 
 from .browse import CatalogService
+from .daily import today
 from .home_cache import has, publishing
 from .home_discovery import HomeDiscoveryService
 from .home_preferences import HomePreferenceService
@@ -25,7 +26,7 @@ class HomeWarmWorker:
     def context(self):
         service = CatalogService(self.database)
         return (service._browse_cache_context(CatalogQuery.create()),
-                datetime.now(timezone.utc).date().isoformat(),
+                datetime.now(timezone.utc).date().isoformat(), today(),
                 tuple(str(HomePreferenceService(self.database).list(mode)) for mode in ('nsfw','general','music')))
 
     def warm_once(self):

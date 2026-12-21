@@ -6,6 +6,7 @@ from threading import Event
 from src.file_handler.eagle_integration import is_eagle_available
 
 from .browse import CatalogService
+from .daily import today
 from .channels import CHANNEL_LABELS, MEDIA_CHANNELS, MODE_CHANNELS
 from .home_cache import build_lock, has, publishing, store
 from .query import CATALOG_SOURCES, CatalogQuery
@@ -51,11 +52,25 @@ class NavigatorWarmWorker:
         available = allowed and is_eagle_available()
         service = CatalogService(self.database, eagle_allowed=allowed)
         revision = service.catalog_revision()
-        context = revision, allowed, available
+        context = revision, allowed, available, today()
         if context == self.completed:
             return False
         queries = tuple(_common_queries(available))
         large = service.has_large_inventory()
+        if large:
+            # Daily rankings expire independently of revision-bound facets.
+            scopes = [tuple(s for s in CATALOG_SOURCES if s != 'eagle' or available)]
+            if available:
+                scopes.append(('eagle',))
+            media_sources = ('bookmarks', 'eagle') if available else ('bookmarks',)
+            targets = [*product(scopes, ('video', '', 'album')),
+                       (media_sources, 'video'), (media_sources, 'album')]
+            with publishing():
+                for scope, channel in targets:
+                    if self.stop_event.is_set() or service.catalog_revision() != revision:
+                        return False
+                    service.prepare_daily(CatalogQuery.create(
+                        mode='nsfw', sources=scope, channel=channel, sort='daily'))
         if has(self.database, 'navigator:revision', (revision,)) or (not large and self._has_legacy_cache(service, queries)):
             self.completed = context
             return True

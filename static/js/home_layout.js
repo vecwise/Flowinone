@@ -26,6 +26,13 @@ const main = $('.content'),
   modal = $('dialog');
 const types = ['主題', '影片', '漫畫／圖集'];
 const params = new URLSearchParams(location.search);
+const offsets = [0, 1, 2].map(type => Number(params.get('mix' + type)) >>> 0);
+function rotated(items, type, distance = offsets[type]) {
+  const fixed = items.filter(item => item.pinned);
+  const pool = items.filter(item => !item.pinned);
+  const step = distance % (pool.length || 1);
+  return [...fixed, ...pool.slice(step), ...pool.slice(0, step)];
+}
 function scoped(url) {
   const target = new URL(url, location.origin);
   for (const key of ['source', 'sources', 'ui']) {
@@ -100,6 +107,7 @@ function readCards(container, type) {
       : [...card.querySelectorAll('.home-counts span')].map(clean).join(' · ');
     items.push({
       type,
+      pinned: card.hasAttribute('data-home-pinned'),
       href,
       images,
       title: clean(card.querySelector('h3')),
@@ -128,8 +136,11 @@ function card(item) {
     ${isPin() ? `<button class="save" aria-pressed="${mark}" title="僅在本頁暫存">${mark ? '已暫存' : '暫存'}</button>` : ''}
   </article>`;
 }
+function shelfLimit(type) {
+  return type === 2 ? 6 : type === 1 && isNative() ? 5 : 4;
+}
 function shelf(type, items) {
-  const limit = type === 2 ? 6 : type === 1 && isNative() ? 5 : 4;
+  const limit = shelfLimit(type);
   const names = isNative() ? ['精選主題', '推薦影片', '漫畫／圖集'] : ['探索主題', '推薦影片', '漫畫／圖集'];
   const heading = filter === -1 && !search.value ? names[type] : types[type];
   return `<section class="shelf">
@@ -246,12 +257,19 @@ main.onclick = (e) => {
     render();
   }
   if (mix !== undefined) {
-    for (const list of mix === 'all' ? lists : [lists[mix]]) {
-      for (let i = list.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [list[i], list[j]] = [list[j], list[i]];
-      }
+    // Advance through the server's balanced order without breaking up
+    // the diversity windows or displacing manually pinned collections.
+    const destination = new URL(location.href);
+    for (const type of mix === 'all' ? [0, 1, 2] : [Number(mix)]) {
+      const fixed = lists[type].filter(item => item.pinned);
+      const pool = lists[type].filter(item => !item.pinned);
+      if (pool.length < 2) continue;
+      const step = Math.max(1, (shelfLimit(type) - fixed.length) % pool.length);
+      offsets[type] = (offsets[type] + step) % pool.length;
+      destination.searchParams.set('mix' + type, offsets[type]);
+      lists[type] = rotated(lists[type], type, step);
     }
+    history.replaceState(history.state, '', destination);
     refresh();
   }
   if (!isPin() || e.metaKey || e.ctrlKey || e.shiftKey) return;
@@ -337,7 +355,7 @@ if (notice) {
 
 const part = root.querySelector('[data-fragment-part="home-shelves"]');
 function updateTopics() {
-  lists[0] = readCards(part, 0);
+  lists[0] = rotated(readCards(part, 0), 0);
   render();
 }
 lists = [[], [], []];
@@ -347,7 +365,7 @@ document.addEventListener('flowinone:fragment-loaded', (event) => {
 updateTopics();
 async function loadWorks(type) {
   try {
-    lists[type] = await load(routes[type], type);
+    lists[type] = rotated(await load(routes[type], type), type);
   } catch {
     failed.add(type);
   } finally {

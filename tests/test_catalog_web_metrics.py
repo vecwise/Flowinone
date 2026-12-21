@@ -206,7 +206,7 @@ def test_html_menu_search_default_legacy_urls_and_scoped_refresh(db, monkeypatch
         'FLOWINONE_CATALOG_SYNC_INLINE': False, 'FLOWINONE_RESOURCE_LINK_THUMBNAILS': False}).test_client()
     plain = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw').data, 'html.parser')
     assert [node['value'] for node in plain.select('[data-catalog-sort] option')] == [
-        'recently_added', 'website_views', 'recently_viewed', 'most_viewed', 'personalized', 'title', 'random',
+        'daily', 'recently_added', 'website_views', 'recently_viewed', 'most_viewed', 'personalized', 'title', 'random',
     ]
     search = BeautifulSoup(client.get('/navigator/?source=local&mode=nsfw&q=Reference').data, 'html.parser')
     assert search.select_one('[data-catalog-sort] option[selected]')['value'] == 'relevance'
