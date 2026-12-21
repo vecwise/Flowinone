@@ -15,6 +15,27 @@
     <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="action-button" name="action" value="reset">恢復自動封面</button></form>
   </div>
   {% endif %}
+  {% if portraits %}
+  <section aria-label="候選人臉">
+    <h2>從作品挑選人臉</h2>
+    <p>多人作品也會列出其他人的臉。選取後會固定這張封面。</p>
+    <div class="directory-grid">
+      {% for face in portraits %}
+      <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="token" value="{{ face.token }}">
+        <span class="directory-cover portrait"><img loading="lazy" src="data:image/jpeg;base64,{{ face.image }}" alt=""></span>
+        <button class="action-button" name="action" value="face">設為人物封面</button>
+      </form>
+      {% endfor %}
+    </div>
+    <nav class="directory-bar">
+      {% if face_page>1 %}<a href="{{ link('directory_edit',key=row.key,faces=face_page-1) }}">上一批人臉</a>{% endif %}
+      {% if more_faces %}<a href="{{ link('directory_edit',key=row.key,faces=face_page+1) }}">下一批人臉</a>{% endif %}
+    </nav>
+    <h2>手動裁切作品封面</h2>
+  </section>
+  {% endif %}
   <form class="directory-bar" role="search">
     <input type="hidden" name="mode" value="{{ browse_mode }}">
     {% for s in browse_explicit_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}

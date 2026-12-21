@@ -81,6 +81,9 @@ def test_shared_engine_and_catalog_profile_choose_independent_photos(tmp_path):
         directory.mkdir()
         (directory / 'fixture.jpg').write_bytes(b'A' if ident == 'G' else ident.encode())
         photos.append((ident, 'jpg', 0))
+    solo = album_face_scan._profile(tmp_path, photos[:1], SyntheticModel())
+    assert not solo.representatives
+    assert solo.portrait == ("A", 80., 35., 25., 3.)
     profile = album_face_scan._profile(tmp_path, photos, SyntheticModel())
     assert profile.status == 'ready'
     assert profile.portrait[1:] == (80., 35., 25., 3.)

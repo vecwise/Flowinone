@@ -14,6 +14,7 @@ from .collections import Collection
 from .home_discovery import HomeDiscoveryService
 from .home_modes import HOME_MODES
 from .home_scope import browse_scope
+from .person_portraits import apply_portraits, assign_candidates
 from .query import CATALOG_SOURCES
 
 _CACHE = WeakKeyDictionary()
@@ -132,25 +133,22 @@ def _build(database, kind, mode, sources):
                        counts=Counter(visible[i]['category'] for i in works),
                        recent=max((visible[i]['added_at'] or '' for i in works), default=''))
         if kind == 'people' and 'eagle' in sources:
-            _portraits(conn, rows, visible)
+            owners = assign_candidates(conn, rows, visible, edges)
+            _portraits(conn, rows, owners)
     return rows
 
 
-def _portraits(conn, rows, visible):
-    # Only a single credited identity can inherit the dominant face from an album.
-    owners = defaultdict(list)
-    for row in rows.values():
-        for item in row['members']:
-            owners[item].append(row)
+def _portraits(conn, rows, owners):
     for crop in conn.execute(text("""SELECT c.*,o.catalog_item_id photo FROM album_face_crops c
-        JOIN catalog_album_face_profiles p ON p.album_id=c.album_id AND p.status='grouped'
+        JOIN catalog_album_face_profiles p ON p.album_id=c.album_id
         JOIN catalog_origins o ON o.source_kind='eagle' AND o.source_key=c.photo_key AND o.stale=0
         JOIN catalog_album_members m ON m.album_id=c.album_id AND m.member_id=o.catalog_item_id
         WHERE p.library=(SELECT source_signature FROM catalog_sync_state WHERE source_kind='eagle')
         ORDER BY c.quality DESC""")):
-        people = owners.get(crop.album_id, [])
-        if crop.photo in visible and len(people) == 1 and 'portrait' not in people[0]:
-            people[0]['portrait'] = (crop.photo, crop.x, crop.y, crop.zoom)
+        people = owners.get(crop.album_id, set())
+        if len(people) == 1 and owners.get(crop.photo) == people:
+            row = rows[next(iter(people))]
+            row.setdefault("portrait", (crop.photo, crop.x, crop.y, crop.zoom))
 
 
 def resolve(database, key, sources=None):
@@ -186,8 +184,15 @@ def decorate(database, rows, sources):
         row['frames'] = candidates
         row['sample_ids'] = list(dict.fromkeys([c[0] for c in candidates] + list(row['sample_ids'])))
     covers = HomeDiscoveryService(database).covers(rows, sources)
+    eligible = []
     for row in rows:
         cover = next(iter(covers.get(row['key'], [])), None)
         row['cover'] = cover['url'] if cover else ''
         row['frame'] = next((c[1:] for c in row['frames'] if cover and c[0] == cover['id']), (50, 50, 1))
+        pref = prefs.get(row['key'])
+        if row.get('face_items') and not (cover and pref and pref.cover_id == cover['id']):
+            eligible.append(row)
+    if eligible and 'eagle' in sources:
+        with database.engine.connect() as conn:
+            apply_portraits(conn, eligible)
     return rows

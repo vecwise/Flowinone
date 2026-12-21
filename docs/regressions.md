@@ -177,3 +177,9 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 ### 從人物集合開啟 Eagle 影片
 
 [目錄桌面測試](../tests/test_directories.py) 的 `test_directory_desktop` 在 1280×900 與 1440×900 從 NSFW 人物目錄進入合成人物集合，直接點首批影片卡。確認開啟對應的 `/watch/` 播放頁、播放器保留 NSFW 模式，並能返回同一人物。修正前首次進入集合會走缺少模式的 Eagle 舊網址並顯示 404。實機影片解碼需本機 Eagle 原檔，CI 以合成索引驗證路由及播放頁。
+
+### 未分群的人物封面
+
+[人物封面測試](../tests/test_directories.py) 的 `test_solo_portrait_without_group` 重現未配對圖集的裁切被忽略，`test_offline_portrait_refresh_without_groups` 用合成畫面驗證離線掃描、快取和人物卡片。`test_best_portrait_follows_visible_credits_and_source_revision` 會隱藏作品、調整署名及替換來源，確認不會沿用失效的人臉。`test_person_portraits_desktop` 在兩種桌面尺寸檢查自動封面、多人候選、手動指定及恢復自動封面。[相簿測試](../tests/test_album_face_groups.py) 另驗證僅一張照片也可產生裁切。
+
+實機另執行 `catalog-refresh-person-portraits` 和 `--retry-missing`，逐頁檢查人物縮圖可解碼，並比對人物詳情與候選封面。實際模型及私人作品不進 CI，人物身分仍需使用者確認。

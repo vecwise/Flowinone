@@ -149,6 +149,16 @@ conda run -n py3.11 flask --app run catalog-refresh-album-face-groups --model-di
 
 掃描可離線執行，Eagle 僅供讀取原圖。Flowinone 會在完整掃描後一次更新群組和各本圖集的處理狀態。中斷的掃描可重跑以接續，暫存的人臉向量在完成索引更新後清除。Eagle 新增或調整圖集後，先做一般 Catalog 同步，再重跑此指令。
 
+### Eagle 人物封面
+
+完成 Eagle 同步後，可使用同一組模型和本機 FFmpeg 更新人物封面。只需有作品署名，不必先完成人臉分群。
+
+```bash
+conda run -n py3.11 flask --app run catalog-refresh-person-portraits --mode nsfw --model-dir /path/to/buffalo_l
+```
+
+依目錄選擇 `--mode general`、`--mode nsfw` 或 `--mode music`。預設跳過版本未變的作品。`--force` 重掃全部符合範圍的作品。`--retry-missing` 只針對尚無自動人臉候選的人物，在單獨署名影片多取 96 幀。結果存入本機 Flowinone 資料庫，不改動 Eagle。詳見[選擇封面](docs/smart-collections.md#選擇封面)。
+
 ### 同群影片
 
 「影片資訊」會列出「同群影片」。展開可查看目前模式與來源下的強候選、待複核影片和兩邊的代表畫面時間。點本片時間可跳到畫面，點候選時間可開啟對方影片並定位。演員署名由原有的人工確認流程管理。

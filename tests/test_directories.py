@@ -239,3 +239,132 @@ def test_builtin_favorite_roundtrip(library):
     result = client.post(form['action'], data=data, follow_redirects=True)
     assert result.request.path == '/directory/favorites/'
     assert not BeautifulSoup(result.data, 'html.parser').select('.directory-grid article')
+
+
+def test_solo_portrait_without_group(library):
+    app, db, ids = library
+    photo, album = ids['eagle-general-image'], ids['eagle-general-album']
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT OR REPLACE INTO catalog_sync_state(source_kind,source_signature,status,synced_at) VALUES ('eagle','library','ready','now')")
+        conn.exec_driver_sql("INSERT INTO item_people VALUES (?, 'p1',1,'user','now')", (album,))
+        conn.exec_driver_sql("INSERT INTO catalog_album_members VALUES (?,?)", (album, photo))
+        conn.exec_driver_sql("INSERT INTO catalog_album_face_profiles VALUES (?,'library',NULL,'unmatched',3,3,3,0)", (album,))
+        conn.exec_driver_sql("INSERT INTO album_face_crops VALUES (?,'eagle-general-image',80,35,25,3)", (album,))
+    page = app.test_client().get('/directory/people/?mode=general&source=eagle')
+    assert 'zoom:3' in BeautifulSoup(page.data,'html.parser').find('strong',string='Alex').parent.img['style']
+
+
+def _seed_portraits(db, items):
+    import base64
+    import json
+    from io import BytesIO
+    from PIL import Image
+    from src.flowinone.catalog.video_face_candidates import SOURCE_REVISION
+
+    images = []
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT OR REPLACE INTO catalog_sync_state(source_kind,source_signature,status,synced_at) VALUES ('eagle','library','ready','now')")
+        for n, (item, score, single) in enumerate(items):
+            stream = BytesIO()
+            Image.new('RGB', (80, 80), (20 * n, 80, 100)).save(stream, 'JPEG')
+            encoded = base64.b64encode(stream.getvalue()).decode('ascii')
+            images.append('data:image/jpeg;base64,' + encoded)
+            origin, revision = conn.exec_driver_sql(f"""SELECT o.source_key, {SOURCE_REVISION}
+                FROM catalog_origins o JOIN catalog_items i ON i.id=o.catalog_item_id
+                WHERE o.source_kind='eagle' AND i.id=?""", (item,)).one()
+            data = json.dumps([dict(image=encoded, score=score, single=single)])
+            conn.exec_driver_sql("""INSERT INTO catalog_artifacts
+                (id,catalog_item_id,artifact_type,content_text,content_json,provider,version,input_fingerprint,created_at)
+                VALUES (?,?,'person_portraits',?,?,'library','1',?,'now')""", (str(n), item, origin, data, revision))
+        CatalogService.mark_browse_data_changed(db, connection=conn)
+    return images
+
+
+def test_best_portrait_follows_visible_credits_and_source_revision(library):
+    app, db, ids = library
+    service = ClassificationService(db)
+    video, image = ids['eagle-general-video'], ids['eagle-general-image']
+    service.update(image, {'people': ['Outside']})
+    previews = _seed_portraits(db, [(video, 2, True), (image, 1, True)])
+    client = app.test_client()
+
+    def cover():
+        soup = BeautifulSoup(client.get('/directory/people/?mode=general&source=eagle').data, 'html.parser')
+        return soup.find('strong',string='Outside').parent.img['src']
+
+    assert cover() == previews[0]
+    CatalogService(db).record_event(video, 'hide')
+    assert cover() == previews[1]
+    CatalogService(db).record_event(video, 'unhide')
+    service.update(video, {'people': ['Outside','Other']})
+    assert cover() == previews[1]
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("""UPDATE catalog_origins SET metadata_json=json_set(metadata_json,
+            '$.source_fingerprint','replaced') WHERE catalog_item_id=?""", (image,))
+        CatalogService.mark_browse_data_changed(db, connection=conn)
+    assert not cover().startswith('data:')
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_person_portraits_desktop(library, width):
+    from playwright.sync_api import sync_playwright, expect
+    app, db, ids = library
+    image, video = ids['eagle-general-image'], ids['eagle-general-video']
+    ClassificationService(db).update(image, {'people':['Outside', 'Co-star']})
+    solo, shared = _seed_portraits(db, [(video,1,True), (image,2,False)])
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width':width,'height':900})
+            page.goto(f'http://127.0.0.1:{server.server_port}/directory/people/?mode=general&source=eagle')
+            star = page.locator('.directory-grid a', has_text='Co-star')
+            auto = page.locator('.directory-grid a', has_text='Outside').locator('img')
+            expect(auto).to_have_attribute('src', solo)
+            assert auto.evaluate('async img=>{await img.decode();return img.naturalWidth}') == 80
+            assert not star.locator('img').get_attribute('src').startswith('data:')
+            star.click()
+            page.get_by_text('選擇封面', exact=True).click()
+            page.get_by_role('button', name='設為人物封面').click()
+            expect(page.locator('.directory-profile img')).to_have_attribute('src', shared)
+            page.reload()
+            expect(page.locator('.directory-profile img')).to_have_attribute('src', shared)
+            page.get_by_text('選擇封面', exact=True).click()
+            page.get_by_text('恢復自動封面', exact=True).click()
+            page.get_by_text('返回集合', exact=True).click()
+            expect(page.locator('.directory-profile img')).not_to_have_attribute('src', shared)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_offline_portrait_refresh_without_groups(library, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from src.flowinone.catalog import album_face_model, person_portraits, video_face_scan
+
+    cv = pytest.importorskip('cv2')
+    np = pytest.importorskip('numpy')
+    app, db, ids = library
+    _seed_portraits(db, [])
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("""UPDATE catalog_origins SET metadata_json=json_set(metadata_json,
+            '$.source_fingerprint','v1') WHERE catalog_item_id=?""", (ids['eagle-general-video'],))
+    face = np.array([60, 60, 110, 110, 90, 95, 130, 95, 0, 0, 0, 0, 0, 0, .95])
+    model = SimpleNamespace(cv=cv, np=np, detect=lambda frame: [])
+    monkeypatch.setattr(album_face_model, 'BuffaloFaceModels', lambda *a, **kw: model)
+    monkeypatch.setattr(video_face_scan, 'indexed_root', lambda *_: ('library', tmp_path))
+    monkeypatch.setattr(person_portraits, '_frames', lambda *_: [np.zeros((250, 250, 3), np.uint8)])
+    args = (db, 'general', tmp_path, 1, 'ffmpeg', lambda *_: None)
+    assert person_portraits.refresh(*args) == {'checked': 1, 'with_faces': 0, 'errors': 0}
+    assert person_portraits.refresh(*args) == {'checked': 0}
+    model.detect = lambda frame: [face]
+    assert person_portraits.refresh(*args, retry_missing=True) == {'checked': 1, 'with_faces': 1, 'errors': 0}
+    assert person_portraits.refresh(*args, retry_missing=True) == {'checked': 0}
+    page = app.test_client().get('/directory/people/?mode=general&source=eagle')
+    card = BeautifulSoup(page.data, 'html.parser').find('strong', string='Outside').parent
+    assert card.img['src'].startswith('data:image/jpeg;base64,')

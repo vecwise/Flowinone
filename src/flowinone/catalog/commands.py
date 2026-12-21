@@ -17,6 +17,31 @@ from .sync import CatalogSyncService
 
 
 def register_catalog_commands(app: Flask) -> None:
+    @app.cli.command('catalog-refresh-person-portraits')
+    @click.option('--mode', required=True, type=click.Choice(['general', 'nsfw', 'music']))
+    @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)
+    @click.option('--workers', type=click.IntRange(1, 6), default=3)
+    @click.option('--force', is_flag=True, help='Rescan unchanged works.')
+    @click.option('--retry-missing', is_flag=True, help='Sample more frames in solo videos without a portrait.')
+    def refresh_person_portraits(mode, model_dir, workers, force, retry_missing):
+        """Pick clear faces in indexed Eagle photos and video frames without grouping."""
+        import json
+        import shutil
+        from .person_portraits import refresh
+
+        def progress(done, total, errors):
+            click.echo(f'{done}/{total}，讀取失敗 {errors}', err=True)
+
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            raise click.ClickException('請先安裝 FFmpeg。')
+        try:
+            stats = refresh(_database(), mode, model_dir, workers, ffmpeg, progress,
+                            force=force, retry_missing=retry_missing)
+        except (ImportError, ValueError, RuntimeError, OSError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        click.echo(json.dumps(stats))
+
     @app.cli.command('catalog-refresh-album-face-groups')
     @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)
     @click.option('--samples', type=click.IntRange(min=3), default=DEFAULT_SAMPLES, show_default=True,

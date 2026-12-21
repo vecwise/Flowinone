@@ -1,5 +1,6 @@
 """Build album face profiles from the pinned Eagle library, using local files only."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from .eagle_library import EagleLibraryService
 
 
 DEFAULT_SAMPLES = 10
-PROFILE_VERSION = 2
+PROFILE_VERSION = 3
 EAGLE_ID = re.compile(r'[A-Za-z0-9]+')
 
 
@@ -117,8 +118,10 @@ def _profile(images, photos, models):
     else:
         status = 'ready'
     reps = _representatives(primary, fingerprints) if status == 'ready' else ()
-    best = max((f for f in primary if getattr(f, 'frame', None)), key=lambda f: f.quality, default=None)
-    portrait = (best.photo_id, float(best.quality), *best.frame) if best and reps else None
+    per_photo = Counter(f.photo_id for f in faces)
+    best = max((f for f in (primary or faces) if per_photo[f.photo_id] == 1 and getattr(f, 'frame', None)),
+               key=lambda f: f.quality, default=None)
+    portrait = (best.photo_id, float(best.quality), *best.frame) if best else None
     return Profile(len(photos), usable, dominant, errors, status, tuple(sorted(seen)), reps, portrait)
 
 

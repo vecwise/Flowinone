@@ -57,7 +57,7 @@ def refresh_album_face_groups(database, model_dir, samples, workers, progress):
                     (album_id,library,group_id,status,scanned,usable,dominant,errors)
                     VALUES(:album,:library,:group,:status,:scanned,:usable,:dominant,:errors)"""), rows)
             for album, profile in profiles.items():
-                if album in assignment and getattr(profile, 'portrait', None):
+                if getattr(profile, 'portrait', None):
                     conn.exec_driver_sql('INSERT INTO album_face_crops VALUES(?,?,?,?,?,?)',
                                          (album, *profile.portrait))
             CatalogService.mark_browse_data_changed(database, connection=conn)

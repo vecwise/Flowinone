@@ -13,6 +13,7 @@ from .home_discovery import HomeDiscoveryService
 from .http import _database, bp
 from .media import MEDIA_LABELS
 from .presentation import visible_items
+from .person_portraits import choices, choose, forget_choice
 from .query import CatalogQuery
 from .smart_collections import SmartCollectionService
 from .user_state import user_state_transaction
@@ -167,6 +168,13 @@ def _change(row, sources):
     db, action, item = _database(), request.form.get('action'), request.form.get('item')
     data = dict(key=row['key'], ref=row['ref'], item=item)
     manual = row['kind'] == 'manual'
+    if action == 'face' and row['kind'] == 'people':
+        with db.write_transaction() as conn:
+            try:
+                choose(conn, row, request.form.get('token'))
+            except LookupError as exc:
+                abort(409, description=str(exc))
+        return redirect(_url('collection_entry', collection_key=row['key']), 303)
     if action not in ('cover', 'reset') and not manual:
         abort(400)
     if action == 'add':
@@ -178,6 +186,8 @@ def _change(row, sources):
     transaction = db.write_transaction() if action in ('cover', 'reset') else user_state_transaction(db)
     with transaction as conn:
         if action in ('cover', 'reset'):
+            if row['kind'] == 'people':
+                forget_choice(conn, row['key'])
             for k, default, low, high in [('x', 50, 0, 100), ('y', 50, 0, 100), ('zoom', 1, 1, 8)]:
                 data[k] = request.form.get(k, default, type=float)
                 if not low <= data[k] <= high:
@@ -243,6 +253,13 @@ def directory_edit(key):
     except ValueError:
         abort(400)
     items = visible_items(catalog, payload, query) if sources else []
+    portraits = []
+    if row['kind'] == 'people' and 'eagle' in sources:
+        with _database().engine.connect() as conn:
+            portraits = choices(conn, row)
+    face_page = max(1, request.args.get('faces', 1, type=int))
+    start = (face_page - 1) * 24
     return render_template('directory_edit.html', title='整理集合 · Flowinone', row=row, pick=pick,
+                           portraits=portraits[start:start+24], face_page=face_page, more_faces=len(portraits)>start+24,
                            media_labels=MEDIA_LABELS, query=query, items=items, link=_url,
                            next_cursor=payload['next_cursor'])
