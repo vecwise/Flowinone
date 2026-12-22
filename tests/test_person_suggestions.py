@@ -667,3 +667,31 @@ def test_identity_confirmation_desktop(review_library, width):
         assert conn.exec_driver_sql("SELECT COUNT(*) FROM catalog_artifacts WHERE artifact_type='person_pick'").scalar()==1
         assert not conn.exec_driver_sql('SELECT 1 FROM item_people').first()
     assert directory(db,'people','general',('eagle',))[key]['reference_source']=='pinned'
+
+
+def test_shared_edits_reach_recommendations_and_similarity(review_library):
+    app,db,ids,key = review_library
+    seed_faces(db,ids)
+    client = app.test_client()
+    page = BeautifulSoup(client.get('/faces/'+SCOPE).data,'html.parser')
+    url = page.select_one('.face-people a')['href']
+    csrf = page.select_one('input[name=csrf_token]')['value']
+    def edit(action,**kwargs):
+        assert client.post(url,data=dict(csrf_token=csrf,action=action,**kwargs)).status_code==303
+    def offers():
+        return directory(db,'people','general',('eagle',))[key]['suggestions']
+    explore = '/api/catalog/items/'+ids['video']+'/explore'+SCOPE+'&kind=faces&include=1'
+    edit('identity',target=key)
+    assert offers()[ids['video']]['evidence']['kind']=='cluster'
+    assert client.get(explore).json['groups'][0]['label']=='Taylor'
+    assert '已關聯人臉群組' in client.get('/directory/'+key+'/suggestions/'+SCOPE).get_data(as_text=True)
+    edit('exclude',face='face-2')
+    assert not client.get(explore).json['choices']
+    assert ids['video'] not in offers()
+    edit('restore',face='face-2')
+    assert ids['video'] in offers()
+    edit('split',face='face-2')
+    assert ids['video'] not in offers()
+    assert client.get(explore.replace('&include=1','')).json['items']
+    with db.engine.connect() as conn:
+        assert not conn.exec_driver_sql('SELECT 1 FROM item_people').first()

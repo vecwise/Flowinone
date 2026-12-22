@@ -61,7 +61,7 @@ def add_suggestions(conn, rows, owners, visible, edges):
         conflict = bool(owners.get(item))
         evidence = dict(evidence, seed=seed, conflict=conflict, library=library)
         candidates = row['suggestions']
-        rank = (evidence['tier'] == 'strong', evidence.get('score', 0), seed)
+        rank = (evidence['kind']=='cluster', evidence['tier'] == 'strong', evidence.get('score', 0), seed)
         if item not in candidates or rank > candidates[item]['rank']:
             candidates[item] = dict(status=status, evidence=evidence, rank=rank)
 

@@ -48,18 +48,34 @@ def _references(conn, mode, visible, edges):
 def _faces(conn, query, visible, edges, seeds, selected, include):
     import numpy as np
 
+    from .face_identity import assignments
     refs = _references(conn, query.mode, visible, edges)
+    members = assignments(conn,query.mode,visible)
+    people = {f'dir-people-{query.mode}-{ref}':label for ref,label,item in
+              _links(conn, 'people', query.mode, AliasMap(conn)) if item in visible}
+    excluded = set()
+    for face, row in members.items():
+        if row.excluded:
+            excluded.add(face)
+        elif row.target in people:
+            refs[face] = (row.target, people[row.target])
+        elif row.label:
+            refs.setdefault(face,(row.cluster,row.label))
     sql = 'SELECT f.id,f.item_id,f.embedding' + LIVE
     params = {'model': MODEL, 'ids': json.dumps(sorted(seeds))}
 
     def same_person(a, b, score):
         if a in refs and b in refs:
             return refs[a] == refs[b]
+        if a in members and b in members:
+            return members[a].cluster == members[b].cluster
         return score >= STRONG
 
     choices = {}
     for face, item, blob in conn.execute(text(sql + """
             AND f.item_id IN (SELECT value FROM json_each(:ids)) ORDER BY f.quality DESC,f.id"""), params):
+        if face in excluded:
+            continue
         v = np.frombuffer(blob, '<f4')
         if not any(same_person(face, key, v @ other) for key, other in choices.items()):
             choices[face] = v
@@ -77,7 +93,7 @@ def _faces(conn, query, visible, edges, seeds, selected, include):
     anchor = choices[selected]
     matches = []
     for batch in conn.execute(text(sql), params).partitions(1024):
-        rows = [r for r in batch if r.item_id in visible and r.item_id not in seeds]
+        rows = [r for r in batch if r.item_id in visible and r.item_id not in seeds and r.id not in excluded]
         if not rows:
             continue
         vectors = np.stack([np.frombuffer(r.embedding, '<f4') for r in rows])

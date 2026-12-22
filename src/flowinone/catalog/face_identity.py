@@ -64,3 +64,25 @@ def candidates(conn, mode, groups, key):
                             decision if old == signature else 'pending',
                             samples=[r.id for r in samples[:3]], cover=group['cover']))
     return sorted(results,key=lambda r:(-r['signed'], r['other'], -r['tags'], r['id']))
+
+
+def assignments(conn, mode, visible):
+    """Manual splits, exclusions and linked identities take priority over vector scores."""
+    return {r.face:r for r in conn.exec_driver_sql("""SELECT m.face,m.cluster,m.excluded,m.pinned,
+               c.target,c.label,f.item_id FROM face_members m JOIN face_clusters c
+               ON c.id=m.cluster AND c.mode=m.mode JOIN face_observations f ON f.id=m.face
+               WHERE m.mode=?""",(mode,)) if r.item_id in visible}
+
+
+def rejected_pairs(conn, mode, visible, edges, rows):
+    from .face_clusters import groups, observations
+    keys = {r[0] for r in conn.exec_driver_sql("""SELECT DISTINCT target FROM face_identity_decisions
+            WHERE mode=? AND decision='rejected'""",(mode,)) if r[0] in rows}
+    if not keys:
+        return set()
+    people = {k:r['label'] for k,r in rows.items()}
+    faces = [r for r in observations(conn,mode,visible) if r.cluster and not r.excluded]
+    data = groups(faces,visible,edges,people)
+    clues(conn,mode,visible,data.values(),people)
+    return {(key,r['id']) for key in keys for r in candidates(conn,mode,data.values(),key)
+            if r['status']=='rejected'}

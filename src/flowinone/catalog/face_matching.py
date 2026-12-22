@@ -44,7 +44,12 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
     except ImportError:
         # A portable DB can be opened with just the base dependencies.
         return
+    from .face_identity import assignments, rejected_pairs
+    mode = next(iter(rows.values()))['mode']
+    members = assignments(conn,mode,visible)
+    rejected = rejected_pairs(conn,mode,visible,edges,rows)
     parents = _parents(edges, visible)
+    blocked = set()
     confirmed = set(conn.exec_driver_sql('SELECT target,face_id FROM person_face_references').tuples().all())
     pinned, provisional = defaultdict(list), defaultdict(list)
     faces, vectors = [], []
@@ -52,11 +57,25 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
     for ident, item, seconds, single, blob in conn.execute(text(sql), {'model':MODEL}):
         if item not in visible:
             continue
+        member = members.get(ident)
+        if member and member.excluded:
+            blocked.add(item)
+            continue
+        if member and member.target in rows:
+            evidence = dict(kind='cluster',tier='strong',cluster=member.cluster,peer=ident,photo=item)
+            if seconds is not None:
+                evidence['times'] = [[None,seconds,None]]
+            for work in parents.get(item) or [item]:
+                offer(member.target, '', work, evidence)
         index = len(faces)
         faces.append((ident,item,seconds))
         vectors.append(np.frombuffer(blob, dtype='<f4'))
         keys = owners.get(item, ())
         for key in keys:
+            if member and ((key,member.cluster) in rejected or
+                           (member.target in rows and member.target != key)):
+                blocked.add(item)
+                continue
             if (key,ident) in confirmed:
                 pinned[key].append(index)
             elif (single and len(keys)==1 and len(provisional[key]) < 24
@@ -77,6 +96,8 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
         else:
             remaining[key] = row
     for key, source, seed, ident, image, blob in fallbacks(conn, remaining, parents, decisions):
+        if seed in blocked:
+            continue
         vector = np.frombuffer(blob, dtype='<f4')
         if vector.shape != matrix.shape[1:] or not np.isfinite(vector).all():
             continue
@@ -90,6 +111,13 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
         for (key, face, seed, current, _), similarities in zip(group,scores):
             for j in np.flatnonzero(similarities >= REVIEW):
                 peer, item, timestamp = faces[j]
+                member = members.get(peer)
+                anchor = members.get(face)
+                if member and ((key,member.cluster) in rejected or
+                               (member.target in rows and member.target != key)):
+                    continue
+                if member and anchor and member.cluster != anchor.cluster and member.pinned and not member.target:
+                    continue
                 if item in rows[key]['face_items']:
                     continue
                 score = round(min(1., float(similarities[j])), 5)
@@ -116,9 +144,10 @@ def face_images(conn, ids, visible):
 def reference_options(conn, row, page):
     sql = """SELECT f.id, EXISTS(SELECT 1 FROM person_face_references r
         WHERE r.target=:key AND r.face_id=f.id) pinned""" + LIVE + """
+        AND NOT EXISTS (SELECT 1 FROM face_members m WHERE m.mode=:mode AND m.face=f.id AND m.excluded AND NOT EXISTS (SELECT 1 FROM person_face_references a WHERE a.target=:key AND a.face_id=f.id))
         AND f.item_id IN (SELECT value FROM json_each(:items))
         ORDER BY pinned DESC,f.quality DESC,f.id LIMIT 25 OFFSET :offset"""
-    values = dict(model=MODEL,key=row['key'],items=json.dumps(sorted(row['face_items'])),offset=24*(page-1))
+    values = dict(mode=row['mode'],model=MODEL,key=row['key'],items=json.dumps(sorted(row['face_items'])),offset=24*(page-1))
     choices = conn.execute(text(sql),values).all()
     images = face_images(conn,{r.id for r in choices[:24]},row['face_items'])
     return [dict(id=r.id,image=images[r.id],pinned=r.pinned) for r in choices[:24] if r.id in images], len(choices)>24
@@ -138,6 +167,9 @@ def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
             conn.exec_driver_sql('DELETE FROM person_face_references WHERE target=? AND face_id=?',
                                  (row['key'],face))
             return
+        if conn.exec_driver_sql('SELECT 1 FROM face_members WHERE mode=? AND face=? AND excluded',
+                                (row['mode'],face)).first():
+            raise ValueError('請先復原已排除的人臉。')
         if cluster:
             mode, key = row['mode'], row['key']
             changed = conn.exec_driver_sql("""UPDATE face_clusters SET target=?,cover=?

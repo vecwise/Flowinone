@@ -97,6 +97,8 @@ def grouped(db, mode, visible=None):
             if created:
                 conn.exec_driver_sql('INSERT INTO face_clusters(mode,id) VALUES(?,?)', created)
             conn.exec_driver_sql('INSERT INTO face_members(mode,face,cluster) VALUES(?,?,?)', members)
+            from .browse import CatalogService
+            CatalogService.mark_browse_data_changed(db,connection=conn)
             return observations(conn, mode, visible)
     # An active scan may publish batches faster than the initial match pass.
     # Its final refresh will pick up the remaining faces.
