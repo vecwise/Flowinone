@@ -414,6 +414,12 @@ def test_face_library_desktop(review_library,width,tmp_path):
             page.get_by_text('人臉探索',exact=True).click()
             expect(page.locator('.face-people article')).to_have_count(1)
             page.screenshot(path=tmp_path/f'overview-{width}.png')
+            from urllib.parse import urlsplit
+            group_path = urlsplit(page.locator('.face-people a').get_attribute('href')).path
+            for work in (ids['album'], ids['eagle-general-image'], ids['video']):
+                page.goto(f'http://127.0.0.1:{server.server_port}/faces/{SCOPE}&work={work}&minimum=1')
+                expect(page.locator('[data-work-scope]')).to_be_visible()
+                assert urlsplit(page.locator('.face-people a').get_attribute('href')).path == group_path
             page.locator('.face-people a').click()
             expect(page.locator('.review-grid article')).to_have_count(3)
             expect(page.get_by_text('00:18.000')).to_have_attribute('href', re.compile(r't=18'))

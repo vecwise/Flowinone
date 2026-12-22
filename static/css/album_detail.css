@@ -294,3 +294,7 @@ html[data-ui] .album-page .media-gallery .gallery-grid:not([data-gallery-view="l
 .album-reader-image .reader-item-menu { position: absolute; right: 10px; top: 10px; }
 html[data-ui] .album-page .media-gallery .gallery-grid[data-gallery-view="list"] .gallery-card-actions { display: flex; }
 html[data-ui] .album-page .media-gallery .gallery-grid[data-gallery-view="list"] .gallery-card-actions > :not(.gallery-card-more) { display: none; }
+
+.work-faces {display:flex; gap:12px; flex-wrap:wrap; margin-block:10px}
+.work-faces a {display:flex; align-items:center; gap:7px; font-size:14px; overflow-wrap:anywhere}
+.work-faces img {border-radius:50%; object-fit:cover}

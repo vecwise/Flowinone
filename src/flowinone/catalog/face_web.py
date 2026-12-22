@@ -21,6 +21,31 @@ from .video_face_candidates import _timecode
 MEDIA = {'video':'影片', 'image':'圖片', 'album':'圖集'}
 
 
+@bp.app_template_global()
+def work_faces(item):
+    db, mode = _database(), current_mode()
+    with db.engine.connect() as conn:
+        ids = {r[0] for r in conn.exec_driver_sql("""
+            SELECT DISTINCT m.cluster FROM face_observations f JOIN face_members m ON m.face=f.id
+            WHERE m.mode=? AND NOT m.excluded AND f.item_id IN
+            (SELECT ? UNION SELECT member_id FROM catalog_album_members WHERE album_id=?)""",
+            (mode, item, item))}
+        if not ids:
+            return []
+        visible, edges = browse_scope(db, mode, ('eagle',))
+        if item not in visible:
+            return []
+        rows = observations(conn, mode, visible, ids)
+        data = groups(rows, visible, edges, _people(conn, mode, visible))
+        matches = [g for g in data.values() if item in g['works'] or
+                   any(r.item_id == item for r in g['faces'])]
+        matches.sort(key=lambda g: -len(g['works'].get(item, ())))
+        images = face_images(conn, [g['cover'] for g in matches[:6]], visible)
+        for g in matches[:6]:
+            g['portrait'] = images.get(g['cover'])
+        return matches
+
+
 def _filters():
     args = request.args
     minimum = args.get('minimum', 2, type=int)
@@ -170,10 +195,18 @@ def faces(key=None):
             ORDER BY status IN ('pending','running','retry') DESC, updated_at DESC LIMIT 1""",
             (mode,)).scalar() if auto else None
     data = groups(rows, visible, edges, people)
+    work = request.args.get('work') if not key else None
+    if work:
+        if work not in visible:
+            abort(404)
+        data = {k:g for k,g in data.items() if work in g['works'] or
+                any(r.item_id == work for r in g['faces'])}
     group = data.get(key)
     if key and not group:
         abort(404)
     filters = _filters()
+    if work:
+        filters['work'] = work
     state, order = filters['state'], filters['order']
     tab = request.args.get('tab','')
     if not key and tab in MEDIA:

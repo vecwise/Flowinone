@@ -10,14 +10,19 @@ from .face_matching import STRONG, _parents
 from .home_scope import browse_scope
 
 
-def observations(conn, mode, visible):
+def observations(conn, mode, visible, clusters=None):
     sql = """SELECT f.id, f.item_id, f.seconds, m.cluster, m.excluded, c.label, c.target, c.cover
         FROM face_observations f
         LEFT JOIN face_members m ON m.face=f.id AND m.mode=:mode
         LEFT JOIN face_clusters c ON c.mode=m.mode AND c.id=m.cluster
         JOIN face_scan_inputs s ON f.item_id=s.item_id"""
-    return [r for r in conn.execute(text(sql + _CURRENT + ' ORDER BY f.quality DESC,f.id'),
-                                    dict(mode=mode, model=MODEL)) if r.item_id in visible]
+    sql += _CURRENT
+    params = dict(mode=mode, model=MODEL)
+    if clusters is not None:
+        sql += ' AND m.cluster IN (SELECT value FROM json_each(:clusters))'
+        params['clusters'] = json.dumps(sorted(clusters))
+    return [r for r in conn.execute(text(sql + ' ORDER BY f.quality DESC,f.id'), params)
+            if r.item_id in visible]
 
 
 def _assign(db, rows, mode):

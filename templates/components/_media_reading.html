@@ -14,6 +14,7 @@
     <img src="{{ detail.source_url }}" alt="{{ detail.title }}" decoding="async"{% if image_viewer %} data-viewer-image{% endif %}>
   </div>
   {% if image_viewer %}<p class="image-viewer-status" data-image-status role="status" hidden></p>{% endif %}
+{% if favorite_item and media_kind == "image" and request.args.get("source","eagle") == "eagle" %}{% with faces=work_faces(favorite_item.id), work=favorite_item.id %}{% include 'components/_work_faces.html' %}{% endwith %}{% endif %}
   <section class="media-reading-info">
     {% if media_reader and media_reader.member_id %}<p class="reading-video-status" data-image-reading='{{ media_reader|tojson }}' data-reading-status role="status">圖片開啟後會保存圖集頁碼</p>{% endif %}
     <div class="media-reading-heading">

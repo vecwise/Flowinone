@@ -207,3 +207,9 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 ## 相簿閱讀頁的作品資訊與同群入口
 
 [相簿桌面測試](../tests/test_album_browse_desktop.py) 的 `test_album_face_group_chip_browses_only_group_albums` 在 1280×900 和 1440×900 驗證首次進頁預設畫板版、直接顯示標籤、沒有折疊編輯器、三種版面不溢出且重新整理後保留選擇。用合成資料檢查圓形頭像的來源、裁切位置與同群備用頭像，再用滑鼠點頭像或按 Enter 確認只列同群相簿。[快速探索測試](../tests/test_quick_explore.py) 的 `test_album_detail_desktop_from_appended_cover` 驗證標籤、人物、題材、同站連結和返回焦點，並從更多選單使用既有分類工具。兩項均由 push 和 pull request 的 desktop 工作執行。
+
+### 作品頁與人臉探索的群組一致性
+
+原本相簿只開啟舊主角配對。現在以同一個持久群組為準。CI 的
+`test_sync_indexes_new_face_pages_and_opens_reader` 從群組開啟相簿並核對回鏈，
+`test_face_library_desktop` 在 1280×900 和 1440×900 核對圖集、圖片、影片的群組連結及管理流程。

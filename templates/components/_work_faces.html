@@ -1,0 +1,11 @@
+{% if faces %}
+<nav class="work-faces" aria-label="作品中的人物">
+  {% for g in faces[:6] %}
+  <a data-work-face data-ui-fixed href="{{ url_for('catalog.faces', key=g.id, mode=browse_mode, source='eagle')|ui_href }}">
+    <img width="42" height="42" src="{{ g.portrait }}" alt="">
+    <span>{{ g.name }}<br><small>{{ g.count }} 件作品</small></span>
+  </a>
+  {% endfor %}
+  {% if faces|length > 6 %}<a href="{{ url_for('catalog.faces',work=work,minimum=1,mode=browse_mode,source='eagle')|ui_href }}">全部 {{ faces|length }} 組</a>{% endif %}
+</nav>
+{% endif %}

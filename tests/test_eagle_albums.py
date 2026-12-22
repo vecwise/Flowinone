@@ -970,6 +970,7 @@ def test_sync_indexes_new_face_pages_and_opens_reader(albums, monkeypatch, tmp_p
     assert 'resume_page=' in link
     reader = BeautifulSoup(client.get(link).data,'html.parser')
     assert reader.select_one('[data-single-album-reader]')
+    assert urlsplit(reader.select_one('[data-work-face]')['href']).path == urlsplit(url).path
     assert json.loads(reader.select_one('[data-album-reader]')['data-album-reader'])['resume_page'] == parse_qs(urlsplit(link).query)['resume_page'][0]
     scans.clear()
     items.append(dict(id='NEWPHOTO',name='More.jpg',media_type='image',ext='jpg',

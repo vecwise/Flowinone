@@ -32,6 +32,7 @@
               video_original_label='開啟原站 ↗', video_resource=item.resource_detail_uri %}
       {% include 'components/_video_reading_header.html' %}
       {% endwith %}
+{% if item.launch_source == "eagle" %}{% with faces=work_faces(item.id), work=item.id %}{% include 'components/_work_faces.html' %}{% endwith %}{% endif %}
       <section class="media-reading-info">
         <details class="media-reading-metadata video-metadata"{% if video_metadata and video_metadata.cast_editing %} open{% endif %}>
           <summary>影片資訊</summary>

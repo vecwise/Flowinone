@@ -32,6 +32,7 @@
   <form class="directory-bar face-filters" role="search">
     <input type="hidden" name="mode" value="{{ browse_mode }}">
     {% for s in browse_explicit_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
+    {% if filters.work %}<input type="hidden" name="work" value="{{ filters.work }}"><strong data-work-scope>本作品的人臉</strong>{% endif %}
     <input type="search" name="q" aria-label="搜尋人物" placeholder="搜尋人物名稱或編號" value="{{ term }}">
     {% for field,label,current,options in [
       ('state','確認狀態',state,[('','全部人物'),('confirmed','已確認'),('unknown','未確認'),('excluded','有排除紀錄')]),
@@ -48,7 +49,7 @@
   {% if cards %}
   <section class="directory-grid face-people" aria-label="人臉群組">
     {% for row in cards %}
-    <article><a href="{{ link('faces',key=row.id,tab='excluded' if state=='excluded' else ('review' if filters.review else none),origin=page,**filters) }}">
+    <article><a href="{{ link('faces',key=row.id,tab='excluded' if state=='excluded' else ('review' if filters.review else none),origin=page,**({} if filters.work else filters)) }}">
       {{ portrait(row.cover or row.excluded[0].id) }}
       <strong>{{ row.name }}</strong>
       <small>{% for k,v in media.items() if row.counts[k] %}{{ ' · ' if not loop.first }}{{ row.counts[k] }} {{ v }}{% endfor %}{% if state=='excluded' %} · 已排除 {{ row.excluded|length }}{% endif %}</small>

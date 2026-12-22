@@ -87,3 +87,7 @@ html[data-ui] .detail-page.media-reading-page {
 .video-face-times { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-top: .35rem; }
 .video-face-times > li { display: flex; gap: .35rem; }
 .video-face-times .action-button { min-width: 0; padding: .22rem .5rem; font-size: .8rem; font-variant-numeric: tabular-nums; }
+
+.work-faces {display:flex; gap:12px; flex-wrap:wrap; margin-block:10px}
+.work-faces a {display:flex; align-items:center; gap:7px; font-size:14px; overflow-wrap:anywhere}
+.work-faces img {border-radius:50%; object-fit:cover}

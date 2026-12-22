@@ -53,7 +53,9 @@
     {% with eagle_paths=album_detail.eagle_paths %}{% include 'components/_eagle_folder_paths.html' %}{% endwith %}
     {% if not album_single_page %}<h1 id="album-title">{{ album_detail.item.title }}</h1>{% endif %}
     <div class="album-byline">
-      {% set group = album_detail.face_group %}
+      {% set faces = work_faces(album_detail.item.id) if not album_detail.external else [] %}
+      {% with work=album_detail.item.id %}{% include 'components/_work_faces.html' %}{% endwith %}
+      {% set group = album_detail.face_group if not faces else none %}
       {% if group %}
       {% from 'components/_directory_macros.html' import cover %}
       <a class="album-person" aria-label="同群相簿 {{ group.count }} 本" href="{{ group.url|ui_href }}" data-ui-fixed>
