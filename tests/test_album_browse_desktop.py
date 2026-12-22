@@ -127,7 +127,7 @@ def test_album_browse_sort_cover_and_related_sections(album_detail_library, widt
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'workbench'), (1440, 'baseline')])
 def test_album_face_group_chip_browses_only_group_albums(album_detail_library, width, ui):
-    app, _, book, _, _ = album_detail_library
+    app, _, book, member, _ = album_detail_library
     db = get_resource_database(Path(app.config['FLOWINONE_RESOURCE_DB_PATH']))
     group = 'a' * 32
     with db.write_transaction() as conn:
@@ -137,6 +137,9 @@ def test_album_face_group_chip_browses_only_group_albums(album_detail_library, w
             (album_id,library,group_id,status,scanned,usable,dominant,errors)
             VALUES (:album,:library,:group,'grouped',3,3,3,0)"""),
             [{'album': album, 'library': signature, 'group': group} for album in (book, peer)])
+        conn.execute(text("""INSERT INTO album_face_crops
+            SELECT :book,source_key,80,35,25,3 FROM catalog_origins
+            WHERE catalog_item_id=:member AND source_kind='eagle'"""), {'book': book, 'member': member})
     server = make_server('127.0.0.1', 0, app, threaded=True)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -146,13 +149,26 @@ def test_album_face_group_chip_browses_only_group_albums(album_detail_library, w
             browser = playwright.chromium.launch(channel='chrome', headless=True)
             page = browser.new_page(viewport={'width': width, 'height': 900})
             page.goto(f'{base}/albums/{book}/?source=eagle&mode=general&ui={ui}')
-            page.locator('.album-info > summary').click()
-            chip = page.locator('.album-metadata').get_by_role('link', name='查看同群 · 2 本')
-            expect(chip).to_be_visible()
-            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            expect(page.locator('.album-metadata').get_by_text('Fixture Press')).to_be_visible()
+            expect(page.locator('.album-heading .classification-editor, .album-info summary')).to_have_count(0)
+            expect(page.locator('[data-album-layout]')).to_have_attribute('data-album-layout', 'pin')
+            expect(page.get_by_role('button', name='畫板', exact=True)).to_have_attribute('aria-pressed', 'true')
+            chip = page.get_by_role('link', name='同群相簿 2 本')
+            portrait = chip.locator('.portrait')
+            expect(portrait.locator('img')).to_have_attribute('src', '/static/default_thumbnail.svg?page=1')
+            portrait.locator('img').evaluate('image => image.decode()')
+            for layout in ('watch', 'pin', 'compact'):
+                page.locator(f'[data-layout-choice="{layout}"]').click()
+                expect(page.locator('[data-album-layout]')).to_have_attribute('data-album-layout', layout)
+                expect(portrait).to_have_css('border-radius', '50%')
+                expect(portrait.locator('img')).to_have_css('object-position', '35% 25%')
+                expect(page.locator('.album-metadata').get_by_text('Fixture Press')).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.reload()
+            expect(page.locator('[data-album-layout]')).to_have_attribute('data-album-layout', 'compact')
             with page.expect_navigation():
                 if width == 1280:
-                    chip.click()
+                    portrait.click()
                 else:
                     chip.press('Enter')
             target = parse_qs(urlsplit(page.url).query)
@@ -162,8 +178,8 @@ def test_album_face_group_chip_browses_only_group_albums(album_detail_library, w
             expect(page.locator(f'#item-{book}')).to_have_count(1)
             expect(page.locator(f'#item-{peer}')).to_have_count(1)
             page.locator(f'#item-{peer} .gallery-card-media').click()
-            page.locator('.album-info > summary').press('Enter')
-            expect(page.locator('.album-metadata').get_by_role('link', name='查看同群 · 2 本')).to_be_visible()
+            expect(chip).to_be_visible()
+            expect(portrait.locator('img')).to_have_attribute('src', '/static/default_thumbnail.svg?page=1')
             browser.close()
     finally:
         server.shutdown()

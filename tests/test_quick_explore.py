@@ -626,18 +626,17 @@ def test_album_edit_updates_existing_filter_counts_atomically(album_detail_libra
     original = filters + 'q=' + TITLE
     cover = page(client, original).select_one(f'#item-{book} .gallery-card-media')
     detail = page(client, cover['href'])
-    form = detail.select_one('[data-classification-editor]')
-    assert not form.select_one('[name=value_publisher]')
-    data = {'csrf_token': form.select_one('[name=csrf_token]')['value'], 'personal_tags': 'whole-book-tag\n★'}
+    assert not detail.select_one('[data-classification-editor]')
+    data = {'csrf_token': detail.select_one('[name=csrf_token]')['value'], 'personal_tags': 'whole-book-tag\n★'}
     for key, value in fields.items():
         data.update({f'mode_{key}': 'user', f'value_{key}': value})
-    bad = client.post(form['action'], data={**data, 'personal_tags': 'x' * 500})
+    bad = client.post(cover['href'], data={**data, 'personal_tags': 'x' * 500})
     assert bad.status_code == 400
     error = BeautifulSoup(bad.data, 'html.parser')
     assert error.select_one('.classification-editor[open] [name=value_people]').text == 'New person'
     assert titles(page(client, destinations['New person'])) == set()
 
-    saved = client.post(form['action'], data={**data, 'mode_country': 'user', 'value_country': 'TW'})
+    saved = client.post(cover['href'], data={**data, 'mode_country': 'user', 'value_country': 'TW'})
     assert saved.status_code == 303
     assert urlsplit(saved.location).path == f'/albums/{book}/'
     detail = page(client, saved.location)
@@ -734,9 +733,8 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             grid = tab.locator('[data-gallery-view]')
             assert grid.evaluate("(grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length") == 4
             expect(tab.locator('.navigator-advanced')).to_have_count(0)
-            expect(tab.locator('.album-info')).not_to_have_attribute('open', '')
-            tab.locator('.album-info > summary').click()
-            expect(tab.locator('.album-info')).to_have_attribute('open', '')
+            expect(tab.locator('.album-metadata')).to_be_visible()
+            expect(tab.locator('[data-album-editor]')).to_have_count(0)
             for label, condition, result_title in (
                 ('Shared person', {'attribute': ['people=Shared person'], 'attribute_scope': ['effective']}, 'Photo essay 0'),
                 ('One page only 部分頁面', {'attribute': ['people=One page only'], 'attribute_scope': ['members']}, TITLE),
@@ -794,15 +792,18 @@ def test_album_detail_desktop_from_appended_cover(album_detail_library, monkeypa
             expect(tab.locator('[data-gallery-view]')).to_have_attribute('data-gallery-view', 'list')
             expect(tab.locator(f'#item-{member} [data-continuous-media]')).to_be_visible()
             expect(tab.locator(f'#item-{member} .gallery-card-media')).to_be_hidden()
-            tab.locator('.classification-editor summary').press('Enter')
+            tab.locator('[data-album-menu] summary').press('Enter')
+            tab.locator('[data-album-menu] [data-edit-tags]').click()
+            tab.get_by_text('編輯分類欄位', exact=True).click()
             tab.locator('[name=mode_people]').select_option('user')
             tab.locator('[name=value_people]').fill('Shared person\nBrowser person')
             tab.locator('[name=mode_topics]').select_option('user')
             tab.locator('[name=value_topics]').fill('Browser topic')
-            tab.locator('[name=personal_tags]').fill('Browser publisher')
-            tab.get_by_role('button', name='儲存作品資料').click()
-            expect(tab.get_by_role('status').filter(has_text='作品資料已儲存。')).to_be_visible()
-            tab.locator('.album-info > summary').click()
+            tab.locator('#tag-entry').fill('Browser publisher')
+            tab.locator('#tag-entry').press('Enter')
+            tab.get_by_role('button', name='儲存分類').click()
+            expect(tab.get_by_text('分類與個人標籤已儲存。', exact=True)).to_be_visible()
+            tab.reload()
             expect(tab.locator('.album-metadata').get_by_role('link', name='Browser publisher')).to_be_visible()
             tab.locator(f'#item-{member}').evaluate("(card) => card.scrollIntoView({block: 'center'})")
             expect(tab.locator('[data-reading-status]')).to_have_text('已保存第 1／100 頁')

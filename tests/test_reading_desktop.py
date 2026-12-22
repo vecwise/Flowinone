@@ -150,7 +150,8 @@ def test_eagle_folder_and_album_share_media_controls(albums, tmp_path, monkeypat
     by_key = {item['id']: item for item in items}
     items[:] = [by_key[key] for key in keys]
     assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
-    _, _, _, _, _, book, _ = book_data(albums)
+    _, _, _, reading, _, book, _ = book_data(albums)
+    video_id = reading.for_origin('eagle', 'video')
     records = [{**item, 'thumbnail_route': f"/serve_image/{str(tmp_path / (item['id'] + '.jpg')).lstrip('/')}"}
                for item in items]
 
@@ -221,7 +222,12 @@ def test_eagle_folder_and_album_share_media_controls(albums, tmp_path, monkeypat
                     expect(page.locator('[data-gallery-loaded-count]')).to_have_text('3')
                 video_cover = gallery.locator('[data-card-type="video"] .gallery-card-media')
                 video_url = urlsplit(video_cover.get_attribute('href'))
-                assert video_url.path == '/EAGLE_video/video/'
+                # Album cards use the catalog player. The Eagle folder links directly to the source.
+                if label == 'album':
+                    assert video_url.path == f'/watch/{video_id}/'
+                    assert parse_qs(video_url.query)['mode'] == ['general']
+                else:
+                    assert video_url.path == '/EAGLE_video/video/'
                 assert urlsplit(parse_qs(video_url.query)['return_to'][0]).path == path
                 if review:
                     page.screenshot(path=str(Path(review) / f'{label}-grid-{width}.png'))

@@ -338,8 +338,9 @@ def test_album_resync_preserves_manual_metadata_in_search_and_filters(albums, fu
         return BeautifulSoup(response.data, "html.parser")
 
     detail_url = f"/albums/{book}/?channel=album&source=eagle"
-    form = get_soup(detail_url).select_one("[data-album-editor]")
-    response = client.post(form["action"], data={
+    form = get_soup(detail_url)
+    assert not form.select_one("[data-album-editor]")
+    response = client.post(detail_url, data={
         "csrf_token": form.select_one("[name=csrf_token]")["value"],
         "mode_people": "user", "value_people": "Saved Person",
         "mode_topics": "user", "value_topics": "Saved Topic",

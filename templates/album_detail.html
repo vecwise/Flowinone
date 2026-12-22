@@ -11,9 +11,10 @@
 {% if media_gallery %}{% include 'components/_gallery_image_styles.html' %}{% endif %}
 {% endblock %}
 {% block page_content %}
+{% set default_layout = 'pin' %}
 {% set can_continue = defer_related or album_detail.related or album_detail.related_sections or album_detail.next_card %}
 <main id="main-content" class="container gallery-page album-page{% if not album_detail.external %} navigator-page{% endif %}{% if album_single_page %} album-reader-page{% endif %}"
-      data-page-family="album" data-album-detail{% if album_grid_first %} data-album-grid-first{% endif %} data-album-search-url="{{ album_detail.search_url|ui_href }}"
+      data-album-layout="{{ default_layout }}" data-page-family="album" data-album-detail{% if album_grid_first %} data-album-grid-first{% endif %} data-album-search-url="{{ album_detail.search_url|ui_href }}"
       {% if recommendation_visit %}data-recommendation-visit='{{ recommendation_visit|tojson }}'{% endif %}
       {% if not album_detail.external %}data-navigator-query="{{ query.signature() }}" data-navigator-query-payload='{{ query.public_dict()|tojson }}' data-resume-scroll="{{ resume_scroll|int if resume_scroll else '' }}"{% endif %}>
   {% set infer_original = defer_related and not album_detail.external and not album_detail.original_page %}
@@ -34,49 +35,72 @@
       <noscript><a href="{{ request.path }}?{{ (request.query_string.decode() ~ '&' if request.query_string else '') }}related=1">查詢原站</a></noscript>
       {% endif %}
   {% endset %}
+  {% set layout_choices %}
+    <div class="album-layouts" role="group" aria-label="作品資訊版面" hidden>
+      {% for key, label in [('watch','影音'), ('pin','畫板'), ('compact','精簡')] %}
+      <button type="button" data-layout-choice="{{ key }}" aria-pressed="{{ 'true' if key == default_layout else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+  {% endset %}
   {% if album_single_page %}
   {% include 'components/_album_single_page.html' %}
   {% else %}<nav class="album-page-links" aria-label="圖集導覽">
     <a class="detail-back" data-album-return href="{{ album_detail.back|ui_href }}">← 返回列表</a>
+    {{ layout_choices }}
     {% if can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
   </nav>{% endif %}
   <header class="album-heading">
-    {% if not album_single_page %}<h1 id="album-title">{{ album_detail.item.title }}</h1>{% endif %}
-    <div class="action-row media-tools">
-      {% if not album_detail.external %}
-      {% with album_return_url=album_detail.back %}{% include 'components/_reading_controls.html' %}{% endwith %}
-      {% endif %}
-      {% from 'components/_favorite_button.html' import favorite_button with context %}
-      {{ favorite_button(album_detail.item) }}
-      {% if not album_single_page %}{{ original_action }}{% include 'components/_album_menu.html' %}{% endif %}
-    </div>
-    {% if album_single_page and can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
     {% with eagle_paths=album_detail.eagle_paths %}{% include 'components/_eagle_folder_paths.html' %}{% endwith %}
-    {% with series=album_detail.series %}{% include 'components/_series_navigation.html' %}{% endwith %}
-    <div class="album-work-info">
-      {% if album_detail.metadata %}
-      <details class="album-info"{% if album_detail.external %} open{% endif %}>
-        <summary>作品資料</summary>
-        <dl class="album-metadata">
-          {% for row in album_detail.metadata %}
-          <div>
-            <dt>{{ row.label }}</dt>
-            <dd>{% for value, href, partial in row.links %}
-              <a href="{{ href|ui_href }}" class="catalog-filter-chip" data-ui-fixed>{{ value }}{% if partial %} <small>部分頁面</small>{% endif %}</a>
-            {% endfor %}</dd>
-          </div>
-          {% endfor %}
-        </dl>
-      </details>
+    {% if not album_single_page %}<h1 id="album-title">{{ album_detail.item.title }}</h1>{% endif %}
+    <div class="album-byline">
+      {% set group = album_detail.face_group %}
+      {% if group %}
+      {% from 'components/_directory_macros.html' import cover %}
+      <a class="album-person" aria-label="同群相簿 {{ group.count }} 本" href="{{ group.url|ui_href }}" data-ui-fixed>
+        {{ cover(group.portrait) }}
+        <span>同群相簿<small>{{ group.count }} 本</small></span>
+      </a>
       {% endif %}
-      {% with item=album_detail.item %}{% include 'components/_classification_editor.html' %}{% endwith %}
-      {% if album_detail.eagle_paths %}
-      <a class="action-button" href="{{ album_detail.eagle_folder_url|ui_href }}">EAGLE 資料夾</a>
-      {% endif %}
-      {% if cover_album %}
-      {% with cover_member='' %}{% include 'components/_album_cover_form.html' %}{% endwith %}
-      {% endif %}
+      <div class="action-row media-tools">
+        {% if not album_detail.external %}
+        {% with album_return_url=album_detail.back %}{% include 'components/_reading_controls.html' %}{% endwith %}
+        {% endif %}
+        {% from 'components/_favorite_button.html' import favorite_button with context %}
+        {{ favorite_button(album_detail.item) }}
+        {% if not album_single_page %}{{ original_action }}{% include 'components/_album_menu.html' %}{% endif %}
+      </div>
     </div>
+    {% if album_single_page %}
+    <div class="album-page-links">
+      {{ layout_choices }}
+      {% if can_continue %}<a href="#album-related-heading">接著看 ↓</a>{% endif %}
+    </div>
+    {% endif %}
+    {% with series=album_detail.series %}{% include 'components/_series_navigation.html' %}{% endwith %}
+    <div class="album-info">
+      {% if album_detail.metadata %}
+      <dl class="album-metadata">
+        {% for row in album_detail.metadata %}
+        <div>
+          <dt>{{ row.label }}</dt>
+          <dd>{% for value, href, partial in row.links %}
+            <a href="{{ href|ui_href }}" data-ui-fixed>{{ value }}{% if partial %} <small>部分頁面</small>{% endif %}</a>
+          {% endfor %}</dd>
+        </div>
+        {% endfor %}
+      </dl>
+      {% endif %}
+      <div class="album-utilities">
+        {% if album_detail.eagle_paths %}
+        <a href="{{ album_detail.eagle_folder_url|ui_href }}"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>EAGLE 資料夾</a>
+        {% endif %}
+        {% if cover_album %}
+        {% with cover_member='' %}{% include 'components/_album_cover_form.html' %}{% endwith %}
+        {% endif %}
+      </div>
+    </div>
+    {% for message in get_flashed_messages(category_filter=['classification']) %}<p role="status">{{ message }}</p>{% endfor %}
+    {% if classification_error %}{% with item=album_detail.item %}{% include 'components/_classification_editor.html' %}{% endwith %}{% endif %}
   </header>
   {% with topic_collections=album_detail.topic_collections %}{% include 'components/_topic_collections.html' %}{% endwith %}
   {% if album_detail.external %}
@@ -108,7 +132,7 @@
   </section>
 </main>
 <script src="{{ url_for('static', filename='js/recommendation_activity.js') }}" defer></script>
-{% if album_detail.metadata or infer_original %}<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>{% endif %}
+<script src="{{ url_for('static', filename='js/album_metadata.js') }}"></script>
 {% include 'components/_card_dialogs.html' %}
 {% if not album_detail.external %}
 {% if album_single_page %}<script>
@@ -127,5 +151,5 @@
 {% if album_single_page %}<script src="{{ url_for('static', filename='js/album_reader.js') }}" defer></script>{% endif %}
 {% endif %}
 {% if cover_album %}<script src="{{ url_for('static', filename='js/album_cover.js') }}" defer></script>{% endif %}
-<script src="{{ url_for('static', filename='js/classification_editor.js') }}"></script>
+
 {% endblock %}

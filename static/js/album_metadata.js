@@ -1,6 +1,24 @@
 (() => {
   'use strict';
 
+  const page = document.querySelector('[data-album-detail]');
+  const layouts = page.querySelector('.album-layouts');
+  if (layouts) {
+    const key = 'flowinone.albumLayout';
+    const choices = [...layouts.querySelectorAll('button')];
+    function select(value) {
+      if (!choices.some(button => button.dataset.layoutChoice === value)) return;
+      page.dataset.albumLayout = value;
+      choices.forEach(button => button.setAttribute('aria-pressed', button.dataset.layoutChoice === value));
+    }
+    try { select(localStorage.getItem(key)); } catch {}
+    choices.forEach(button => button.addEventListener('click', () => {
+      select(button.dataset.layoutChoice);
+      try { localStorage.setItem(key, page.dataset.albumLayout); } catch {}
+    }));
+    layouts.hidden = false;
+  }
+
   const original = document.querySelector('template[data-album-original]');
   if (original) {
     const link = original.content.querySelector('a');
@@ -34,18 +52,17 @@
       });
   }
 
-  const panel = document.querySelector('.album-info');
+  const panel = page.querySelector('header.album-heading');
   if (!panel) return;
 
   const previous = history.state?.albumMetadataReturn;
   if (previous) {
-    panel.open = true;
     window.addEventListener('pageshow', (event) => {
       // A cached document still has its original layout. If another page
       // handler reloads it, leave the position available for that new load.
       if (event.persisted) return;
       requestAnimationFrame(() => {
-        const link = [...panel.querySelectorAll('.album-metadata a')].find(node => node.href === previous.href);
+        const link = [...panel.querySelectorAll('.album-metadata a, .album-person')].find(node => node.href === previous.href);
         if (link) {
           window.scrollBy({top: link.getBoundingClientRect().top - previous.top, behavior: 'instant'});
           link.focus({preventScroll: true});
@@ -58,7 +75,7 @@
   }
 
   panel.addEventListener('click', (event) => {
-    const link = event.target.closest('.album-metadata a');
+    const link = event.target.closest('.album-metadata a, .album-person');
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey ||
         event.ctrlKey || event.shiftKey || event.altKey) return;
     // Keep this position on the history entry for this visit to the album.

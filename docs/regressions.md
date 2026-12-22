@@ -203,3 +203,7 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 - [單件路由](../tests/test_video_channel.py) 的 `test_single_readers_ignore_list_mode` 覆蓋 Eagle 圖片及影片舊網址、站內閱讀連結、未指定或指定不同模式、影片進度和清單模式隔離。[圖集測試](../tests/test_reading_progress.py) 另外確認模式不同仍能看到該本的頁面。
 - [相似作品](../tests/test_card_opening.py) 的 `test_desktop_eagle_related_readers_restore_results` 從選單依序開啟圖片、影片，檢查閱讀頁返回與瀏覽器上一頁、結果內容及捲動位置。[相似圖片](../tests/test_catalog_similarity.py) 的 `test_visual_explore_desktop` 驗證以圖再搜尋、返回分頁及上一層搜尋。
 - Push 和 pull request 的 pytest 工作分別以 `-k desktop` 和 `-k "not desktop"` 執行。桌面測試使用 1280×900、1440×900 與合成素材，不需要連接個人 Eagle 圖庫。
+
+## 相簿閱讀頁的作品資訊與同群入口
+
+[相簿桌面測試](../tests/test_album_browse_desktop.py) 的 `test_album_face_group_chip_browses_only_group_albums` 在 1280×900 和 1440×900 驗證首次進頁預設畫板版、直接顯示標籤、沒有折疊編輯器、三種版面不溢出且重新整理後保留選擇。用合成資料檢查圓形頭像的來源、裁切位置與同群備用頭像，再用滑鼠點頭像或按 Enter 確認只列同群相簿。[快速探索測試](../tests/test_quick_explore.py) 的 `test_album_detail_desktop_from_appended_cover` 驗證標籤、人物、題材、同站連結和返回焦點，並從更多選單使用既有分類工具。兩項均由 push 和 pull request 的 desktop 工作執行。

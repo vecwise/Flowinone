@@ -61,7 +61,7 @@ def _partial_people(item, whole_book_names):
 def _metadata(item, scope, domain):
     rows = []
     for key, label in (('people', '人物'), ('tags', '標籤'), ('topics', '題材'),
-                       ('country', '作品地區'), ('site_domain', '原始網站')):
+                       ('country', '作品地區'), ('site_domain', '同站相簿')):
         if key == 'tags':
             links = [(tag, replace(scope, tags=(tag,)), False) for tag in _tags(item)]
         elif key == 'site_domain':
@@ -80,17 +80,35 @@ def _metadata(item, scope, domain):
 
 def _face_group_metadata(service, item, scope):
     if item.get('item_type') != 'album' or 'eagle' not in scope.sources or not service._eagle_allowed():
-        return []
+        return None
     library = BrowseTargetService(service.database).eagle_library()
     with service.database.engine.connect() as conn:
         group = conn.execute(text("""SELECT group_id FROM catalog_album_face_profiles
             WHERE library=:library AND album_id=:album"""), {'library': library, 'album': item['id']}).scalar()
         if not group:
-            return []
+            return None
         query = replace(scope, target=BrowseTarget('face_group', group).key)
         sql, params = service.membership_query(query)
         count = conn.execute(text(f'SELECT COUNT(*) FROM ({sql})'), params).scalar()
-    return [{'label': '同群相簿', 'links': [(f'查看同群 · {count} 本', _browse_url(query), False)]}] if count > 1 else []
+        if count < 2:
+            return None
+        crop = conn.execute(text(f"""
+            SELECT o.catalog_item_id photo, c.x, c.y, c.zoom
+            FROM ({sql}) eligible
+            JOIN album_face_crops c ON c.album_id=eligible.id
+            JOIN catalog_origins o ON o.source_kind='eagle' AND o.source_key=c.photo_key AND o.stale=0
+            JOIN catalog_album_members m ON m.album_id=c.album_id AND m.member_id=o.catalog_item_id
+            ORDER BY c.album_id=:current_album DESC, c.quality DESC, c.album_id LIMIT 1
+        """), {**params, 'current_album': item['id']}).first()
+
+    portrait = {'kind': 'people', 'label': '同', 'cover': ''}
+    if crop:
+        from .home_discovery import HomeDiscoveryService
+        covers = HomeDiscoveryService(service.database).covers(
+            [{'key': group, 'sample_ids': [crop.photo]}], ('eagle',))
+        if covers.get(group):
+            portrait.update(cover=covers[group][0]['url'], frame=(crop.x, crop.y, crop.zoom))
+    return {'portrait': portrait, 'url': _browse_url(query), 'count': count}
 
 
 def _recommendations(service, item, scope, back, domain, excluded, *, ranking):
@@ -366,9 +384,9 @@ def detail_context(service, item, query, back, *, external=False, next_book=None
         from .bookmark_media import bookmark_media_links
         links = bookmark_media_links(service, item['id'], query.mode, return_to=back)
     original = item.get('original_uri') if external else _album_original(service, item, infer=not defer_related)
-    metadata = _metadata(item, search, domain) + _face_group_metadata(service, item, scope)
+    metadata = _metadata(item, search, domain)
     return {'item': item, 'metadata': metadata, 'search_url': _browse_url(search),
-            'original_page': original,
+            'original_page': original, 'face_group': _face_group_metadata(service, item, scope),
             'topic_collections': topic_cards(service, item['id'], query),
             'back': back, 'external': external, 'eagle_paths': eagle_paths, 'eagle_folder_url': eagle_folder_url,
             'bookmark_media_links': links,
