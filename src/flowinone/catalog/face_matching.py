@@ -50,6 +50,25 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
     rejected = rejected_pairs(conn,mode,visible,edges,rows)
     parents = _parents(edges, visible)
     blocked = set()
+    # Legacy pair evidence has no observation ID. It cannot overrule a
+    # correction on either work. Live face-specific evidence may still win.
+    corrected = set()
+    for member in members.values():
+        if member.excluded or member.pinned:
+            corrected.update(parents.get(member.item_id) or [member.item_id])
+    for key, row in rows.items():
+        denied = {cluster for target,cluster in rejected if target==key}
+        affected = set()
+        if denied:
+            for member in members.values():
+                if member.cluster in denied:
+                    affected.update(parents.get(member.item_id) or [member.item_id])
+        for work, suggestion in list(row['suggestions'].items()):
+            if suggestion['status']=='accepted':
+                continue
+            seed = suggestion['evidence']['seed']
+            if work in corrected or seed in corrected or work in affected or seed in affected:
+                del row['suggestions'][work]
     confirmed = set(conn.exec_driver_sql('SELECT target,face_id FROM person_face_references').tuples().all())
     pinned, provisional = defaultdict(list), defaultdict(list)
     faces, vectors = [], []
@@ -92,6 +111,7 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
         row['auto_reference'] = bool(refs and not pinned[key])
         if refs:
             row['reference_source'] = 'pinned' if pinned[key] else 'verified_pair'
+            row['indexed_portrait'] = faces[refs[0]][0]
             references.extend((key, *faces[i], matrix[i]) for i in refs)
         else:
             remaining[key] = row

@@ -52,7 +52,7 @@
           查看作品 ↗
         </a>
         {% if card.evidence.conflict %}<strong>已有其他署名</strong>{% endif %}
-        <small>{{ '依人物封面比對' if card.evidence.cover_source else {'album':'同群相簿','video':'同群影片','face':'人臉比對','cluster':'已關聯人臉群組'}[card.evidence.kind] }} · {{ '強候選' if card.evidence.tier=='strong' else '待複核' }}</small>
+        <small>{{ '依人物封面比對' if card.evidence.cover_source else {'album':'同群相簿（舊版主角配對）','video':'同群影片（舊版片段配對）','face':'人臉比對','cluster':'已關聯人臉群組'}[card.evidence.kind] }} · {{ '強候選' if card.evidence.tier=='strong' else '待複核' }}</small>
         {% if card.photo %}<a target="_blank" rel="noopener" href="{{ card.photo }}">查看配對照片 ↗</a>{% endif %}
         {% if card.known %}<a target="_blank" rel="noopener" href="{{ card.known }}">對照已署名作品 ↗</a>{% endif %}
         <div class="directory-bar">{% for time,url in card.times %}<a target="_blank" rel="noopener" href="{{ url }}">{{ time }}</a>{% endfor %}</div>

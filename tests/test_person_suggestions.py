@@ -416,6 +416,10 @@ def test_face_library_desktop(review_library,width,tmp_path):
             page.screenshot(path=tmp_path/f'overview-{width}.png')
             from urllib.parse import urlsplit
             group_path = urlsplit(page.locator('.face-people a').get_attribute('href')).path
+            page.goto(f'http://127.0.0.1:{server.server_port}/watch/{ids["eagle-general-video"]}/{SCOPE}')
+            expect(page.locator('.work-faces [data-video-face-seek]')).to_have_count(2)
+            page.locator('[data-work-face]').click()
+            assert urlsplit(page.url).path == group_path
             for work in (ids['album'], ids['eagle-general-image'], ids['video']):
                 page.goto(f'http://127.0.0.1:{server.server_port}/faces/{SCOPE}&work={work}&minimum=1')
                 expect(page.locator('[data-work-scope]')).to_be_visible()
@@ -695,3 +699,27 @@ def test_shared_edits_reach_recommendations_and_similarity(review_library):
     assert client.get(explore.replace('&include=1','')).json['items']
     with db.engine.connect() as conn:
         assert not conn.exec_driver_sql('SELECT 1 FROM item_people').first()
+
+
+def test_coverage_and_legacy_corrections(review_library,monkeypatch):
+    from src.flowinone.catalog.face_coverage import coverage
+    from src.flowinone.catalog import person_portraits
+    app,db,ids,key = review_library
+    with db.engine.connect() as conn:
+        old = conn.exec_driver_sql("SELECT * FROM catalog_video_face_matches").one()
+    seed_faces(db,ids)
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO catalog_video_face_matches VALUES (?,?,?,?)",tuple(old))
+    client = app.test_client()
+    page = BeautifulSoup(client.get('/faces/'+SCOPE).data,'html.parser')
+    assert coverage(db,'general')['video']==dict(legacy=1,shared=1,overlap=1,legacy_only=0,shared_only=0)
+    assert ids['video'] in directory(db,'people','general',('eagle',))[key]['suggestions']
+    token = page.select_one('input[name=csrf_token]')['value']
+    assert client.post(page.select_one('.face-people a')['href'],
+        data=dict(csrf_token=token,action='exclude',face='face-2')).status_code==303
+    assert coverage(db,'general')['video']['legacy_only']==1
+    assert ids['video'] not in directory(db,'people','general',('eagle',))[key]['suggestions']
+    with db.engine.connect() as conn:
+        inputs = person_portraits._origins(conn,{ids['eagle-general-video']})
+    monkeypatch.setattr(person_portraits,'_inputs',lambda *_: ('a'*64,None,inputs))
+    assert person_portraits.refresh(db,'general',None,1,None,None)=={'checked':0}

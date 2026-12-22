@@ -5,6 +5,9 @@
     <img width="42" height="42" src="{{ g.portrait }}" alt="">
     <span>{{ g.name }}<br><small>{{ g.count }} 件作品</small></span>
   </a>
+  {% for seconds,label in g.timestamps %}
+    <button type="button" class="action-button" data-video-face-seek="{{ seconds }}">{{ label }}</button>
+  {% endfor %}
   {% endfor %}
   {% if faces|length > 6 %}<a href="{{ url_for('catalog.faces',work=work,minimum=1,mode=browse_mode,source='eagle')|ui_href }}">全部 {{ faces|length }} 組</a>{% endif %}
 </nav>

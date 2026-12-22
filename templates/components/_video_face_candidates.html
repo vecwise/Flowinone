@@ -1,6 +1,6 @@
 {% if video_face_groups %}
 <details class="media-reading-metadata video-face-candidates" data-video-face-candidates>
-  <summary>同群影片</summary>
+  <summary>同群影片 · 舊版片段配對</summary>
   {% for group in video_face_groups %}
   <section aria-labelledby="video-face-{{ group.tier }}">
     <h2 id="video-face-{{ group.tier }}">{{ group.label }} · {{ group['items']|length }} 部</h2>

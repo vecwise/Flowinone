@@ -30,6 +30,17 @@ def register_catalog_commands(app: Flask) -> None:
             raise click.ClickException(str(exc)) from exc
         click.echo(stats)
 
+    @app.cli.command('catalog-face-coverage')
+    @click.option('--mode', required=True, type=click.Choice(['general','nsfw','music']))
+    def face_coverage(mode):
+        """Compare saved Eagle matches with current shared face groups, read only."""
+        from .face_coverage import coverage
+        import json
+        try:
+            click.echo(json.dumps(coverage(_database(), mode)))
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+
     @app.cli.command('catalog-refresh-face-index')
     @click.option('--mode', required=True, type=click.Choice(['general', 'nsfw', 'music']))
     @click.option('--model-dir', type=click.Path(path_type=Path, file_okay=False, exists=True), required=True)

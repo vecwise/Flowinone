@@ -181,11 +181,18 @@ def refresh(database, mode, model_dir, workers, ffmpeg, progress, *, force=False
 
     signature, root, rows = _inputs(database, mode, retry_missing)
     if not force and not retry_missing:
+        # The shared index already exposes these crops in the reference picker.
+        # Leave explicit rescans available for denser legacy frame sampling.
+        from .face_index import LIVE, MODEL
         with database.engine.connect() as conn:
+            indexed = set(conn.execute(text('SELECT DISTINCT f.item_id' + LIVE +
+                ' AND f.item_id IN (SELECT value FROM json_each(:ids))'),
+                dict(model=MODEL,ids=json.dumps([r.id for r in rows]))).scalars())
             cached = set(conn.execute(text("""SELECT catalog_item_id,content_text,input_fingerprint FROM catalog_artifacts
                 WHERE artifact_type=:kind AND version=:version AND provider=:library AND is_current=1"""),
                 dict(kind=ARTIFACT, version=VERSION, library=signature)).all())
-        rows = [r for r in rows if not r.revision or (r.id, r.source_key, str(r.revision)) not in cached]
+        rows = [r for r in rows if r.id not in indexed and
+                (not r.revision or (r.id, r.source_key, str(r.revision)) not in cached)]
     if not rows:
         return {'checked':0}
     model = BuffaloFaceModels(Path(model_dir), threads=1)
@@ -321,7 +328,15 @@ def selected_portraits(conn, cards):
 
 
 def apply_portraits(conn, cards):
+    from .face_matching import face_images
     selected = selected_portraits(conn,cards)
+    fallback = [r for r in cards if r.get('indexed_portrait') and r['key'] not in selected]
+    images = face_images(conn,[r['indexed_portrait'] for r in fallback],
+                         {item for r in fallback for item in r['face_items']})
+    for row in fallback:
+        if row['indexed_portrait'] in images:
+            row['cover'] = images[row['indexed_portrait']]
+            row['frame'] = (50,50,1)
     for row in cards:
         if row['key'] in selected:
             _, image, _ = selected[row['key']]

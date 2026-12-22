@@ -47,6 +47,8 @@ def work_faces(item):
         images = face_images(conn, [g['cover'] for g in matches[:6]], visible)
         for g in matches[:6]:
             g['portrait'] = images.get(g['cover'])
+            g['timestamps'] = [(t, _timecode(t)) for t in sorted({
+                r.seconds for r in g['faces'] if r.item_id == item and r.seconds is not None})]
         return matches
 
 
