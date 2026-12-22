@@ -197,3 +197,9 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 [人物封面比對測試](../tests/test_portrait_references.py) 使用合成臉部向量驗證四層優先順序、邊界補白、過期來源與封面快取。兩種桌面尺寸驗證比對來源標示、並排人臉、設定封面時停用與啟用比對，以及署名和審核紀錄保持不變。
 
 [跨媒體測試](../tests/test_person_suggestions.py) 的 `test_person_references_desktop` 在 1280×900 與 1440×900 指定多張參考、同步選封面、解碼左右人臉並移除參考。其餘合成案例驗證跨媒體配對、跳到影片時間點、內頁歸入圖集、隱藏與替換來源、增量更新保留人工參考，以及 GIF 首幀解碼。實際 buffalo_l 模型和私人媒體不進 CI。實機可用 `catalog-refresh-face-index` 後在「待確認」開啟配對照片或影片比對，確認來源與時間點。
+
+## 相似搜尋結果開啟單件閱讀頁
+
+- [單件路由](../tests/test_video_channel.py) 的 `test_single_readers_ignore_list_mode` 覆蓋 Eagle 圖片及影片舊網址、站內閱讀連結、未指定或指定不同模式、影片進度和清單模式隔離。[圖集測試](../tests/test_reading_progress.py) 另外確認模式不同仍能看到該本的頁面。
+- [相似作品](../tests/test_card_opening.py) 的 `test_desktop_eagle_related_readers_restore_results` 從選單依序開啟圖片、影片，檢查閱讀頁返回與瀏覽器上一頁、結果內容及捲動位置。[相似圖片](../tests/test_catalog_similarity.py) 的 `test_visual_explore_desktop` 驗證以圖再搜尋、返回分頁及上一層搜尋。
+- Push 和 pull request 的 pytest 工作分別以 `-k desktop` 和 `-k "not desktop"` 執行。桌面測試使用 1280×900、1440×900 與合成素材，不需要連接個人 Eagle 圖庫。

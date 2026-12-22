@@ -35,10 +35,9 @@
       const response = await fetch(`/api/catalog/items/${encodeURIComponent(id)}?${context.item_query}`);
       if (!response.ok) throw new Error();
       const item = await response.json();
-      const pathPrefix = {local: '/image/', eagle: '/EAGLE_image/'}[item.launch_source];
-      if (!pathPrefix || item.item_type !== 'image' || !item.launch_uri) throw new Error();
-      const destination = new URL(item.launch_uri, location.href);
-      if (destination.origin !== location.origin || !destination.pathname.startsWith(pathPrefix)) throw new Error();
+      if (item.item_type !== 'image' || !item.reader_uri) throw new Error();
+      const destination = new URL(item.reader_uri, location.href);
+      if (destination.origin !== location.origin || !destination.pathname.startsWith('/view/')) throw new Error();
       destination.searchParams.set('return_to', snapshot.returnTo);
       destination.searchParams.set('image_sequence', token);
       const ui = new URL(location.href).searchParams.get('ui');

@@ -2,7 +2,7 @@
   {% set album_link = item.album_detail_uri and (album_browse or mixed_browse) %}
   {% set direct_open = item.catalog_item and (item.launch_source in ['bookmarks', 'eagle'] or (item.launch_source == 'local' and item.item_type == 'image')) %}
   {% set preview_on_click = item.catalog_item and not item.album_detail_uri and not direct_open and not item.watch_uri %}
-  {% set cover_url = item.watch_uri or ((item.album_detail_uri|ui_href) if item.album_detail_uri else item.launch_uri or '#') %}
+  {% set cover_url = (item.reader_uri|ui_href) if item.reader_uri else item.watch_uri or item.album_detail_uri or item.launch_uri or '#' %}
   {% set new_tab = item.target_blank and not item.album_detail_uri and not item.watch_uri %}
   {% set zoom_image = media_gallery and item.item_type == 'image' and item.media_uri %}
   {% set image_button = zoom_image and item.catalog_item %}

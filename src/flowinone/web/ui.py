@@ -287,10 +287,6 @@ def render_media_detail(**context):
 
         database = request_database()
         modes = ModeService(database)
-        record = {**media, **metadata, 'relative_path': origin[1]}
-        if local_source and metadata.get('path'):
-            record['url'] = metadata['path']
-        modes.require_origin(*origin, current_mode(), record)
         context['related_items'] = modes.filter_records(context.get('related_items') or [], origin[0], current_mode())
         reading = ReadingService(database)
         item_id = reading.for_origin(*origin, local_source=local_source)

@@ -22,7 +22,7 @@ def _works(service, query, ids):
     by_id = {item['id']: item for item in page['items']}
     rows = [by_id[key] for key in ids if key in by_id]
     return [dict(id=r['id'], title=r['title'], thumbnail_ref=r['thumbnail_ref'],
-                 launch_uri=r.get('album_detail_uri') or r.get('watch_uri') or r['launch_uri'])
+                 reader_uri=r['reader_uri'], launch_uri=r['launch_uri'])
             for r in visible_items(service, {'items': rows}, query)]
 
 

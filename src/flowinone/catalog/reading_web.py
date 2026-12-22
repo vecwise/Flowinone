@@ -94,9 +94,6 @@ def reading_resume(item_id):
         destination=service.resume_url(item_id,context,return_to=back,member_id=focus_thumbnail)
         if not destination:
             abort(404,description='上次的頁面已不在目前範圍，請從圖集重新選擇。')
-        if context.channel == 'video' and destination.startswith(('/video/', '/EAGLE_video/')):
-            from .video_playback import video_watch_url
-            return redirect(video_watch_url(item_id, context.mode, back))
         if not destination.startswith(('/navigator/', '/albums/')):
             destination+=('&' if '?' in destination else '?')+urlencode({'return_to':back})
         elif destination.startswith('/albums/') and (focus_thumbnail or request.args.get('open_viewer') == '1'):

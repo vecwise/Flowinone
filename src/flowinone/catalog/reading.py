@@ -149,7 +149,8 @@ class ReadingService:
         return self.get(item_id)
 
     def resume_url(self,item_id,query,*,return_to=None,member_id=None):
-        item=self.require(item_id,CatalogQuery.create(mode=query.mode,sources=query.sources))
+        item=self.require(item_id,CatalogQuery.create(sources=query.sources))
+        query=replace(query,mode=item['browse_mode'])
         if member_id is None:
             member_id=(self.get(item_id) or {}).get('member_id')
         elif item['item_type']!='album':
@@ -161,7 +162,7 @@ class ReadingService:
                 return None
             if decorated[0].get('album_detail_uri'):
                 return album_detail_link(decorated[0], query, return_to=return_to)
-            return decorated[0]['launch_uri']
+            return decorated[0]['reader_uri']
         reading=self.album_query(item_id,query)
         pages=self.album_pages(reading)
         ids=[p['id'] for p in pages]
@@ -195,7 +196,7 @@ class ReadingService:
         destination=urlsplit(card.get('album_detail_uri') or card['launch_uri'])
         pairs=[(key,value) for key,value in parse_qsl(destination.query) if key!='return_to']
         pairs.append(('return_to', return_to or '/navigator/?'+urlencode(query_pairs(context,cursor=context.cursor))))
-        card['launch_uri']=urlunsplit(destination._replace(query=urlencode(pairs)))
+        card['reader_uri']=card['launch_uri']=urlunsplit(destination._replace(query=urlencode(pairs)))
         return card
 
     def decorate(self,items):

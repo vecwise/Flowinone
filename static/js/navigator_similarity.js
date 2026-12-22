@@ -72,7 +72,7 @@
         : `找到 ${payload.items.length} 張視覺相似圖片。`;
       results.innerHTML = payload.items.map((item) => {
         const kind = item.match_type === 'duplicate' ? '完全相同檔案' : `視覺相似 ${item.similarity_percent}%`;
-        const href = item.launch_uri || '#';
+        const href = item.reader_uri || item.launch_uri || '#';
         const target = item.target_blank ? ' target="_blank" rel="noopener noreferrer"' : '';
         return `<a class="navigator-similar-card" href="${escape(href)}"${target}>
           <img src="${escape(item.thumbnail_ref || '/static/default_thumbnail.svg')}" alt="" loading="lazy">

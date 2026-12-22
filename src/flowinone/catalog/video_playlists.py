@@ -29,7 +29,7 @@ def _playlist_cards(catalog, ids, query, return_to):
         items = [dict(row) for row in rows]
     cards = visible_items(catalog, {'items': items}, query)
     for card in cards:
-        card['watch_uri'] = video_watch_url(card['id'], query.mode, return_to)
+        card['reader_uri'] = card['watch_uri'] = video_watch_url(card['id'], query.mode, return_to)
         card['duration_label'] = video_duration_label(card['duration_seconds'])
     return cards
 

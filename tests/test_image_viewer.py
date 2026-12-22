@@ -191,13 +191,13 @@ def test_zoom_arrows_and_escape_keep_appended_scope(image_library, width, ui):
                 page.screenshot(path=str(capture / f'zoom-{ui}-{width}.png'))
             page.keyboard.press('0')
             page.keyboard.press('ArrowRight')
-            page.wait_for_url('**/EAGLE_image/page-07/**', wait_until='domcontentloaded')
+            page.wait_for_url(f'**/view/{ids["page-07"]}/**', wait_until='domcontentloaded')
             playwright.expect(page.locator('[data-image-position]')).to_have_text('第 8 / 14 張')
             back = parse_qs(urlsplit(page.url).query)['return_to'][0]
             assert parse_qs(urlsplit(back).query)['unviewed'] == ['1']
             assert parse_qs(urlsplit(back).query)['source'] == ['eagle']
             page.keyboard.press('ArrowLeft')
-            page.wait_for_url('**/EAGLE_image/page-06/**', wait_until='domcontentloaded')
+            page.wait_for_url(f'**/view/{ids["page-06"]}/**', wait_until='domcontentloaded')
             playwright.expect(page.locator('[data-image-position]')).to_have_text('第 7 / 14 張')
             search = page.locator('#globalSearch')
             search.fill('Draft')
@@ -284,7 +284,7 @@ def test_shared_viewer_flips_between_local_and_eagle(image_library, width, ui):
                     local_card.press('Enter')
                 else:
                     local_card.click()
-                page.wait_for_url('**/image/local.png?**')
+                page.wait_for_url(f'**/view/{ids["local"]}/**')
                 position = page.locator('[data-image-position]')
                 playwright.expect(position).to_have_text('第 8 / 15 張')
                 stage = page.locator('[data-image-stage]')
@@ -302,14 +302,14 @@ def test_shared_viewer_flips_between_local_and_eagle(image_library, width, ui):
                 if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                     page.screenshot(path=str(Path(review) / f'local-image-viewer-{width}.png'))
                 page.get_by_role('button', name='上一張').click()
-                page.wait_for_url('**/EAGLE_image/page-06/**')
+                page.wait_for_url(f'**/view/{ids["page-06"]}/**')
                 playwright.expect(position).to_have_text('第 7 / 15 張')
                 playwright.expect(page.locator('html')).to_have_attribute('data-ui', ui)
                 page.keyboard.press('ArrowRight')
-                page.wait_for_url('**/image/local.png?**')
+                page.wait_for_url(f'**/view/{ids["local"]}/**')
                 playwright.expect(position).to_have_text('第 8 / 15 張')
                 args = parse_qs(urlsplit(page.url).query)
-                assert args['src'] == ['internal']
+                assert args['source'] == ['local']
                 parsed = urlsplit(args['return_to'][0])
                 assert parsed.fragment == f'item-{ids["local"]}'
                 assert parse_qs(parsed.query) == parse_qs(urlsplit(root).query)

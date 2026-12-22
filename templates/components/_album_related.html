@@ -1,7 +1,7 @@
     {% macro cards(items, grouped=false) %}
     <ul class="album-related-grid">
       {% for book in items %}
-      <li><a href="{{ book.album_detail_uri|ui_href }}" class="album-recommendation" data-related-album="{{ book.id }}"{% if book.recommendation_token %} data-recommendation-token="{{ book.recommendation_token }}"{% endif %}>
+      <li><a href="{{ book.reader_uri|ui_href }}" class="album-recommendation" data-related-album="{{ book.id }}"{% if book.recommendation_token %} data-recommendation-token="{{ book.recommendation_token }}"{% endif %}>
         <span class="album-recommendation-cover">
           {% if book.thumbnail_ref and not book.thumbnail_is_fallback %}
           <img src="{{ book.thumbnail_ref }}" alt="" width="300" height="400" loading="lazy" decoding="async">
@@ -16,7 +16,7 @@
     </ul>
     {% endmacro %}
     {% if album_detail.next_card %}
-      <p class="album-next-book"><a class="action-button primary" href="{{ album_detail.next_card.album_detail_uri|ui_href }}" data-reading-next>{{ album_detail.next_card.recommendation_reason }} · {{ album_detail.next_card.title }}</a></p>
+      <p class="album-next-book"><a class="action-button primary" href="{{ album_detail.next_card.reader_uri|ui_href }}" data-reading-next>{{ album_detail.next_card.recommendation_reason }} · {{ album_detail.next_card.title }}</a></p>
     {% endif %}
     {% for section in album_detail.related_sections %}
     <section class="album-related-section" data-related-section="{{ section.key }}" aria-labelledby="album-related-{{ section.key }}">

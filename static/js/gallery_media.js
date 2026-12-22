@@ -7,7 +7,7 @@
   const albumReader = initialUrl.pathname.startsWith('/albums/') || initialUrl.searchParams.has('album_reading');
   const mixedBrowse = Boolean(gallery.closest('.mixed-browse'));
   const sharedMediaGallery = Boolean(gallery.closest('.media-gallery'));
-  const detailPath = /^\/(?:watch|image|EAGLE_image|EAGLE_video|albums)\/|^\/catalog\/items\/[^/]+\/resume\//;
+  const detailPath = /^\/(?:watch|view|image|EAGLE_image|EAGLE_video|albums)\/|^\/catalog\/items\/[^/]+\/resume\//;
   const singleAlbum = root.querySelector('[data-single-album-reader]');
   const returningToMetadata = albumReader && global.history.state?.albumMetadataReturn;
   const namesKey = gallery.closest('.album-browse') ? 'flowinone-gallery-names-album-browse'

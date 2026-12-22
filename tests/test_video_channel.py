@@ -589,7 +589,7 @@ def test_video_channel_cards_share_watch_page_and_keep_the_original_return(chann
     assert {urlsplit(cover['href']).path for cover in mixed.select('.gallery-card-media')} == {
         f'/watch/{ids[f"{source}-general-video"]}/' for source in ('local', 'eagle', 'bookmarks', 'resources')
     } | {f'/watch/{ids["bookmarks-music-video"]}/'}
-    assert client.get(f'/watch/{ids["local-nsfw-video"]}/').status_code == 404
+    assert client.get(f'/watch/{ids["local-nsfw-video"]}/').status_code == 200
     assert client.get(f'/watch/{ids["local-general-image"]}/').status_code == 404
 
     item_id = CatalogSyncService(db)._url_identity('https://www.youtube.com/watch?v=M7lc1UVf-VE')[0]
@@ -653,3 +653,29 @@ def test_eagle_video_alias_keeps_origin_scope_and_uses_watch_ranking(channel_lib
         assert urlsplit(cards[0]['href']).path == f'/watch/{match}/'
         assert params(cards[0]['href']) == {'mode': ['nsfw'], 'return_to': [original],
                                             'rec': [cards[0]['data-recommendation-token']]}
+
+
+@pytest.mark.parametrize('channel_library', ['video'], indirect=True)
+def test_single_readers_ignore_list_mode(channel_library, monkeypatch):
+    app, _, ids, *_ = channel_library
+    from src.flowinone.web import eagle
+    monkeypatch.setattr(eagle, 'get_eagle_image_details', eagle.get_eagle_video_details)
+    client = app.test_client()
+    for kind, route, selector in [('image', 'view', '[data-image-viewer]'), ('video', 'watch', '.video-watch-stage')]:
+        key = f'eagle-nsfw-{kind}'
+        for suffix in ('', '?mode=general', '?mode=music', '?mode=unknown'):
+            for path in (f'/EAGLE_{kind}/{key}/', f'/{route}/{ids[key]}/'):
+                reader = soup(client, path + suffix).select_one(selector)
+                assert reader
+                if kind == 'video':
+                    progress = json.loads(reader['data-video-reader'])
+                    assert progress['query']['mode'] == 'nsfw'
+                    assert progress['context']['mode'] == 'nsfw'
+        assert client.get(f'/api/catalog/items/{ids[key]}?mode=general').status_code == 404
+    saved = client.post(progress['progress_url'], json={
+        'query': progress['query'], 'context': progress['context'], 'position': 15, 'duration': 60,
+    })
+    assert saved.status_code == 200
+    assert saved.json['progress']['position'] == 15
+    assert client.get(f'/view/{ids["eagle-nsfw-video"]}/').status_code == 404
+    assert client.get(f'/view/{ids["eagle-nsfw-image"]}/?source=local').status_code == 404

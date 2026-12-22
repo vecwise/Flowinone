@@ -18,7 +18,7 @@ UI_ENDPOINTS = frozenset({
     "catalog.collection_home", "catalog.collection_entry", "catalog.collection_directory",
     "catalog.directory_page", "catalog.directory_edit",
     "catalog.home_collection_settings", "catalog.home_collection_options",
-    "catalog.reading_resume", "catalog.album_page", "catalog.video_watch",
+    "catalog.reading_resume", "catalog.album_page", "catalog.video_watch", "catalog.image_reader",
     "catalog.classification_settings",
     "catalog.preference_settings",
     "catalog.media_review", "catalog.album_credit_review", "catalog.series_preview",

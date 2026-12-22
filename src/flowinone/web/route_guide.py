@@ -70,13 +70,15 @@ def _examples(database, flags):
         for source in ("local", "eagle"):
             for kind in ("image", "video"):
                 rows = connection.execute(text(
-                    "SELECT o.source_key,o.source_path,o.detail_uri,i.browse_mode FROM catalog_origins o "
+                    "SELECT i.id,o.source_key,o.source_path,o.detail_uri,i.browse_mode FROM catalog_origins o "
                     "JOIN catalog_items i ON i.id=o.catalog_item_id "
                     "WHERE o.source_kind=:source AND i.item_type=:kind "
                     "AND o.stale=0 AND i.is_deleted=0 ORDER BY o.last_seen_at DESC LIMIT 20"
                 ), {"source": source, "kind": kind}).mappings()
                 for row in rows:
                     context = {"mode": row["browse_mode"]} if row["browse_mode"] == "nsfw" else {}
+                    if kind == "image" and source in sources:
+                        examples.setdefault("image", {"item_id": row["id"], "source": source, **context})
                     if source == "eagle":
                         examples[f"eagle_{kind}"] = {"item_id": row["source_key"], **context}
                         break
@@ -198,6 +200,8 @@ def build_route_guide(database):
         entry("catalog.video_watch", "影片播放", "video_watch.html", sample="video",
               fallback="catalog.navigator_page", fallback_values={"channel": "video"}),
         entry('catalog.album_page', '圖集詳情與閱讀', 'album_detail.html', sample='album', fallback='catalog.navigator_page'),
+        entry("catalog.faces", "人臉分群", "faces.html", feature="eagle"),
+        entry("catalog.image_reader", "圖片閱讀", "detail.html", sample="image", fallback="catalog.navigator_page"),
         entry("media.view_image", "本機圖片詳情", "detail.html", sample="local_image"),
         entry("media.view_video", "本機影片觀看", "video_watch.html", sample="local_video"),
         entry("eagle.view_eagle_image", "Eagle 圖片詳情", "detail.html", sample="eagle_image", feature="eagle"),

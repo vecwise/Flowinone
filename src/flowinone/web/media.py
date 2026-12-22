@@ -193,8 +193,8 @@ def serve_video_by_full_path(video_path: str):
     return _serve_media_by_full_path(video_path, VIDEO_EXTENSIONS)
 
 
-def _render_local_detail(path: str, media_kind: str):
-    source = request.args.get("src", "external")
+def _render_local_detail(path: str, media_kind: str, *, source=None):
+    source = source or request.args.get("src", "external")
     loader = get_video_details if media_kind == "video" else get_image_details
     try:
         metadata, detail = loader(path, source)

@@ -24,7 +24,15 @@
     return node;
   }
 
-  window.FlowinoneExplore = function (dialog, id, kind, mode, title, thumb) {
+  // Store only the search path. Re-query results in their original scope on
+  // a cold return, without copying face crops or result payloads into storage.
+  const storageKey = 'flowinone-explore-return';
+  function frame({id, kind, title, thumb, people, selected, include, group, scroll, focus}) {
+    return {id, kind, title, thumb: thumb?.startsWith('data:') ? '' : thumb,
+      people, selected, include, member: group?.ids[0], scroll, focus};
+  }
+
+  window.FlowinoneExplore = function (dialog, id, kind, mode, title, thumb, saved) {
     const content = dialog.querySelector('[data-card-content]');
     const current = new URL(location.href);
     const history = [];
@@ -35,6 +43,9 @@
       controller?.abort();
       dialog.classList.remove('explore-dialog');
       content.replaceChildren();
+      if (window.history.state?.explore) {
+        window.history.replaceState({...window.history.state, explore: null}, '');
+      }
     }, {once: true});
 
     async function analyze(event) {
@@ -79,8 +90,8 @@
       if (history.length) bar.append(button('← 返回', () => {
         controller?.abort();
         state = history.pop();
+        if (!state.payload) return load({});
         render();
-        content.querySelector('.explore-body').scrollTop = state.scroll;
         content.querySelectorAll('.explore-grid button')[state.focus]?.focus({preventScroll: true});
       }));
       const choices = Object.entries(payload?.choices || {});
@@ -140,12 +151,24 @@
       } else {
         for (const item of payload.items) {
           if (group && !group.ids.includes(item.id)) continue;
-          const target = item.album_detail_uri || item.watch_uri || item.launch_uri;
+          const target = item.reader_uri || item.launch_uri;
           if (!target) continue;
           const url = new URL(target, location.origin);
           if (!['http:', 'https:'].includes(url.protocol)) continue;
           const card = element('div');
           const link = element('a');
+          if (url.origin === location.origin && /^\/(view|watch|albums)\//.test(url.pathname)) {
+            const token = crypto.getRandomValues(new Uint32Array(4)).join('-');
+            url.searchParams.set('return_to', current.pathname + current.search + '#explore-' + token);
+            link.addEventListener('click', event => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+              const snapshot = {token, mode, heading: dialog.querySelector('h2').textContent,
+                path: current.pathname + current.search, hash: current.hash, top: window.scrollY,
+                frames: [...history, {...state, scroll: body.scrollTop}].map(frame)};
+              window.history.replaceState({...window.history.state, explore: snapshot}, '');
+              try { sessionStorage.setItem(storageKey, JSON.stringify(snapshot)); } catch {}
+            });
+          }
           link.href = url.href;
           if (url.origin !== location.origin) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
           link.append(image(item.thumbnail_ref), element('strong', item.title));
@@ -159,6 +182,10 @@
         }
       }
       body.append(grid.childElementCount ? grid : element('p', '目前範圍內沒有相符的結果。'));
+      if (state.scroll) {
+        body.scrollTop = state.scroll;
+        delete state.scroll;
+      }
     }
 
     async function load(change) {
@@ -186,12 +213,38 @@
         if (!response.ok) throw new Error(data.error || '無法查詢相似內容。');
         state.payload = data;
         state.selected = data.selected;
+        if (state.member) {
+          state.group = data.groups?.find(group => group.ids.includes(state.member));
+          delete state.member;
+        }
       } catch (error) {
         if (signal.aborted) return;
         state.error = error.message;
       }
       render();
     }
+    if (saved) {
+      history.push(...saved.frames.slice(0, -1));
+      state = saved.frames.at(-1);
+    }
     load({});
   };
+
+  window.addEventListener('pageshow', () => {
+    const dialog = document.querySelector('[data-card-dialog]');
+    if (!dialog || dialog.open) return;
+    let saved = history.state?.explore;
+    if (location.hash.startsWith('#explore-')) {
+      try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch { return; }
+      if (!saved || location.hash !== '#explore-' + saved.token) return;
+    }
+    if (!saved || saved.path !== location.pathname + location.search) return;
+    try { sessionStorage.removeItem(storageKey); } catch {}
+    history.replaceState({...history.state, explore: null}, '', saved.path + saved.hash);
+    dialog.querySelector('h2').textContent = saved.heading;
+    dialog.showModal();
+    const seed = saved.frames[0];
+    window.FlowinoneExplore(dialog, seed.id, seed.kind, saved.mode, seed.title, seed.thumb, saved);
+    requestAnimationFrame(() => window.scrollTo(0, saved.top));
+  });
 })();

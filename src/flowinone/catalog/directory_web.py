@@ -12,7 +12,7 @@ from .directories import KINDS, decorate, directory, resolve
 from .home_discovery import HomeDiscoveryService
 from .http import _database, bp
 from .media import MEDIA_LABELS
-from .presentation import visible_items
+from .presentation import image_reader_url, visible_items
 from .person_portraits import choices, choose, forget_choice
 from .query import CatalogQuery
 from .smart_collections import SmartCollectionService
@@ -318,7 +318,7 @@ def _review_cards(db, row, entries):
             elif items[seed].item_type == 'album':
                 known = album_detail_link(dict(id=seed), query, return_to=back)
             else:
-                known = url_for('catalog.catalog_image_content', item_id=seed,mode=row['mode'],source='eagle')
+                known = image_reader_url(seed, 'eagle', row['mode'], back)
         if work.item_type == 'video':
             def watch(t):
                 return url_for('catalog.video_watch', item_id=item, mode=row['mode'], source='eagle', t=t, return_to=back)
@@ -327,9 +327,9 @@ def _review_cards(db, row, entries):
         elif work.item_type == 'album':
             link = album_detail_link(dict(id=item), query, return_to=back)
             if evidence.get('photo') in visible and (item,evidence['photo']) in edges:
-                photo = url_for('catalog.catalog_image_content', item_id=evidence['photo'],mode=row['mode'],source='eagle')
+                photo = image_reader_url(evidence['photo'], 'eagle', row['mode'], back)
         else:
-            link = url_for('catalog.catalog_image_content', item_id=item, mode=row['mode'], source='eagle')
+            link = image_reader_url(item, 'eagle', row['mode'], back)
         yield dict(title=work.title, link=link, times=times, evidence=evidence, token=token(row, item),
                    photo=photo, known=known,
                    reference=images.get(evidence.get('reference')),peer=images.get(evidence.get('peer')),

@@ -86,6 +86,34 @@ def _card_thumbnail(item, origin, metadata, *, album_reading=False):
     return _build_thumbnail_route(root / relative, fallback_to_original=False) if root else reference
 
 
+def image_reader_url(item_id, source, mode, back=None):
+    from flask import url_for
+    from src.flowinone.web.ui_variants import ui_href
+
+    return ui_href(url_for('catalog.image_reader', item_id=item_id, source=source,
+                           mode=mode or None, return_to=back))
+
+
+def reader_uri(item, query):
+    """Prefer the in-app reader while keeping the original launch URI available."""
+    if item.get('album_detail_uri'):
+        return item['album_detail_uri']
+    if item.get('watch_uri'):
+        return item['watch_uri']
+    launch = item.get('launch_uri')
+    if not has_request_context():
+        return launch
+    from .video_playback import video_watch_url
+
+    native = item.get('launch_source') in {'local', 'eagle'}
+    back = safe_browse_return(parse_qs(urlsplit(launch or '').query).get('return_to', [None])[0]) if native else None
+    if item.get('media_category') == 'video':
+        return video_watch_url(item['id'], query.mode, back, sources=query.sources)
+    if native and item['item_type'] == 'image':
+        return image_reader_url(item['id'], item['launch_source'], query.mode, back)
+    return launch
+
+
 def visible_items(service: CatalogService, payload: dict, query: CatalogQuery, *, collection_return=None) -> list[dict]:
     """Decorate canonical rows with a source-specific, usable launch target."""
     visible_items = []
@@ -263,6 +291,8 @@ def visible_items(service: CatalogService, payload: dict, query: CatalogQuery, *
             item['watch_uri'] = video_watch_url(item['id'], query.mode, back)
             item['video_option'] = video_option(item, query.mode)
             item['duration_label'] = video_duration_label(item.get('duration_seconds'))
+    for item in visible_items:
+        item['reader_uri'] = reader_uri(item, query)
     if bookmark_thumbnails:
         statuses = {status['id']: status for status in get_thumbnail_store().get_statuses(
             media_id for _, media_id in bookmark_thumbnails

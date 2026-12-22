@@ -233,6 +233,32 @@ def catalog_image_content(item_id: str):
     return _catalog_media_content(item_id, "image")
 
 
+@bp.get('/view/<item_id>/')
+def image_reader(item_id):
+    """Resolve the catalog identity before entering the existing source viewer."""
+    service = CatalogService(_database())
+    try:
+        item = service.get(item_id)
+    except LookupError:
+        abort(404)
+    if item['item_type'] != 'image' or item['hidden']:
+        abort(404)
+    origins = service.get_origins_for_items([item_id]).get(item_id, {})
+    source = request.args.get('source', next((s for s in ('local', 'eagle') if s in origins), None))
+    origin = origins.get(source)
+    if not origin:
+        abort(404)
+    if source == 'eagle':
+        from src.flowinone.web.eagle import view_eagle_image
+        return view_eagle_image(origin['source_key'])
+    if source == 'local':
+        from src.flowinone.web.media import _render_local_detail
+        root = parse_qs(urlsplit(origin['detail_uri'] or '').query).get('src', ['external'])[0]
+        if root in {'internal', 'external'} and origin['source_path']:
+            return _render_local_detail(origin['source_path'], 'image', source=root)
+    abort(404)
+
+
 def _catalog_media_content(item_id: str, kind: str):
     source = request.args.get("source")
     if source not in {"local", "eagle"}:
@@ -243,13 +269,6 @@ def _catalog_media_content(item_id: str, kind: str):
     except LookupError:
         abort(404)
     if item["item_type"] != kind:
-        abort(404)
-    from .modes import ModeService
-    try:
-        mode = _preview_query().mode
-    except ValueError:
-        abort(404)
-    if item_id not in ModeService(_database()).matching_ids([item_id], mode):
         abort(404)
     origin = service.get_origin(item_id, source)
     if not origin:

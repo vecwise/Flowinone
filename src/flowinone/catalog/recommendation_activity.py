@@ -47,7 +47,7 @@ def prepare_cards(cards, scope, anchor_id, media, link_field, *, ranking=WEIGHTE
             'scope_key': scope_key, 'ranking': ranking,
         })
         card['recommendation_token'] = token
-        card[link_field] = with_recommendation(card[link_field], token)
+        card['reader_uri'] = card[link_field] = with_recommendation(card[link_field], token)
 
 
 def visit_token(item_id, mode, media):

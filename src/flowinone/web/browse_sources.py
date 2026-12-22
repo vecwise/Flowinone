@@ -13,7 +13,7 @@ SOURCE_OPTIONS = (
 )
 bp = Blueprint("browse_sources", __name__)
 DETAIL_ENDPOINTS = {
-    "catalog.album_page", "catalog.video_watch", "media.view_image", "media.view_video",
+    "catalog.album_page", "catalog.video_watch", "catalog.image_reader", "media.view_image", "media.view_video",
     "eagle.view_eagle_image", "eagle.view_eagle_video", "resource_library.resource_detail",
     "resource_library.resource_versions",
 }

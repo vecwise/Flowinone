@@ -15,6 +15,7 @@ from .face_matching import face_images
 from .home_discovery import HomeDiscoveryService
 from .home_scope import browse_scope
 from .http import _database, bp
+from .presentation import image_reader_url
 from .video_face_candidates import _timecode
 
 MEDIA = {'video':'影片', 'image':'圖片', 'album':'圖集'}
@@ -80,7 +81,7 @@ def _source(mode, item, seconds, back):
     if seconds is not None:
         return url_for('catalog.video_watch', item_id=item, mode=mode,
                        source='eagle', t=seconds, return_to=back)
-    return url_for('catalog.catalog_image_content', item_id=item, mode=mode, source='eagle')
+    return image_reader_url(item, 'eagle', mode, back)
 
 
 def _works(db, mode, group, visible, ids):
@@ -101,7 +102,7 @@ def _works(db, mode, group, visible, ids):
             for n, photo in enumerate(dict.fromkeys(r.item_id for r in rows), 1):
                 links.append((f'照片 {n}', _source(mode, photo, None, back)))
             if kind == 'album':
-                album = album_page_path(item) + '?' + urlencode(dict(mode=mode, source='eagle', sort='page_order'))
+                album = album_page_path(item) + '?' + urlencode(dict(mode=mode, source='eagle', sort='page_order', return_to=back))
                 primary = album + '&' + urlencode({'resume_page': rows[0].item_id})
                 links.append(('整本圖集', album))
         yield dict(title=titles[item], kind=kind, url=primary or links[0][1], links=links if kind!='image' else [],

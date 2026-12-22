@@ -152,7 +152,7 @@ def test_face_index_scope_and_automatic_seeds(review_library):
     assert set(current()['suggestions'])=={ids['album'],ids['video']}
     html = BeautifulSoup(app.test_client().get('/directory/'+key+'/suggestions/'+SCOPE).data,'html.parser')
     assert len(html.select('.face-pair img'))==4
-    assert html.find('a',string='查看配對照片 ↗')['href'].startswith('/catalog/items/')
+    assert html.find('a',string='查看配對照片 ↗')['href'].startswith(f'/view/{ids["eagle-general-image"]}/?')
     assert 't=18' in html.find('a',string='00:18.000')['href']
     CatalogService(db).record_event(ids['eagle-general-image'],'hide')
     assert set(current()['suggestions'])=={ids['video']}

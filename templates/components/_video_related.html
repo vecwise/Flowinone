@@ -1,6 +1,6 @@
 <div class="detail-recommendations-grid" id="video-related-cards" data-browse-fragment="video-related" data-fragment-scope="{{ related_scope_key or '' }}">
   {% for card in related %}
-  <a class="detail-recommendation" title="{{ card.recommendation_reason }}" href="{{ card.watch_uri }}" data-related-item="{{ card.id }}" data-recommendation-token="{{ card.recommendation_token }}" data-video-leave>
+  <a class="detail-recommendation" title="{{ card.recommendation_reason }}" href="{{ card.reader_uri }}" data-related-item="{{ card.id }}" data-recommendation-token="{{ card.recommendation_token }}" data-video-leave>
     <div class="detail-recommendation-cover">
       <img src="{{ card.thumbnail_ref or url_for('static', filename='default_video_thumbnail.svg') }}" alt="" width="320" height="180" loading="lazy" decoding="async">
       {% if card.duration_label %}<span>{{ card.duration_label }}</span>{% endif %}

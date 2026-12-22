@@ -318,15 +318,16 @@
       renderTargets(folders, folderTargets);
       if (peopleGroup) peopleGroup.hidden = !personTargets.length;
       if (foldersGroup) foldersGroup.hidden = !folderTargets.length;
-      launch.hidden = !item.launch_uri;
-      if (item.launch_uri) {
-        if (/^\/(resources|image|video|EAGLE_image|EAGLE_video)\//.test(item.launch_uri)) {
-          const destination = new URL(item.launch_uri, global.location.href);
+      const reader = item.reader_uri || item.launch_uri;
+      launch.hidden = !reader;
+      if (reader) {
+        if (/^\/(view|watch|albums|resources|image|video|EAGLE_image|EAGLE_video)\//.test(reader)) {
+          const destination = new URL(reader, global.location.href);
           const current = new URL(global.location.href);
           destination.searchParams.set('return_to', current.pathname + current.search);
           launch.href = destination.pathname + destination.search;
         } else {
-          launch.href = item.launch_uri;
+          launch.href = reader;
         }
       }
       if (item.target_blank) {

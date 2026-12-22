@@ -117,7 +117,7 @@ def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) ->
 def _album_return_url():
     value = safe_browse_return(request.args.get("return_to"))
     path = urlsplit(value).path if value else ''
-    if path == '/navigator/' or path == '/EAGLE_folders/' or path.startswith('/EAGLE_folder/'):
+    if path in {'/navigator/', '/EAGLE_folders/'} or path.startswith(('/EAGLE_folder/', '/collections/', '/home/', '/faces/', '/albums/')):
         return value
     return None
 
@@ -506,14 +506,14 @@ def navigator_page():
 
 
 def _visible_album(service, item_id, query):
-    scope = CatalogQuery.create(channel='album', mode=query.mode, sources=query.sources, archive=query.archive)
+    scope = CatalogQuery.create(channel='album', sources=query.sources, archive=query.archive)
     if not service.matching_ids(scope, [item_id]):
         return None
     try:
         item = service.get(item_id)
     except LookupError:
         return None
-    cards = visible_items(service, {'items': [item]}, scope)
+    cards = visible_items(service, {'items': [item]}, replace(scope, mode=item['browse_mode']))
     return cards[0] if cards and cards[0]['launch_source'] in scope.sources else None
 
 
@@ -525,7 +525,7 @@ def reader_menu(item_id, member_id):
     if not album or not album['is_eagle_album']:
         abort(404)
     meta = service.get_origins_for_items([item_id])[item_id]['eagle']['metadata']
-    scope = album_content_query(meta['library_signature'], meta['folder_id'], mode=query.mode, item_type='image')
+    scope = album_content_query(meta['library_signature'], meta['folder_id'], mode=album['browse_mode'], item_type='image')
     if not service.matching_ids(scope, [member_id]):
         abort(404)
     cards = visible_items(service, {'items': [service.get(member_id)]}, scope)
@@ -552,6 +552,7 @@ def album_page(item_id):
     for key in ('target', 'album_reading'):
         params.pop(key, None)
     params['channel'] = 'album'
+    params['mode'] = current_mode()
     query = _navigator_query(params)
     service = CatalogService(_database())
     album = _visible_album(service, item_id, query)
@@ -575,6 +576,8 @@ def album_page(item_id):
         origins = service.get_origins_for_items([item_id], archive=query.archive)
         folder = origins[item_id]['eagle']['metadata']
         reader = album_content_query(folder['library_signature'], folder['folder_id'])
+        # Pages belong to this album even when the incoming list used another mode.
+        params['mode'] = album['browse_mode']
         params['target'] = reader.target
         params['album_reading'] = '1'
         if not params.get('sort'):
@@ -646,8 +649,8 @@ def _navigator_redirect(service, query, album, classification_error):
     if not classification_error:
         requested_mode = request.args.get('mode')
         requested_channel = request.args.get('channel')
-        if ((requested_mode and requested_mode != query.mode)
-                or (not album and requested_channel and requested_channel != query.channel)):
+        if not album and ((requested_mode and requested_mode != query.mode)
+                or (requested_channel and requested_channel != query.channel)):
             return redirect(_navigator_url(query, cursor=query.cursor, keep_view=True))
     context_id = request.args.get("context", "").strip()
     if context_id:
@@ -717,6 +720,8 @@ def _decorate_navigator_items(service, query, effective_query, payload):
             contextual_uri = f"{detail_uri}?{urlencode({'return_to': return_url})}"
             item["resource_detail_uri"] = contextual_uri
             if item.get("launch_uri") == detail_uri:
+                if item["reader_uri"] == detail_uri:
+                    item["reader_uri"] = contextual_uri
                 item["launch_uri"] = contextual_uri
     excerpts = service.text_excerpts_for_items([
         item["id"] for item in payload["items"] if not item.get("card_description")

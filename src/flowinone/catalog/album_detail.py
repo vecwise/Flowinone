@@ -197,7 +197,7 @@ def _recommendations(service, item, scope, back, domain, excluded, *, ranking):
         related.extend({**book, 'recommendation_reason': '同原始網站'} for book in same_site if book['id'] not in seen)
     cards = visible_items(service, {'items': related[:limit]}, scope)
     for card in cards:
-        card['album_detail_uri'] = album_detail_link(card, scope, return_to=back)
+        card['reader_uri'] = card['album_detail_uri'] = album_detail_link(card, scope, return_to=back)
     return cards
 
 
@@ -209,7 +209,7 @@ def _related_sections(service, item, scope, back, excluded):
         candidates = [book for book in batch['items'] if book['id'] not in excluded]
         cards = visible_items(service, {'items': candidates[:RELATED_ROW_SIZE]}, query)
         for card in cards:
-            card['album_detail_uri'] = album_detail_link(card, scope, return_to=back)
+            card['reader_uri'] = card['album_detail_uri'] = album_detail_link(card, scope, return_to=back)
             card['recommendation_reason'] = '同人物'
         if cards:
             groups.append({'name': value, 'url': _browse_url(query), 'cards': cards})
@@ -325,7 +325,7 @@ def _next_card(next_book, series):
                 'recommendation_reason': '同主題下一本'}
     if series and series['next']:
         entry = series['next']
-        return {**entry, 'album_detail_uri': entry['url'], 'recommendation_reason': '同系列下一本'}
+        return {**entry, 'reader_uri': entry['url'], 'album_detail_uri': entry['url'], 'recommendation_reason': '同系列下一本'}
     return None
 
 

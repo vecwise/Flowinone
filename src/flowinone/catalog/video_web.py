@@ -16,7 +16,6 @@ from .bookmark_media import bookmark_media_links
 from .browse import CatalogService
 from .folders import eagle_folder_paths, local_root
 from .http import bp, _database
-from .modes import ModeService
 from .presentation import visible_items
 from .query import CatalogQuery
 from .query_params import query_pairs
@@ -88,10 +87,6 @@ def render_source_video(source, key, metadata, media, *, local_source=None, fold
     }
     if item_id:
         return _render_watch(catalog, item_id, query, raw=raw)
-    record = {**media, **metadata, 'relative_path': key}
-    if source == 'local' and metadata.get('path'):
-        record['url'] = metadata['path']
-    ModeService(database).require_origin(source, key, query.mode, record)
     title = metadata.get('name') or media.get('name') or '影片'
     description = metadata.get('description')
     if source == 'eagle' and isinstance(description, str):
@@ -119,13 +114,15 @@ def _render_watch(catalog, item_id, query, *, raw=None):
     visibility = CatalogQuery.create(
         mode=query.mode, sources=query.sources, channel='video', archive=query.archive,
     )
-    if not catalog.matching_ids(visibility, [item_id]):
+    # Only the requested video bypasses mode. Series, playlists and recommendations
+    # still use the original browsing scope.
+    if not catalog.matching_ids(replace(visibility, mode=''), [item_id]):
         abort(404)
     try:
         item = catalog.get(item_id)
     except LookupError:
         abort(404)
-    cards = visible_items(catalog, {'items': [item]}, query)
+    cards = visible_items(catalog, {'items': [item]}, replace(query, mode=''))
     if not cards:
         abort(404)
     item = cards[0]
@@ -189,12 +186,13 @@ def _render_watch(catalog, item_id, query, *, raw=None):
         folder_ids = raw['folder_ids']
     progress = None
     if option['source'] and item['item_type'] == 'video':
+        progress_scope = replace(visibility, mode=item['browse_mode'])
         progress = {
             'item_id': item_id,
-            'query': visibility.public_dict(),
-            'context': query.public_dict(),
+            'query': progress_scope.public_dict(),
+            'context': (query if query.mode == progress_scope.mode else progress_scope).public_dict(),
             'progress': ReadingService(catalog.database).get(item_id),
-            'progress_url': url_for('catalog.reading_progress_update', item_id=item_id, mode=query.mode),
+            'progress_url': url_for('catalog.reading_progress_update', item_id=item_id, mode=progress_scope.mode),
         }
     if progress:
         start = request.args.get('t', type=float)

@@ -23,7 +23,7 @@ def channel_for_url(value):
         original_args = parse_qs(original.query)
         mode = args.get('mode', original_args.get('mode', []))
         return 'music' if mode == ['music'] or original_args.get('channel') == ['music'] else 'video'
-    if target.path.startswith(('/image/', '/EAGLE_image/')) or (
+    if target.path.startswith(('/view/', '/image/', '/EAGLE_image/')) or (
             target.path.startswith('/resources/') and target.path != '/resources/'):
         target = urlsplit(navigator_return(parse_qs(target.query)) or '')
     params = parse_qs(target.query)

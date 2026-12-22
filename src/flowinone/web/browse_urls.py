@@ -12,5 +12,5 @@ def safe_browse_return(value):
         return None
     if target.scheme or target.netloc or not target.path.startswith("/"):
         return None
-    allowed = ("/navigator/", "/albums/", "/both/", "/chrome/", "/chrome_youtube/", "/EAGLE_", "/folders/", "/library/")
+    allowed = ("/navigator/", "/faces/", "/home/", "/collections/", "/albums/", "/both/", "/chrome/", "/chrome_youtube/", "/EAGLE_", "/folders/", "/library/")
     return value if target.path in {"/", "/search", "/navigator"} or target.path.startswith(allowed) else None

@@ -28,13 +28,18 @@ def detail_query(*, inherit_browse=True) -> CatalogQuery:
     is_catalog = target.path.rstrip("/") == "/navigator" or target.path.startswith("/albums/")
     original = MultiDict(parse_qsl(target.query))
     args = original if is_catalog else request.args
+    if not is_catalog and request.endpoint in {'catalog.image_reader', 'catalog.video_watch', 'catalog.album_page',
+            'eagle.view_eagle_image', 'eagle.view_eagle_video', 'media.view_image', 'media.view_video'}:
+        args = MultiDict(args)
+        args['mode'] = current_mode()
     try:
         query = replace(query_from_params(args), cursor="", limit=48)
         if inherit_browse:
             query = replace(query, mode=current_mode())
         selected = explicit_sources()
         sources = selected if is_catalog else (() if selected else explicit_sources(original))
-        if sources:
+        # On /view/ the source selects this file, not the whole image sequence.
+        if sources and request.endpoint != 'catalog.image_reader':
             query = replace(query, sources=sources)
         return apply_mode_preference(query)
     except ValueError:
@@ -46,7 +51,7 @@ def with_browse_return(url: str) -> str:
     return_to = browse_return()
     if target.scheme or target.netloc:
         return url
-    if not target.path.startswith(("/image/", "/video/", "/EAGLE_image/", "/EAGLE_video/", "/resources/", "/navigator/")):
+    if not target.path.startswith(("/view/", "/watch/", "/albums/", "/image/", "/video/", "/EAGLE_image/", "/EAGLE_video/", "/resources/", "/navigator/")):
         return url
     if not return_to:
         return with_browse_mode(url, current_mode())
@@ -75,7 +80,7 @@ def related_for_origin(source_kind: str, source_key: str, limit: int | None = No
     items = visible_items(service, {"items": related}, query)
     return [{
         **item,
-        "url": with_browse_return(item.get("launch_uri") or item.get("primary_detail_uri") or item.get("original_url") or "#"),
+        "url": with_browse_return(item.get("reader_uri") or item.get("launch_uri") or item.get("primary_detail_uri") or item.get("original_url") or "#"),
         "thumbnail_route": item.get("thumbnail_ref"),
         "why": item["recommendation_reason"],
     } for item in items]

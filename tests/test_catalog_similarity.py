@@ -262,6 +262,13 @@ def _check_explore(page, width, base, item):
     expect(dialog.locator('.explore-grid a').first).to_contain_text('duplicate.png')
     dialog.get_by_text('以此圖搜尋').first.click()
     expect(dialog.locator('.explore-bar')).to_contain_text('duplicate.png')
+    result = dialog.locator('.explore-grid a').first
+    assert result.get_attribute('href').startswith(base + '/view/')
+    result.click()
+    expect(page.locator('[data-image-viewer]')).to_be_visible()
+    page.go_back()
+    expect(dialog.locator('.explore-bar')).to_contain_text('duplicate.png')
+    expect(dialog.get_by_text('重複與近似')).to_have_attribute('aria-pressed', 'true')
     dialog.get_by_text('← 返回').click()
     expect(dialog.locator('.explore-bar')).to_contain_text('original.png')
     page.keyboard.press('Escape')
@@ -269,6 +276,7 @@ def _check_explore(page, width, base, item):
 
 
 def test_visual_explore_desktop(monkeypatch, tmp_path, automatic_local):
+    monkeypatch.setattr("src.file_handler.fs_media.DB_route_external", str(tmp_path / "media"))
     from threading import Thread
     import numpy as np
     from playwright.sync_api import sync_playwright

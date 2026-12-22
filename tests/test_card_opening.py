@@ -39,6 +39,7 @@ def viewing_library(tmp_path, monkeypatch, automatic_eagle, automatic_local):
                 url = f'https://example.test/{key}'
                 ids[key] = sync._upsert(conn, identity_key=key, source_kind=source, source_key=key,
                     item_type='web_page' if source == 'bookmarks' else kind,
+                    source_path=f"{key}.jpg" if source == "local" else None,
                     title=f'Design {key}', original_url=url if source == 'bookmarks' else '',
                     detail_uri=url if source == 'bookmarks' else
                         f'/EAGLE_{kind}/{key}/' if source == 'eagle' else f'/image/{key}.jpg',
@@ -79,7 +80,7 @@ def test_direct_links_and_optional_preview_keep_the_source_contract(viewing_libr
                 assert link['href'].startswith('https://example.test/bookmarks-')
             elif source == 'eagle':
                 is_video = card['data-media-category'] == 'video'
-                assert link['href'].startswith('/watch/' if is_video else '/EAGLE_image/')
+                assert link['href'].startswith('/watch/' if is_video else '/view/')
                 assert link.get('target') != '_blank'
                 back = parse_qs(urlsplit(link['href']).query)['return_to'][0]
                 assert parse_qs(urlsplit(back).query)['q'] == ['Design']
@@ -88,7 +89,7 @@ def test_direct_links_and_optional_preview_keep_the_source_contract(viewing_libr
                 back_selector = '.video-watch-back' if is_video else '.detail-reading-nav a'
                 assert reader.select_one(back_selector)['href'] == back
             else:
-                assert link['href'].startswith('/image/')
+                assert link['href'].startswith('/view/')
                 reader = BeautifulSoup(client.get(link['href']).data, 'html.parser')
                 assert reader.select_one('[data-image-stage] [data-viewer-image]')
     management = soup.select_one('[data-gallery-detail-management]')
@@ -254,11 +255,11 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             before = page.evaluate('scrollY')
             image.click()
             playwright.expect(page.locator('[data-image-position]')).to_contain_text(' / ')
-            assert '/EAGLE_image/' in page.url
+            assert '/view/' in page.url
             assert page.locator('.media-reading-stage img').is_visible()
             related = page.locator('[data-related-item]')
             assert related.count() > 0
-            assert all('/EAGLE_' in href for href in related.evaluate_all('(els) => els.map(el => el.href)'))
+            assert all(urlsplit(href).path.startswith(('/view/', '/watch/')) for href in related.evaluate_all('(els) => els.map(el => el.href)'))
             if capture:
                 capture.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(capture / f'viewing-{ui}-{width}.png'))
@@ -270,6 +271,61 @@ def test_desktop_direct_open_preview_and_appended_return(viewing_library, width,
             assert page.locator('#navigator-q').input_value() == 'Design'
             assert not page.evaluate('document.documentElement.scrollWidth > innerWidth')
             assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
+
+
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_desktop_eagle_related_readers_restore_results(viewing_library, width):
+    from playwright.sync_api import expect, sync_playwright
+
+    app, ids = viewing_library
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel='chrome', headless=True)
+            page = browser.new_page(viewport={'width': width, 'height': 900})
+            base = f'http://127.0.0.1:{server.server_port}'
+            # Force overflow on every visit even with this small synthetic library.
+            page.add_init_script('''document.addEventListener('DOMContentLoaded', () => {
+                const style = document.createElement('style');
+                style.textContent = '.explore-body {max-height: 180px !important}';
+                document.head.append(style);
+            })''')
+            page.goto(base + '/navigator/?q=Design&source=eagle&sort=title')
+            card = page.locator(f'#item-{ids["eagle-09"]}')
+            card.hover()
+            card.locator('.gallery-card-more summary').click()
+            card.get_by_text('找相似作品').click()
+            dialog = page.locator('.explore-dialog')
+            images = dialog.locator('a[href*="/view/"]')
+            video = dialog.locator('a[href*="/watch/"]').first
+            expect(video).to_be_visible()
+            expect(images.first).to_be_visible()
+            images.last.scroll_into_view_if_needed()
+            body = dialog.locator('.explore-body')
+            top = body.evaluate('node => node.scrollTop')
+            assert top > 0
+            outer = page.evaluate('scrollY')
+            titles = images.all_text_contents()
+            images.last.click()
+            expect(page.locator('[data-image-viewer]')).to_be_visible()
+            page.locator('.detail-reading-nav a').first.click()
+            expect(images.first).to_be_visible()
+            assert images.all_text_contents() == titles
+            expect(body).to_have_js_property('scrollTop', top)
+            page.wait_for_function('y => Math.abs(scrollY - y) < 30', arg=outer, timeout=5000)
+            video.click()
+            expect(page.locator('.video-watch-stage video')).to_be_visible()
+            page.go_back()
+            expect(video).to_be_visible()
+            page.keyboard.press('Escape')
+            expect(dialog).to_have_count(0)
             browser.close()
     finally:
         server.shutdown()

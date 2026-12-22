@@ -116,3 +116,13 @@ def test_home_continuation_is_live_and_does_not_change_content_revision(albums):
     page=BeautifulSoup(client.get('/home/general/?source=eagle').data,'html.parser')
     assert '續看第 10 頁' in page.select_one('#home-reading').find_parent('section').text
     assert '續看第 10 頁' not in client.get('/home/general/?source=local').get_data(as_text=True)
+
+
+def test_album_reader_uses_its_own_pages_across_modes(albums):
+    _, client, _, _, _, book, pages = book_data(albums)
+    path = f'/albums/{book}/'
+    for mode in ('nsfw', 'music', 'unknown'):
+        result = client.get(path, query_string={'source': 'eagle', 'mode': mode})
+        assert result.status_code == 200, mode
+        assert BeautifulSoup(result.data, 'html.parser').select_one(f'[data-navigator-item="{pages[0]["id"]}"]')
+    assert client.get(path + '?source=local').status_code == 404
