@@ -603,3 +603,22 @@ def test_face_review_desktop(review_library,width,tmp_path):
     finally:
         server.shutdown()
         thread.join()
+
+
+def test_credit_and_tag_clues_are_separate(review_library):
+    app, db, ids, key = review_library
+    seed_faces(db, ids)
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO catalog_tags VALUES('hint','Taylor','taylor','now')")
+        conn.exec_driver_sql("INSERT INTO catalog_item_tags VALUES(?,'hint','eagle',1,'now')",
+                             (ids['video'],))
+    client = app.test_client()
+    page = BeautifulSoup(client.get('/faces/'+SCOPE+'&state=clues&q=taylor').data, 'html.parser')
+    link = page.select_one('.face-people a')
+    assert '署名 1 件 · 同名標籤 1 件' in link.text
+    token = page.select_one('input[name=csrf_token]')['value']
+    assert client.post(link['href'],data=dict(csrf_token=token,action='identity',target=key)).status_code == 303
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT COUNT(*) FROM people").scalar() == 1
+        assert conn.exec_driver_sql("SELECT COUNT(*) FROM item_people").scalar() == 0
+    assert key in directory(db,'people','general',('eagle',))

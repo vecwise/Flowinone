@@ -6,6 +6,10 @@ from flask import abort, redirect, render_template, request, url_for
 
 from src.flowinone.web.browse_modes import current_mode
 from . import face_jobs, face_review
+from .face_identity import clues
+from .person_suggestions import ensure_person
+from .user_state import user_state_transaction
+from src.flowinone.identifiers import utc_now_text
 from .aliases import AliasMap
 from .albums import album_page_path
 from .directories import _links
@@ -61,6 +65,10 @@ def _matches(group, filters):
             return False
     elif group['count'] < filters['minimum']:
         return False
+    if state == 'clues' and not group['clues']:
+        return False
+    if state == 'unlinked' and group['person']:
+        return False
     if state in ('confirmed', 'unknown') and group['confirmed'] != (state == 'confirmed'):
         return False
     counts = group['counts']
@@ -73,7 +81,8 @@ def _matches(group, filters):
     review = filters['review']
     if review in ('pending', 'reviewed') and not group[review]:
         return False
-    return filters['q'].casefold() in (group['name']+' '+(group['person'] or '')).casefold()
+    return filters['q'].casefold() in ' '.join([group['name'], group['person'] or '',
+                                           *(h['name'] for h in group['clues'])]).casefold()
 
 
 def _page(rows):
@@ -112,7 +121,7 @@ def faces_edit(key):
     if 'eagle' not in _sources():
         abort(404)
     visible, edges = browse_scope(db, mode, ('eagle',))
-    with db.write_transaction() as conn:
+    with user_state_transaction(db) as conn:
         conn.exec_driver_sql('BEGIN IMMEDIATE')
         people = _people(conn, mode, visible)
         rows = observations(conn, mode, visible)
@@ -124,6 +133,9 @@ def faces_edit(key):
         if len(label)>80 or (target and target not in people):
             abort(400)
         action = request.form.get('action')
+        if action == 'identity' and target:
+            ref = target.removeprefix(f'dir-people-{mode}-')
+            ensure_person(conn, dict(ref=ref, label=people[target]), utc_now_text())
         if action in ('pending', 'reviewed'):
             try:
                 face_review.decide(conn, mode, data[key], request.form.get('signature'), action)
@@ -214,6 +226,8 @@ def faces(key=None):
     origin = request.args.get('origin', 1, type=int)
     candidates = [group] if group else list(data.values())
     with db.engine.connect() as conn:
+        if candidates:
+            clues(conn, mode, visible, candidates, people)
         missing_numpy |= face_review.annotate(conn, mode, candidates, detailed=tab=='review' and bool(group))
     images = set()
     if group:

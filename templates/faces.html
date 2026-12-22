@@ -35,7 +35,7 @@
     {% if filters.work %}<input type="hidden" name="work" value="{{ filters.work }}"><strong data-work-scope>本作品的人臉</strong>{% endif %}
     <input type="search" name="q" aria-label="搜尋人物" placeholder="搜尋人物名稱或編號" value="{{ term }}">
     {% for field,label,current,options in [
-      ('state','確認狀態',state,[('','全部人物'),('confirmed','已確認'),('unknown','未確認'),('excluded','有排除紀錄')]),
+      ('state','確認狀態',state,[('','全部人物'),('confirmed','已確認'),('unknown','未確認'),('clues','有身分線索'),('unlinked','尚未關聯人物'),('excluded','有排除紀錄')]),
       ('minimum','作品數',filters.minimum,[(1,'不限件數'),(2,'至少 2 件作品'),(5,'至少 5 件作品')]),
       ('media','媒體',filters.media,[('','全部媒體'),('mixed','影片和照片'),('albums','跨圖集'),('video','有影片'),('image','有獨立圖片'),('album','有圖集')]),
       ('review','複核狀態',filters.review,[('','不限複核狀態'),('pending','待複核'),('reviewed','已複核')]),
@@ -52,6 +52,9 @@
     <article><a href="{{ link('faces',key=row.id,tab='excluded' if state=='excluded' else ('review' if filters.review else none),origin=page,**({} if filters.work else filters)) }}">
       {{ portrait(row.cover or row.excluded[0].id) }}
       <strong>{{ row.name }}</strong>
+      {% if row.clues and not row.person %}{% set h=row.clues[0] %}
+      <small>線索 · {{ h.name }} · 署名 {{ h.signed }} 件 · 同名標籤 {{ h.tags }} 件</small>
+      {% endif %}
       <small>{% for k,v in media.items() if row.counts[k] %}{{ ' · ' if not loop.first }}{{ row.counts[k] }} {{ v }}{% endfor %}{% if state=='excluded' %} · 已排除 {{ row.excluded|length }}{% endif %}</small>
       {% if row.pending %}<small class="face-pending">待複核</small>{% elif row.reviewed %}<small>已複核</small>{% endif %}
     </a></article>
@@ -72,6 +75,20 @@
       <a href="{{ link('faces',key=group.id,tab=k or none,origin=origin,**filters) }}" {% if tab==k %}aria-current="page"{% endif %}>{{ v }}{% if k in media %} {{ group.counts[k] }}{% elif k=='excluded' %} {{ group.excluded|length }}{% elif k=='review' and group.pending %} · 待複核{% endif %}</a>
     {% endfor %}
   </nav>
+  {% if group.clues %}
+  <details class="face-merge"{% if not group.person %} open{% endif %}>
+    <summary>身分線索 · {{ group.clues|length }} 人</summary>
+    {% for h in group.clues %}
+    <div class="directory-bar">
+      <a href="{{ link('collection_entry',collection_key=h.key) }}">{{ h.name }} · 署名 {{ h.signed }} 件 · 同名標籤 {{ h.tags }} 件</a>
+      {% if not group.person %}<form method="post">{{ token() }}
+        <input type="hidden" name="target" value="{{ h.key }}"><input type="hidden" name="label" value="{{ group.label }}">
+        <button class="action-button" name="action" value="identity">關聯此人物</button>
+      </form>{% endif %}
+    </div>
+    {% endfor %}
+  </details>
+  {% endif %}
   {% if tab=='manage' %}
     <form class="directory-bar" method="post">{{ token() }}
       <input name="label" aria-label="人物名稱" maxlength="80" placeholder="人物名稱" value="{{ group.label }}">
