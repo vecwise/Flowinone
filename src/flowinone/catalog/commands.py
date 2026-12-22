@@ -37,7 +37,8 @@ def register_catalog_commands(app: Flask) -> None:
     @click.option('--photos', type=click.IntRange(2, 256), default=4, show_default=True)
     @click.option('--frames', type=click.IntRange(1, 64), default=3, show_default=True)
     @click.option('--force', is_flag=True, help='Rescan unchanged works.')
-    def refresh_face_index(mode, model_dir, workers, photos, frames, force):
+    @click.option('--retry-missing-videos', is_flag=True, help='Only resample indexed videos with no detected faces.')
+    def refresh_face_index(mode, model_dir, workers, photos, frames, force, retry_missing_videos):
         """Index visible Eagle photos and video frames for person review."""
         import json
         import shutil
@@ -54,7 +55,7 @@ def register_catalog_commands(app: Flask) -> None:
         try:
             with FileLock(str(db.path) + '.faces.lock', timeout=0):
                 stats = refresh(db, mode, model_dir, workers, ffmpeg, progress,
-                                photos=photos, frames=frames, force=force)
+                                photos=photos, frames=frames, force=force, retry_missing_videos=retry_missing_videos)
         except Timeout as exc:
             raise click.ClickException('已有另一個人臉索引作業。') from exc
         except (ImportError, ValueError, RuntimeError, OSError) as exc:

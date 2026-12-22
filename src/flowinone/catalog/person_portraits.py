@@ -79,24 +79,45 @@ def timed_frames(root, row, ffmpeg, retry_missing=False, samples=None):
     duration = row.duration_seconds or _get_video_duration_seconds(str(path))
     if not duration or not isfinite(duration) or duration <= 0:
         raise ValueError('無法取得影片長度。')
-    decoded = False
+    decoded = []
     ratios = [.1, .25, .4, .55, .7, .85, .04, .18, .33, .48, .63, .78, .92]
     if retry_missing:
         ratios.extend((n + .5) / 96 for n in range(96))
     if samples:
         ratios = [(n + .5) / samples for n in range(samples)]
-    for ratio in ratios:
+
+    def read(ratio):
         try:
             data = _decode(ffmpeg, path, duration * ratio, SCALE).stdout
         except ValueError:
-            continue
+            return None
         if data:
-            frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-            if frame is not None:
-                decoded = True
-                yield duration * ratio, frame
+            return cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+
+    for ratio in ratios:
+        frame = read(ratio)
+        if frame is not None:
+            decoded.append(ratio)
+            yield duration * ratio, frame
     if not decoded:
         raise ValueError('無法解碼影片。')
+    if samples and samples >= 24 and len(decoded) < samples:
+        # Audio or container padding can extend beyond the last video frame.
+        # Try interleaved positions between successful seeks, preferring the
+        # widest gaps. Do not repeat a failed seek or retry indefinitely.
+        gaps = sorted(zip(decoded, decoded[1:]), key=lambda p: round(p[1]-p[0], 10), reverse=True)
+        missing = samples - len(decoded)
+        tried = {round(r, 10) for r in ratios}
+        for left, right in gaps:
+            ratio = (left + right) / 2
+            if round(ratio, 10) in tried:
+                continue
+            frame = read(ratio)
+            if frame is not None:
+                yield duration * ratio, frame
+                missing -= 1
+                if not missing:
+                    break
 
 
 def _frames(root, row, ffmpeg, retry_missing):

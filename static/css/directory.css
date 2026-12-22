@@ -48,3 +48,10 @@
 .face-merge form, .face-settings form { margin-top:14px; }
 .face-settings[open] { flex-basis:100%; max-width:640px; }
 .face-choices article a { margin-top:6px; font-size:.88rem; color:var(--fo-primary); text-decoration:underline; text-align:center; }
+.face-filters { gap:10px; }
+.face-filters input[type=search] { flex:1; min-width:190px; }
+.face-library .face-pending { color:var(--fo-primary); }
+.face-audit { display:flex; align-items:center; gap:24px; justify-content:space-between; margin-bottom:16px; }
+.face-audit form { flex-shrink:0; }
+.face-audit p { margin:6px 0; }
+.face-choices article small { display:block; margin-top:6px; text-align:center; }

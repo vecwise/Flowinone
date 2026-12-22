@@ -114,8 +114,16 @@ def publish(db, signature, root, batch):
                 conn.exec_driver_sql('INSERT OR IGNORE INTO face_observations VALUES(?,?,?,?,?,?,?,?)', faces)
 
 
+def missing_videos(conn, visible):
+    """Only revisit live scans with no observations, including no excluded faces."""
+    sql = 'SELECT s.item_id' + LIVE_INPUTS + """
+        AND i.item_type='video' AND NOT EXISTS(
+          SELECT 1 FROM face_observations f WHERE f.item_id=s.item_id)"""
+    return visible.intersection(conn.execute(text(sql), {'model': MODEL}).scalars())
+
+
 def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=3, force=False,
-            item_id=None, expected_library=None):
+            item_id=None, expected_library=None, retry_missing_videos=False):
     from .face_clusters import grouped
     from .album_face_model import BuffaloFaceModels
     from .video_face_scan import indexed_root
@@ -124,6 +132,8 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
         signature, root = indexed_root(db, conn)
         if expected_library and expected_library != signature:
             raise ValueError("Eagle 來源已變更。")
+        if retry_missing_videos:
+            ids = missing_videos(conn, ids)
         rows = _origins(conn, ids)
         cached = {(i,k,v):n for i,k,v,n in conn.execute(text("""SELECT item_id,source_key,source_revision,samples
             FROM face_scan_inputs WHERE library=:library AND model_version=:model"""),
@@ -134,7 +144,8 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
         if (row.ext or '').lower() == 'url':
             continue
         count = frames if row.item_type == 'video' else 1
-        if force or not row.revision or cached.get((row.id,row.source_key,str(row.revision)),0) < count:
+        previous = cached.get((row.id, row.source_key, str(row.revision)), 0)
+        if force or previous < count or (not row.revision and not retry_missing_videos):
             work.append((row,count))
     if not work:
         grouped(db, mode)
@@ -149,14 +160,15 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
             return None
 
     errors = total = 0
+    batch_size = 24 if retry_missing_videos else 128
     with ThreadPoolExecutor(workers) as pool:
-        for start in range(0, len(work), 128):
+        for start in range(0, len(work), batch_size):
             if expected_library:
                 from .face_jobs import enabled
                 with db.engine.connect() as conn:
                     if enabled(conn).get(mode) != expected_library:
                         return dict(checked=start, observations=total, errors=errors)
-            batch = work[start:start+128]
+            batch = work[start:start+batch_size]
             results = [(r,n,f) for (r,n),f in zip(batch,pool.map(scan,batch)) if f is not None]
             errors += len(batch) - len(results)
             total += sum(len(f) for _,_,f in results)

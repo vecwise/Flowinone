@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from flask import abort, redirect, render_template, request, url_for
 
 from src.flowinone.web.browse_modes import current_mode
-from . import face_jobs
+from . import face_jobs, face_review
 from .aliases import AliasMap
 from .albums import album_page_path
 from .directories import _links
@@ -19,6 +19,36 @@ from .presentation import image_reader_url
 from .video_face_candidates import _timecode
 
 MEDIA = {'video':'影片', 'image':'圖片', 'album':'圖集'}
+
+
+def _filters():
+    args = request.args
+    minimum = args.get('minimum', 2, type=int)
+    return dict(q=args.get('q', '').strip()[:100], state=args.get('state', ''),
+                order=args.get('order', 'count'), media=args.get('media', ''),
+                minimum=minimum if minimum in (1, 2, 5) else 2, review=args.get('review', ''))
+
+
+def _matches(group, filters):
+    state, media = filters['state'], filters['media']
+    if state == 'excluded':
+        if not group['excluded']:
+            return False
+    elif group['count'] < filters['minimum']:
+        return False
+    if state in ('confirmed', 'unknown') and group['confirmed'] != (state == 'confirmed'):
+        return False
+    counts = group['counts']
+    if media in MEDIA and not counts[media]:
+        return False
+    if media == 'mixed' and not (counts['video'] and (counts['image'] or counts['album'])):
+        return False
+    if media == 'albums' and counts['album'] < 2:
+        return False
+    review = filters['review']
+    if review in ('pending', 'reviewed') and not group[review]:
+        return False
+    return filters['q'].casefold() in (group['name']+' '+(group['person'] or '')).casefold()
 
 
 def _page(rows):
@@ -68,13 +98,21 @@ def faces_edit(key):
         target = request.form.get('target','')
         if len(label)>80 or (target and target not in people):
             abort(400)
-        try:
-            key = edit(conn, mode, data[key], request.form.get('action'), set(request.form.getlist('face')),
-                       label, target, data.get(request.form.get('other')))
-        except ValueError as exc:
-            abort(400, description=str(exc))
+        action = request.form.get('action')
+        if action in ('pending', 'reviewed'):
+            try:
+                face_review.decide(conn, mode, data[key], request.form.get('signature'), action)
+            except ValueError as exc:
+                abort(409, description=str(exc))
+        else:
+            try:
+                key = edit(conn, mode, data[key], action, set(request.form.getlist('face')),
+                           label, target, data.get(request.form.get('other')))
+            except ValueError as exc:
+                abort(400, description=str(exc))
     return redirect(_url('faces', key=key, tab=request.args.get('tab'),
-                         page=request.args.get('page', type=int)), 303)
+                         page=request.args.get('page', type=int), origin=request.args.get('origin', type=int),
+                         **_filters()), 303)
 
 
 def _source(mode, item, seconds, back):
@@ -84,8 +122,7 @@ def _source(mode, item, seconds, back):
     return image_reader_url(item, 'eagle', mode, back)
 
 
-def _works(db, mode, group, visible, ids):
-    back = _url('faces',key=group['id'])
+def _works(db, mode, group, visible, ids, back):
     covers = HomeDiscoveryService(db).covers([dict(key=i, sample_ids=[i]) for i in ids], ('eagle',))
     with db.engine.connect() as conn:
         titles = dict(conn.exec_driver_sql("""SELECT id,title FROM catalog_items
@@ -136,31 +173,38 @@ def faces(key=None):
     group = data.get(key)
     if key and not group:
         abort(404)
-    term = request.args.get('q','').strip()[:100]
-    state = request.args.get('state','')
-    order = request.args.get('order','count')
+    filters = _filters()
+    state, order = filters['state'], filters['order']
     tab = request.args.get('tab','')
+    if not key and tab in MEDIA:
+        filters['media'] = tab
+    origin = request.args.get('origin', 1, type=int)
+    candidates = [group] if group else list(data.values())
+    with db.engine.connect() as conn:
+        missing_numpy |= face_review.annotate(conn, mode, candidates, detailed=tab=='review' and bool(group))
     images = set()
     if group:
         images.add(group['cover'])
-        if tab in ('manage','excluded'):
-            cards, page, pages = _page(group['faces' if tab=='manage' else 'excluded'])
+        if tab in ('manage','excluded','review'):
+            choices = group['excluded' if tab=='excluded' else 'faces']
+            if tab == 'review':
+                choices = sorted(choices, key=lambda r: -group['disagreements'].get(r.id, 0))
+            cards, page, pages = _page(choices)
             images.update(r.id for r in cards)
-            back = _url('faces', key=key, tab=tab, page=page)
-            cards = [dict(id=r.id, url=_source(mode, r.item_id, r.seconds, back),
+            back = _url('faces', key=key, tab=tab, page=page, origin=origin, **filters)
+            cards = [dict(id=r.id, low=group['disagreements'].get(r.id),
+                          url=_source(mode, r.item_id, r.seconds, back),
                           source=_timecode(r.seconds) if r.seconds is not None else '查看原圖') for r in cards]
         else:
             items = [i for i in group['works'] if tab not in MEDIA or visible[i]['item_type']==tab]
             items.sort(key=lambda i: (visible[i]['added_at'] or '',i), reverse=True)
             ids, page, pages = _page(items)
-            cards = list(_works(db,mode,group,visible,ids))
+            back = _url('faces', key=key, tab=tab, page=page, origin=origin, **filters)
+            cards = list(_works(db, mode, group, visible, ids, back))
             images.update(r['face'] for r in cards if not r['image'])
         total = group['count']
     else:
-        results = [g for g in data.values() if (g['excluded'] if state=='excluded' else g['faces'])
-                   and (state not in ('confirmed','unknown') or g['confirmed']==(state=='confirmed'))
-                   and (tab not in MEDIA or g['counts'][tab])
-                   and term.casefold() in (g['name']+' '+(g['person'] or '')).casefold()]
+        results = [g for g in data.values() if _matches(g, filters)]
         results.sort(key=lambda g: g['name'].casefold())
         if order in ('recent','count'):
             results.sort(key=lambda g:g[order],reverse=True)
@@ -171,6 +215,7 @@ def faces(key=None):
     with db.engine.connect() as conn:
         pictures = face_images(conn, images, visible)
     return render_template('faces.html',title='人臉探索 · Flowinone',link=_url,media=MEDIA,group=group,
-        cards=cards,total=total,page=page,pages=pages,pictures=pictures,term=term,state=state,tab=tab,
+        cards=cards,total=total,page=page,pages=pages,pictures=pictures,term=filters['q'],state=state,tab=tab,
+        filters=filters,origin=origin,pending=sum(bool(g.get('pending')) for g in candidates),
         order=order,people=people,others=data.values(),available=available,auto=auto,status=status,
         missing_numpy=missing_numpy)

@@ -4,11 +4,12 @@
 {% macro portrait(id) %}<span class="directory-cover portrait">{% if pictures.get(id) %}<img loading="lazy" alt="" src="{{ pictures[id] }}">{% endif %}</span>{% endmacro %}
 {% block page_content %}
 <main id="main-content" class="container directory face-library">
-{% if missing_numpy %}<p role="status">缺少 NumPy，請安裝 face-groups 選用套件以處理未分群的人臉。</p>{% endif %}
+{% if missing_numpy %}<p role="status">缺少 NumPy，請安裝 face-groups 選用套件以進行分群及一致性分析。</p>{% endif %}
 {% if not group %}
   <nav class="directory-bar" aria-label="人物瀏覽">
-    <a href="{{ link('faces') }}" aria-current="page">人臉探索</a>
+    <a href="{{ link('faces') }}" {% if filters.review!='pending' %}aria-current="page"{% endif %}>人臉探索</a>
     <a href="{{ link('directory_page',kind='people') }}">人物目錄</a>
+    {% if available %}<a href="{{ link('faces',review='pending',minimum=1) }}" {% if filters.review=='pending' %}aria-current="page"{% endif %}>待複核 {{ pending }}</a>{% endif %}
   </nav>
   <div class="directory-bar">
     <h1>人臉探索 <small>{{ total }} 組</small></h1>
@@ -28,41 +29,46 @@
   {% if status in ('pending','running','retry','failed') %}
     <p role="status">{{ '更新失敗，請檢查背景工作、模型與 FFmpeg。' if status=='failed' else '已安排背景分析，完成後請重新整理。' }}</p>
   {% endif %}
-  <form class="directory-bar" role="search">
+  <form class="directory-bar face-filters" role="search">
     <input type="hidden" name="mode" value="{{ browse_mode }}">
     {% for s in browse_explicit_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
     <input type="search" name="q" aria-label="搜尋人物" placeholder="搜尋人物名稱或編號" value="{{ term }}">
     {% for field,label,current,options in [
       ('state','確認狀態',state,[('','全部人物'),('confirmed','已確認'),('unknown','未確認'),('excluded','有排除紀錄')]),
-      ('tab','媒體',tab,[('','全部媒體'),('video','有影片'),('image','有圖片'),('album','有圖集')]),
+      ('minimum','作品數',filters.minimum,[(1,'不限件數'),(2,'至少 2 件作品'),(5,'至少 5 件作品')]),
+      ('media','媒體',filters.media,[('','全部媒體'),('mixed','影片和照片'),('albums','跨圖集'),('video','有影片'),('image','有獨立圖片'),('album','有圖集')]),
+      ('review','複核狀態',filters.review,[('','不限複核狀態'),('pending','待複核'),('reviewed','已複核')]),
       ('order','排序',order,[('count','作品最多'),('recent','最近加入作品'),('name','名稱 A–Z')])] %}
       <select name="{{ field }}" aria-label="{{ label }}">{% for value,name in options %}<option value="{{ value }}" {% if current==value %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
     {% endfor %}
     <button class="action-button">搜尋</button>
   </form>
+  {% if state=='excluded' %}<small>排除紀錄包含沒有剩餘作品的群組，不受件數限制。</small>
+  {% elif filters.review=='pending' %}<small>包含手動送審、成員變動及群內差異較大的群組。點選群組即可比對人臉。</small>{% endif %}
   {% if cards %}
   <section class="directory-grid face-people" aria-label="人臉群組">
     {% for row in cards %}
-    <article><a href="{{ link('faces',key=row.id,tab='excluded' if state=='excluded' else none) }}">
+    <article><a href="{{ link('faces',key=row.id,tab='excluded' if state=='excluded' else ('review' if filters.review else none),origin=page,**filters) }}">
       {{ portrait(row.cover or row.excluded[0].id) }}
       <strong>{{ row.name }}</strong>
       <small>{% for k,v in media.items() if row.counts[k] %}{{ ' · ' if not loop.first }}{{ row.counts[k] }} {{ v }}{% endfor %}{% if state=='excluded' %} · 已排除 {{ row.excluded|length }}{% endif %}</small>
+      {% if row.pending %}<small class="face-pending">待複核</small>{% elif row.reviewed %}<small>已複核</small>{% endif %}
     </a></article>
     {% endfor %}
   </section>
-  {% elif term or tab or state %}<p>沒有符合的群組。<a href="{{ link('faces') }}">清除篩選</a></p>
+  {% elif others %}<p>沒有符合的群組。<a href="{{ link('faces',minimum=1) }}">查看全部群組</a></p>
   {% else %}<p>目前沒有可顯示的人臉。可開啟自動更新建立索引，或查看「有排除紀錄」復原人臉。</p>{% endif %}
   {% endif %}
 {% else %}
-  <a href="{{ link('faces') }}">← 人臉探索</a>
+  <a href="{{ link('faces',page=origin,**filters) }}">← 人臉探索</a>
   <div class="directory-profile">
     {% if group.cover %}{{ portrait(group.cover) }}{% endif %}
     <div><h1>{{ group.name }}</h1><small>{{ total }} 件作品 · {{ group.faces|length }} 張人臉</small></div>
     {% if group.person %}<a href="{{ link('collection_entry',collection_key=group.target) }}">人物目錄 · {{ group.person }}</a>{% endif %}
   </div>
   <nav class="directory-bar" aria-label="群組內容">
-    {% for k,v in [('','全部'),('video','影片'),('image','圖片'),('album','圖集'),('manage','管理人臉'),('excluded','已排除')] %}
-      <a href="{{ link('faces',key=group.id,tab=k or none) }}" {% if tab==k %}aria-current="page"{% endif %}>{{ v }}{% if k in media %} {{ group.counts[k] }}{% elif k=='excluded' %} {{ group.excluded|length }}{% endif %}</a>
+    {% for k,v in [('','全部'),('video','影片'),('image','圖片'),('album','圖集'),('review','人工複核'),('manage','管理人臉'),('excluded','已排除')] %}
+      <a href="{{ link('faces',key=group.id,tab=k or none,origin=origin,**filters) }}" {% if tab==k %}aria-current="page"{% endif %}>{{ v }}{% if k in media %} {{ group.counts[k] }}{% elif k=='excluded' %} {{ group.excluded|length }}{% elif k=='review' and group.pending %} · 待複核{% endif %}</a>
     {% endfor %}
   </nav>
   {% if tab=='manage' %}
@@ -84,12 +90,29 @@
       </form>
     </details>
   {% endif %}
-  {% if tab in ('manage','excluded') %}
+  {% if tab=='review' and group.faces %}
+    <section class="face-audit" aria-label="群組複核">
+      <div>
+        <strong>{{ '已複核' if group.reviewed else ('待複核' if group.pending else '尚未複核') }}</strong>
+        {% if group.changed %} · 成員已變動，請重新核對。{% endif %}
+        {% if group.pairs and group.low is not none %}
+          <p>扣除品質最高的參考臉後，{{ group.pairs }} 對人臉中有 {{ group.low }} 對相似度低於 0.50（{{ '%.1f'|format(100*group.low/group.pairs) }}%）。超過 20% 時列入待複核。</p>
+          <small>差異較多的人臉排在前面。請查看原圖或影片片段，勾選誤分的人臉後拆分或排除。</small>
+        {% else %}<p>可查看原圖或影片片段，逐張確認。至少需要三張人臉才能自動比對群內差異。</p>{% endif %}
+      </div>
+      <form method="post" class="directory-bar">{{ token() }}
+        <input type="hidden" name="signature" value="{{ group.signature }}">
+        {% if not group.reviewed %}<button class="action-button primary" name="action" value="reviewed">標記整群已複核</button>{% endif %}
+        {% if not group.pending %}<button class="action-button" name="action" value="pending">{{ '重新複核' if group.reviewed else '加入待複核' }}</button>{% endif %}
+      </form>
+    </section>
+  {% endif %}
+  {% if tab in ('manage','excluded','review') %}
     {% if cards %}
     <form method="post">{{ token() }}
       <div class="directory-bar review-actions">
-        {% if tab=='manage' %}
-          <button class="action-button" name="action" value="cover">設為封面</button>
+        {% if tab!='excluded' %}
+          {% if tab=='manage' %}<button class="action-button" name="action" value="cover">設為封面</button>{% endif %}
           <button class="action-button" name="action" value="split">拆成新群組</button>
           <button class="action-button" name="action" value="exclude">排除所選</button>
         {% else %}<button class="action-button" name="action" value="restore">復原所選</button>{% endif %}
@@ -98,6 +121,9 @@
       {% for face in cards %}
         <article>
           <label>{{ portrait(face.id) }}<span><input type="checkbox" name="face" value="{{ face.id }}"> {{ '目前封面' if face.id==group.cover else '人臉 ' ~ ((page-1)*48+loop.index) }}</span></label>
+          {% if tab=='review' and group.pairs and group.low is not none %}
+            <small>{{ '參考臉' if face.low is none else '低相似度配對 ' ~ face.low ~ ' / ' ~ (group.faces|length - 2) }}</small>
+          {% endif %}
           <a target="_blank" rel="noopener" href="{{ face.url|ui_href }}">{{ face.source }} ↗</a>
         </article>
       {% endfor %}
@@ -118,7 +144,7 @@
   {% else %}<p>此分頁目前沒有作品。</p>{% endif %}
 {% endif %}
 {% if pages>1 %}<nav class="directory-bar" aria-label="人臉分頁">
-  {% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('faces',key=group.id if group else none,page=n,q=term,order=order,state=state,tab=tab) }}">{{ label }}</a>{% endif %}{% endfor %}
+  {% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('faces',key=group.id if group else none,page=n,tab=tab if group else none,origin=origin if group else none,**filters) }}">{{ label }}</a>{% endif %}{% endfor %}
   <span>{{ page }} / {{ pages }}</span>
 </nav>{% endif %}
 </main>

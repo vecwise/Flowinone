@@ -963,7 +963,7 @@ def test_sync_indexes_new_face_pages_and_opens_reader(albums, monkeypatch, tmp_p
 
     update()
     assert 'page-90' in scans
-    root = BeautifulSoup(client.get('/faces/?mode=general&source=eagle').data,'html.parser')
+    root = BeautifulSoup(client.get('/faces/?mode=general&source=eagle&minimum=1').data,'html.parser')
     url = root.select_one('.face-people a')['href']
     page = BeautifulSoup(client.get(url).data,'html.parser')
     link = page.select_one('.review-grid a')['href']

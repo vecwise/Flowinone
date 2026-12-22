@@ -433,6 +433,9 @@ def test_face_library_desktop(review_library,width,tmp_path):
             page.get_by_text('拆成新群組',exact=True).click()
             expect(page.locator('.face-choices input')).to_have_count(1)
             page.get_by_text('← 人臉探索').click()
+            expect(page.locator('.face-people article')).to_have_count(1)
+            page.get_by_label('作品數',exact=True).select_option('1')
+            page.locator('.face-filters button').click()
             expect(page.locator('.face-people article')).to_have_count(2)
             page.get_by_text('Taylor',exact=True).click()
             page.get_by_text('管理人臉',exact=True).click()
@@ -464,7 +467,7 @@ def test_face_library_all_batches_and_excluded_only(review_library):
     assert len({r.cluster for r in rows if r.id in ('extra-0','extra-490')})==1
     client = app.test_client()
     url = '/faces/'+SCOPE
-    html = BeautifulSoup(client.get(url+'&page=2&tab=video').data,'html.parser')
+    html = BeautifulSoup(client.get(url+'&minimum=1&page=2&tab=video').data,'html.parser')
     assert len(html.select('.face-people article'))==2
     token = html.select_one('[name=csrf_token]')['value']
     key = next(r.cluster for r in rows if r.id=='face-1')
@@ -476,3 +479,121 @@ def test_face_library_all_batches_and_excluded_only(review_library):
     assert key in html.select_one('.face-people a')['href']
     assert client.post(detail,data=dict(action='restore',face='face-1',csrf_token=token)).status_code==303
     assert '圖片 1' in client.get(detail).get_data(as_text=True)
+
+
+def seed_disagreement(db, ids):
+    import numpy as np
+    seed_faces(db, ids)
+    # Both match the quality anchor at .8, but match each other at .28.
+    with db.write_transaction() as conn:
+        for face, delta in [('face-1', .6), ('face-2', -.6)]:
+            vector = np.zeros(512, dtype='<f4')
+            vector[:2] = .8, delta
+            conn.exec_driver_sql('UPDATE face_observations SET embedding=? WHERE id=?',
+                                 (vector.tobytes(), face))
+
+
+def test_face_review_stale_and_filtered(review_library):
+    app, db, ids, _ = review_library
+    seed_disagreement(db, ids)
+    client = app.test_client()
+    base = '/faces/'+SCOPE
+
+    def links(query):
+        return BeautifulSoup(client.get(base+query).data,'html.parser').select('.face-people a')
+
+    assert not links('&minimum=5')
+    assert not links('&media=albums')
+    card, = links('&media=mixed&review=pending')
+    url = card['href']
+    html = BeautifulSoup(client.get(url).data, 'html.parser')
+    assert '3 對人臉中有 1 對' in html.get_text()
+    payload = {i['name']:i['value'] for i in html.select('.face-audit input')}
+    assert client.post(url.replace('source=eagle','source=local'),data=dict(payload,action='reviewed')).status_code==404
+    assert client.post(url,data=dict(payload,action='reviewed')).status_code==303
+    assert not links('&review=pending')
+    assert links('&review=reviewed&state=unknown')
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("""INSERT INTO face_observations SELECT 'additional',item_id,embedding,
+            quality,single_subject,48,bbox,jpeg FROM face_observations WHERE id='face-3'""")
+    assert links('&review=pending')
+    assert client.post(url,data=dict(payload,action='reviewed')).status_code==409
+    assert not links('&review=reviewed')
+    with db.write_transaction() as conn:
+        for item in (ids['album'], ids['eagle-general-album']):
+            conn.exec_driver_sql("INSERT INTO catalog_album_members VALUES (?,?)",(item,ids['eagle-general-image']))
+        CatalogService.mark_browse_data_changed(db,connection=conn)
+    assert links('&media=albums')
+    assert links('&media=mixed')
+    CatalogService(db).record_event(ids['album'],'hide')
+    assert not links('&media=albums')
+
+
+def test_retry_only_videos_without_faces(review_library, tmp_path, monkeypatch):
+    from src.flowinone.catalog import album_face_model, face_index, video_face_scan
+    from types import SimpleNamespace
+
+    app, db, ids, _ = review_library
+    seed_faces(db, ids)
+    target = ids['video']
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql('DELETE FROM face_observations WHERE item_id=?', (target,))
+    seen = []
+    monkeypatch.setattr(face_index, 'inputs', lambda *_: set(ids.values()))
+    monkeypatch.setattr(video_face_scan,'indexed_root',lambda *_:('a'*64,tmp_path))
+    monkeypatch.setattr(album_face_model,'BuffaloFaceModels',lambda *a,**kw: SimpleNamespace())
+    monkeypatch.setattr(face_index,'timed_frames',lambda root,row,ffmpeg,samples: seen.append((row.id,samples)))
+    monkeypatch.setattr(face_index,'observe',lambda *_: [])
+    args = db,'general',tmp_path,1,'ffmpeg',lambda *_:None
+    assert face_index.refresh(*args,frames=24,retry_missing_videos=True)['checked']==1
+    assert seen==[(target,24)]
+    assert face_index.refresh(*args,frames=24,retry_missing_videos=True)['checked']==0
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT COUNT(*) FROM face_observations').scalar()==3
+        assert conn.exec_driver_sql('SELECT samples FROM face_scan_inputs WHERE item_id=?',(target,)).scalar()==24
+
+
+@pytest.mark.parametrize('width',[1280,1440])
+def test_face_review_desktop(review_library,width,tmp_path):
+    from playwright.sync_api import sync_playwright, expect
+    app, db, ids, _ = review_library
+    seed_disagreement(db, ids)
+    server = make_server('127.0.0.1',0,app,threaded=True)
+    thread = Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport=dict(width=width,height=900))
+            page.set_default_timeout(8000)
+            page.goto(f'http://127.0.0.1:{server.server_port}/faces/{SCOPE}')
+            expect(page.locator('[name=minimum]')).to_have_value('2')
+            page.get_by_text('待複核 1',exact=True).click()
+            page.locator('[name=media]').select_option('mixed')
+            page.get_by_role('searchbox', name='搜尋人物').press('Enter')
+            expect(page.locator('.face-people article')).to_have_count(1)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            page.screenshot(path=tmp_path/f'filters-{width}.png')
+            page.locator('.face-people a').click()
+            expect(page.locator('.face-audit')).to_contain_text('33.3%')
+            expect(page.locator('.face-choices input').first).to_have_value('face-1')
+            page.screenshot(path=tmp_path/f'review-{width}.png')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            page.get_by_text('標記整群已複核',exact=True).click()
+            expect(page.locator('.face-audit strong')).to_have_text('已複核')
+            page.get_by_text('← 人臉探索').click()
+            expect(page.locator('[name=media]')).to_have_value('mixed')
+            expect(page.locator('.face-people article')).to_have_count(0)
+            page.locator('[name=review]').select_option('reviewed')
+            page.locator('.face-filters button').click()
+            page.locator('.face-people a').click()
+            page.get_by_text('重新複核',exact=True).click()
+            expect(page.locator('.face-audit strong')).to_have_text('待複核')
+            page.locator('[value=face-1]').check()
+            page.get_by_text('排除所選',exact=True).click()
+            expect(page.locator('.face-choices input')).to_have_count(3)
+            expect(page.get_by_text('已排除 1',exact=True)).to_be_visible()
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
