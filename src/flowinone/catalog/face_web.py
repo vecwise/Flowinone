@@ -266,3 +266,65 @@ def faces(key=None):
         filters=filters,origin=origin,pending=sum(bool(g.get('pending')) for g in candidates),
         order=order,people=people,others=data.values(),available=available,auto=auto,status=status,
         missing_numpy=missing_numpy)
+
+
+@bp.route('/directory/<key>/identities/', methods=['GET','POST'])
+def identities(key):
+    from collections import Counter
+    from .browse import CatalogService
+    from .directory_web import _row
+    from .face_identity import candidates
+    from .face_matching import set_reference
+
+    db, mode = _database(), current_mode()
+    revision = CatalogService(db).catalog_revision()
+    row = _row(key, refresh=request.method=='POST')
+    if row['kind'] != 'people' or 'eagle' not in _sources():
+        abort(404)
+    visible, edges = browse_scope(db, mode, ('eagle',))
+    with db.engine.connect() as conn:
+        people = _people(conn, mode, visible)
+        faces = [r for r in observations(conn,mode,visible) if r.cluster and not r.excluded]
+        data = groups(faces,visible,edges,people)
+        clues(conn,mode,visible,data.values(),people)
+        choices = candidates(conn,mode,data.values(),key)
+    statuses = dict(pending='待確認',linked='已關聯',later='稍後確認',rejected='已排除')
+    status = request.args.get('status','pending')
+    if status not in statuses:
+        abort(400)
+    if request.method == 'POST':
+        choice = next((r for r in choices if r['id']==request.form.get('cluster')
+                       and r['signature']==request.form.get('signature') and r['status']==status), None)
+        if not choice:
+            abort(409)
+        action = request.form.get('action')
+        if action == 'confirm':
+            face = request.form.get('face')
+            if face not in choice['samples']:
+                abort(400)
+            try:
+                set_reference(db,row,face,False,True,revision,cluster=choice['id'])
+            except ValueError as exc:
+                abort(409, description=str(exc))
+            status = 'linked'
+        elif action in ('rejected','later','pending') and status != 'linked':
+            with user_state_transaction(db) as conn:
+                conn.exec_driver_sql('BEGIN IMMEDIATE')
+                if CatalogService(db).catalog_revision()!=revision:
+                    abort(409)
+                args = (mode,choice['id'],key)
+                if action=='pending':
+                    conn.exec_driver_sql('DELETE FROM face_identity_decisions WHERE mode=? AND cluster=? AND target=?',args)
+                else:
+                    conn.exec_driver_sql('INSERT OR REPLACE INTO face_identity_decisions VALUES(?,?,?,?,?,?)',
+                                         (*args,choice['signature'],action,utc_now_text()))
+        else:
+            abort(400)
+        return redirect(_url('identities',key=key,status=status),303)
+    cards,page,pages = _page([r for r in choices if r['status']==status])
+    ids = {i for r in cards for i in r['samples'] or [r['cover']]}
+    with db.engine.connect() as conn:
+        pictures = face_images(conn,ids,visible)
+    return render_template('identities.html',title='確認人物 · '+row['label'],row=row,link=_url,
+        status=status,statuses=statuses,counts=Counter(r['status'] for r in choices),cards=cards,
+        pictures=pictures,page=page,pages=pages)

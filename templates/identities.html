@@ -1,0 +1,28 @@
+{% extends 'base_template.html' %}
+{% block surface_style %}<link rel="stylesheet" href="{{ url_for('static',filename='css/directory.css') }}">{% endblock %}
+{% block page_content %}
+<main id="main-content" class="container directory">
+  <nav class="directory-bar"><a href="{{ link('collection_entry',collection_key=row.key) }}">← 人物集合</a>
+    <a href="{{ link('person_suggestions',key=row.key) }}">推薦作品</a>
+    <a href="{{ link('directory_edit',key=row.key) }}#references">管理參考臉</a></nav>
+  <h1>{{ row.label }} · 確認人臉</h1>
+  <p>每本相簿、每部影片各計一次。請先核對來源，再選一張已署名作品的臉。確認後會更新人物與群組封面及參考臉，其他作品仍需逐件確認。</p>
+  <nav class="directory-bar">{% for k,label in statuses.items() %}<a href="{{ link('identities',key=row.key,status=k) }}" {% if status==k %}aria-current="page"{% endif %}>{{ label }} {{ counts[k] }}</a>{% endfor %}</nav>
+  {% for card in cards %}
+  <form method="post" class="directory-bar" data-identity>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="cluster" value="{{ card.id }}">
+    <input type="hidden" name="signature" value="{{ card.signature }}">
+    {% for id in card.samples %}<label><input type="radio" name="face" value="{{ id }}" aria-label="人臉 {{ loop.index }}" {% if loop.first %}checked{% endif %}><img width="84" height="84" alt="" src="{{ pictures[id] }}"></label>
+    {% else %}<img width="84" height="84" alt="" src="{{ pictures[card.cover] }}">{% endfor %}
+    <a href="{{ link('faces',key=card.id) }}">查看來源 · 署名 {{ card.signed }} / {{ card.count }} 件 · 同名標籤 {{ card.tags }} 件 · 其他署名線索 {{ card.other }}</a>
+    {% if card.samples %}<button name="action" value="confirm" class="action-button primary">確認為本人並設為封面及參考臉</button>{% endif %}
+    {% if status=='pending' %}
+      <button class="action-button" name="action" value="rejected">不是本人</button>
+      <button class="action-button" name="action" value="later">稍後確認</button>
+    {% elif status!='linked' %}<button class="action-button" name="action" value="pending">恢復待確認</button>{% endif %}
+  </form>
+  {% else %}<p>此分類沒有候選。可從已署名作品手動選擇參考臉，或補掃缺少人臉的影片。</p>{% endfor %}
+  <nav class="directory-bar">{% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('identities',key=row.key,status=status,page=n) }}">{{ label }}</a>{% endif %}{% endfor %}</nav>
+</main>
+{% endblock %}

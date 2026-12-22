@@ -124,7 +124,7 @@ def reference_options(conn, row, page):
     return [dict(id=r.id,image=images[r.id],pinned=r.pinned) for r in choices[:24] if r.id in images], len(choices)>24
 
 
-def set_reference(db, row, face, remove, cover, revision):
+def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
     now = utc_now_text()
     with user_state_transaction(db) as conn:
         conn.exec_driver_sql('BEGIN IMMEDIATE')
@@ -138,6 +138,17 @@ def set_reference(db, row, face, remove, cover, revision):
             conn.exec_driver_sql('DELETE FROM person_face_references WHERE target=? AND face_id=?',
                                  (row['key'],face))
             return
+        if cluster:
+            mode, key = row['mode'], row['key']
+            changed = conn.exec_driver_sql("""UPDATE face_clusters SET target=?,cover=?
+                WHERE mode=? AND id=? AND target IN ('',?) AND EXISTS
+                (SELECT 1 FROM face_members WHERE mode=? AND cluster=? AND face=? AND NOT excluded)""",
+                (key,face,mode,cluster,key,mode,cluster,face))
+            if changed.rowcount != 1:
+                raise ValueError('群組已變更，請重新整理。')
+            conn.exec_driver_sql('UPDATE face_members SET pinned=1 WHERE mode=? AND cluster=?',(mode,cluster))
+            conn.exec_driver_sql('DELETE FROM face_identity_decisions WHERE mode=? AND cluster=? AND target=?',
+                                 (mode,cluster,key))
         person = ensure_person(conn,row,now)
         conn.exec_driver_sql('INSERT OR IGNORE INTO person_face_references VALUES(?,?,?,?)',
                              (row['key'],person,face,now))

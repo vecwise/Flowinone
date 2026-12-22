@@ -14,7 +14,8 @@
       {% for s in browse_explicit_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
       <input type="search" name="q" placeholder="搜尋{{ kinds[kind] }}" aria-label="搜尋{{ kinds[kind] }}" value="{{ term }}">
       {% if kind != "favorites" %}<label><input type="checkbox" name="favorite" value="1" {% if request.args.get('favorite') %}checked{% endif %}> 只看收藏</label>{% endif %}
-      <select name="order" aria-label="排序">{% for key,name in [('count','作品最多'),('recent','最近加入作品'),('name','名稱 A–Z')] %}<option value="{{ key }}" {% if key==order %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+      {% if kind=='people' %}<label><input type="checkbox" name="missing" value="1" {% if request.args.get('missing') %}checked{% endif %}> 缺少參考臉</label>{% endif %}
+      <select name="order"  aria-label="排序">{% for key,name in [('count','作品最多'),('recent','最近加入作品'),('name','名稱 A–Z')] %}<option value="{{ key }}" {% if key==order %}selected{% endif %}>{{ name }}</option>{% endfor %}</select>
       <button class="action-button">搜尋</button>
     </form>
   </div>
@@ -28,12 +29,13 @@
         {{ ui.cover(row) }}<strong>{{ row.label }}</strong><small>{{ row.count }} 作品</small>
         {% if row.pending %}<small>＋{{ row.pending }} 待確認</small>{% endif %}
       </a>
+      {% if row.suggestions is defined %}<a href="{{ link('identities',key=row.key) }}">確認人臉</a>{% endif %}
       {{ ui.favorite(row) }}
     </article>
     {% else %}<p>目前範圍沒有符合的{{ kinds[kind] }}。</p>{% endfor %}
   </section>
   {% if pages>1 %}<nav class="directory-bar" aria-label="目錄分頁">
-    {% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('directory_page',kind=kind,page=n,q=term,order=order,favorite=request.args.get('favorite')) }}">{{ label }}</a>{% endif %}{% endfor %}
+    {% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('directory_page',kind=kind,page=n,q=term,order=order,favorite=request.args.get('favorite'),missing=request.args.get('missing')) }}">{{ label }}</a>{% endif %}{% endfor %}
     <span>{{ page }} / {{ pages }}</span>
   </nav>{% endif %}
 </main>

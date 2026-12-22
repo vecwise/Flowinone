@@ -622,3 +622,48 @@ def test_credit_and_tag_clues_are_separate(review_library):
         assert conn.exec_driver_sql("SELECT COUNT(*) FROM people").scalar() == 1
         assert conn.exec_driver_sql("SELECT COUNT(*) FROM item_people").scalar() == 0
     assert key in directory(db,'people','general',('eagle',))
+
+
+@pytest.mark.parametrize('width',[1280,1440])
+def test_identity_confirmation_desktop(review_library, width):
+    from playwright.sync_api import sync_playwright, expect
+    app, db, ids, key = review_library
+    seed_faces(db, ids)
+    ClassificationService(db).update(ids['eagle-general-image'], {'people':['Taylor']})
+    client = app.test_client()
+    client.get('/faces/'+SCOPE)
+    url = '/directory/'+key+'/identities/'+SCOPE
+    card = BeautifulSoup(client.get(url).data, 'html.parser').select_one('[data-identity]')
+    values = {i['name']:i['value'] for i in card.select('input[type=hidden]')}
+    assert client.post(url,data=dict(values,action='confirm',face='face-2')).status_code==400
+    assert client.post(url,data=dict(values,action='later')).status_code==303
+    assert client.post(url,data=dict(values,action='confirm',face='face-0')).status_code==409
+    assert client.post(url+'&status=later',data=dict(values,action='pending')).status_code==303
+    server = make_server('127.0.0.1',0,app,threaded=True)
+    thread = Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport=dict(width=width,height=900))
+            page.goto(f'http://127.0.0.1:{server.server_port}'+url)
+            expect(page.locator('[data-identity]')).to_contain_text('署名 2 / 3 件')
+            expect(page.locator('[data-identity] img')).to_have_count(2)
+            page.get_by_text('不是本人', exact=True).click()
+            page.get_by_text('已排除 1').click()
+            page.get_by_text('恢復待確認').click()
+            page.get_by_text('待確認 1').click()
+            page.get_by_label('人臉 2').check()
+            page.get_by_text('確認為本人並設為封面及參考臉').click()
+            expect(page.get_by_text('已關聯 1')).to_have_attribute('aria-current','page')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT target,cover FROM face_clusters').one()==(key,'face-1')
+        assert conn.exec_driver_sql('SELECT face_id FROM person_face_references').scalar()=='face-1'
+        assert conn.exec_driver_sql("SELECT COUNT(*) FROM catalog_artifacts WHERE artifact_type='person_pick'").scalar()==1
+        assert not conn.exec_driver_sql('SELECT 1 FROM item_people').first()
+    assert directory(db,'people','general',('eagle',))[key]['reference_source']=='pinned'

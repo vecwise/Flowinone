@@ -34,3 +34,33 @@ def clues(conn, mode, visible, groups, people):
                  samples=list(signed[k].values()))
             for k in signed.keys() | tagged.keys() if k in people
         ], key=lambda h: (-h['signed'], -h['tags'], h['name'], h['key']))
+
+
+def candidates(conn, mode, groups, key):
+    """Count distinct works, even for repeated frames or multiple album pages."""
+    from hashlib import sha256
+    from .face_review import membership
+
+    decisions = {cluster:(signature,decision) for cluster,signature,decision in
+                 conn.exec_driver_sql("""SELECT cluster,signature,decision FROM face_identity_decisions
+                    WHERE mode=? AND target=?""", (mode,key))}
+    results = []
+    for group in groups:
+        if group['target'] and group['target'] != key:
+            continue
+        linked = group['target'] == key
+        clue = next((h for h in group['clues'] if h['key']==key), None)
+        if not linked and not clue:
+            continue
+        samples = clue['samples'] if clue else []
+        signed = len(samples)
+        other = {f.item_id for h in group['clues'] if h['key'] != key for f in h['samples']}
+        fingerprint = (membership(group), key, group['target'], [r.id for r in samples])
+        signature = sha256(repr(fingerprint).encode()).hexdigest()
+        old, decision = decisions.get(group['id'], (None,None))
+        results.append(dict(id=group['id'], linked=linked, signed=signed, other=len(other),
+                            count=group['count'], tags=clue['tags'] if clue else 0,
+                            signature=signature, status='linked' if linked else
+                            decision if old == signature else 'pending',
+                            samples=[r.id for r in samples[:3]], cover=group['cover']))
+    return sorted(results,key=lambda r:(-r['signed'], r['other'], -r['tags'], r['id']))

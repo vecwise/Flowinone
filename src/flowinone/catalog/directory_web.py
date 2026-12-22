@@ -109,6 +109,8 @@ def directory_page(kind):
     rows = [r for r in _cards(db, mode, sources, kind, favorites)
             if any(term.casefold() in label.casefold() for label in (r['label'], *r.get('aliases', [])))
             and (not request.args.get('favorite') or r['key'] in favorites)]
+    if kind == 'people' and request.args.get('missing'):
+        rows = [r for r in rows if not r.get('reference_source')]
     rows.sort(key=lambda r: (r['label'].casefold(), r['key']))
     if order in ('count', 'recent'):
         rows.sort(key=lambda r: r[order], reverse=True)
