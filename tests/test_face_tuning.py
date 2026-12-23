@@ -84,3 +84,34 @@ def test_masked_scores_ignore_names_and_shared_photos():
     assert evidence==al.evidence(d,ac.cores(d))
     d.albums['b'].add('1')
     assert ('a','b') not in al.evidence(d,cores)
+
+
+from src.flowinone.catalog import album_policy as policy
+
+
+def test_unsigned_bridge_and_different_credits_stay_provisional():
+    d = angles(sample(), [0,.3]*4)
+    del d.credits['d']
+    groups,edges = policy.prepare(d,set())
+    result,review = policy.project(d,groups,edges)
+    assert result['1']==result['4']!=result['5']
+    assert ('a','c') in review
+    assert result['7']==result['8']
+    d.old = result
+    assert policy.project(d,*policy.prepare(d,set()))[0]==result
+
+
+def test_fixed_members_shared_pages_and_mixed_credits_are_untouched():
+    d = angles(sample(), [0,.3]*4)
+    d.old['1']='locked'
+    d.credits['b'].add('c')
+    d.credits['5']={'other'}
+    d.albums['a'].add('8')
+    assert not policy.prepare(d,{'locked'})[0]
+
+
+def test_matching_names_still_require_two_visual_links():
+    d = angles(sample(), [0,.3,3.,3.3,0,.3,0,.3])
+    groups,edges = policy.prepare(d,set())
+    result,_ = policy.project(d,groups,edges)
+    assert result['1']!=result['3']

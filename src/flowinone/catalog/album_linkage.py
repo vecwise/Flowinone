@@ -31,7 +31,7 @@ def evidence(d,cores,limit=5,floor=.35):
     return edges
 
 
-def partition(cores,edges,threshold=.6,support=2,*,boundary=None):
+def partition(cores,edges,threshold=.6,support=2,*,boundary=None,priority=None):
     if support not in (2,3):
         raise ValueError('support must be 2 or 3')
     groups = {a:{a} for a in cores}
@@ -40,7 +40,7 @@ def partition(cores,edges,threshold=.6,support=2,*,boundary=None):
         cut = threshold if boundary is None else boundary(a,b,threshold)
         if cut is not None and values[0]>=cut and values[support-1]>=cut-.10:
             allowed.add((a,b))
-    for a,b in sorted(allowed,key=lambda pair:(-edges[pair][0],pair)):
+    for a,b in sorted(allowed,key=lambda pair:(0 if priority is None else priority(*pair),-edges[pair][0],pair)):
         left,right = groups[a],groups[b]
         if left is right:
             continue
