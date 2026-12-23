@@ -22,3 +22,27 @@ def test_cache_roundtrip_add_edit_remove_and_invalidation():
     assert cache.summaries(d,cached)[2]=={'a','b','c'}
     d.albums['d'].add('1')
     assert '1' not in cache.eligible(d,set()).albums['a']
+
+
+from src.flowinone.catalog import album_incremental as inc, album_linkage as linkage
+
+
+def test_delta_matches_full_edges_without_moving_old_members():
+    d = fixture()
+    d.old.update({f:None for f in '345678'})
+    groups,_,_ = cache.summaries(d,{})
+    edges = linkage.evidence(d,groups,8,changed={'b','c','d'})
+    assert edges==linkage.evidence(d,groups,8)
+    result,review = inc.assign(d,groups,edges)
+    assert set(result)==set('345678') and result['3']=='base'
+    assert result['5']!=result['7']!='base' and 'c' in review
+    assert set(linkage.evidence(d,groups,8,changed={'d'}))=={('a','d'),('b','d'),('c','d')}
+
+
+def test_no_bridge_between_competing_anchors():
+    d = fixture()
+    d.credits.clear()
+    d.old.update({'3':'other','4':'other','5':None,'6':None})
+    groups,_,_=cache.summaries(d,{})
+    result,review=inc.assign(d,groups,linkage.evidence(d,groups))
+    assert result['5'] not in ('base','other') and review==['c']

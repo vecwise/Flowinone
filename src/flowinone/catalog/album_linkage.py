@@ -2,7 +2,7 @@
 from itertools import combinations, product
 
 
-def evidence(d,cores,limit=5,floor=.35):
+def evidence(d,cores,limit=5,floor=.35,*,changed=None):
     """Return (center cosine, bottleneck cosine of 2/3 independent matches)."""
     import numpy as np
     if not cores:
@@ -11,12 +11,14 @@ def evidence(d,cores,limit=5,floor=.35):
     centers = np.stack([cores[a].center for a in names])
     reps = {a:np.stack([d.vectors[i] for i in cores[a].representatives[:limit]]) for a in names}
     edges = {}
-    for start in range(0,len(names),256):
-        sims = centers[start:start+256] @ centers.T
+    indices = [i for i,a in enumerate(names) if changed is None or a in changed]
+    for start in range(0,len(indices),256):
+        sims = centers[indices[start:start+256]] @ centers.T
         for i,j in zip(*np.where(sims>=floor)):
-            if start+i>=j:
+            a,b = names[indices[start+i]],names[j]
+            if a==b or (a>b and (changed is None or b in changed)):
                 continue
-            a,b = names[start+i],names[j]
+            a,b = sorted((a,b))
             if not d.albums[a].isdisjoint(d.albums[b]):
                 continue
             scores = reps[a] @ reps[b].T

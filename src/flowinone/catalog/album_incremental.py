@@ -1,0 +1,74 @@
+"""Only assign new observations. Old groups may vote but cannot merge or split."""
+from collections import Counter, defaultdict
+from itertools import product
+
+from src.flowinone.identifiers import new_id
+from . import album_policy
+
+
+def anchor(d,group):
+    counts = Counter(d.old[f] for f in group.faces if d.old[f])
+    if not counts:
+        return None
+    key,n = counts.most_common(1)[0]
+    return key if n*2>sum(counts.values()) else None
+
+
+def assign(d,groups,edges,*,blocked=(),confirmed=None):
+    confirmed = confirmed or {}
+    old = defaultdict(list)
+    fresh = {}
+    members,review = {},[]
+    for a,g in groups.items():
+        key = anchor(d,g)
+        if key:
+            old[key].append(a)
+        if all(not d.old[f] for f in g.faces):
+            fresh[a] = g
+        elif any(not d.old[f] for f in g.faces):
+            # Extensions must agree with the existing local consensus.
+            if key and key not in blocked and key not in confirmed:
+                members.update((f,key) for f in g.faces if not d.old[f])
+            else:
+                review.append(a)
+    local = {pair:e for pair,e in edges.items() if all(a in fresh for a in pair)}
+    parts,_ = album_policy.components(d,fresh,local)
+    candidates = defaultdict(set)
+    keys = {a:k for k,albums in old.items() for a in albums}
+    for a,b in edges:
+        if a in keys:
+            candidates[b].add(keys[a])
+        if b in keys:
+            candidates[a].add(keys[b])
+    for part in parts:
+        ranked = []
+        conflict = False
+        for key in sorted(set.union(*(candidates[a] for a in part))):
+            scores = []
+            for a,b in product(part,old[key]):
+                center,two,_ = edges.get(tuple(sorted((a,b))),(-2,-2,-2))
+                x,y = d.credits.get(a,set()),d.credits.get(b,set())
+                cut = album_policy.cutoff(x,y,.60,.05)
+                if key in blocked or cut is None:
+                    conflict |= center>=.60 and two>=.50
+                    break
+                if key in confirmed:
+                    if x and x!={confirmed[key]}:
+                        conflict = True
+                        break
+                    cut = .72
+                if center<cut or two<cut-.10:
+                    break
+                scores.append(center + (.05 if x and x==y else 0))
+            else:
+                ranked.append((min(scores),key))
+        ranked.sort(reverse=True)
+        ambiguous = len(ranked)>1 and ranked[0][0]-ranked[1][0]<.05
+        if ambiguous or (not ranked and conflict):
+            review.extend(part)
+        dest = ranked[0][1] if ranked and not ambiguous else new_id()
+        for a in part:
+            members.update((f,dest) for f in groups[a].faces)
+            # Do not let two incompatible batches enter via the same anchor.
+            old[dest].append(a)
+    return members,review

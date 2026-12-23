@@ -1,6 +1,6 @@
 """Conservative projection of album hypotheses onto shared image face IDs."""
 from collections import Counter
-from dataclasses import replace
+from .album_cache import eligible
 from hashlib import sha256
 
 from . import album_consensus, album_linkage
@@ -24,39 +24,39 @@ def protected(conn, mode):
 
 
 def prepare(d,locked,*,local=.40,limit=8,margin=.05):
-    usage = Counter(p for pages in d.albums.values() for p in pages)
-    albums = {}
-    for a,pages in d.albums.items():
-        names = d.credits.get(a,set())
-        if len(names)>1:
-            continue
-        albums[a] = {p for p in pages if usage[p]==1 and p in d.faces
-                     and d.old[d.faces[p]] not in locked
-                     and d.credits.get(p,set()) <= names}
-    groups = album_consensus.cores(replace(d,albums=albums),threshold=local,limit=limit,margin=margin)
+    groups = album_consensus.cores(eligible(d,locked),threshold=local,limit=limit,margin=margin)
     return groups, album_linkage.evidence(d,groups,limit)
 
 
-def project(d,groups,edges,*,threshold=.60,bonus=.05,support=2):
+def cutoff(left,right,cut,bonus):
+    if left and right:
+        return max(.45,cut-bonus) if left==right else None
+    return cut
+
+
+def components(d,groups,edges,*,threshold=.60,bonus=.05,support=2):
     def name(a):
         return d.credits.get(a,set())
 
     def boundary(a,b,cut):
-        if name(a) and name(b):
-            return max(.45,cut-bonus) if name(a)==name(b) else None
-        return cut
+        return cutoff(name(a),name(b),cut,bonus)
 
     pending = [(a,b) for (a,b),(center,two,three) in edges.items()
                if boundary(a,b,threshold) is None and center>=threshold
                and (two if support==2 else three)>=threshold-.10]
     parts = album_linkage.partition(groups,edges,threshold,support,boundary=boundary,
         priority=lambda a,b: 0 if name(a) and name(b) else 1)
+    return parts,pending
+
+
+def project(d,groups,edges,**options):
+    parts,pending = components(d,groups,edges,**options)
     # Preserve the most-supported old URL where possible. A group cannot be
     # reused by two disconnected components, even via an unsigned album.
     result = d.old.copy()
     claimed = set()
-    components = [sorted(f for a in part for f in groups[a].faces) for part in parts]
-    for faces in sorted(components,key=lambda fs:(-len(fs),fs[0])):
+    batches = [sorted(f for a in part for f in groups[a].faces) for part in parts]
+    for faces in sorted(batches,key=lambda fs:(-len(fs),fs[0])):
         counts = Counter(d.old[f] for f in faces)
         dest = next((key for key,_ in counts.most_common() if key not in claimed),None)
         if dest is None:
