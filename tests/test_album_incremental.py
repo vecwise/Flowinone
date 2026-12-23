@@ -67,3 +67,36 @@ def test_person_rejection_overrides_visual_match():
     groups,_,_=cache.summaries(d,{})
     result,review=inc.assign(d,groups,linkage.evidence(d,groups),rejected={('b','a')})
     assert result['3']!='base' and review==['b']
+
+
+def test_replay_preserves_initial_and_protected_faces():
+    from src.flowinone.catalog import album_replay,album_policy
+    d=fixture()
+    d.old['1']='pinned'
+    baseline=d.old.copy()
+    full,_=album_policy.project(d,*album_policy.prepare(d,{'pinned'}))
+    for seed in range(5):
+        m,stats,added=album_replay.replay(d,{'pinned'},{'pinned'},{},seed=seed)
+        assert m['1']=='pinned' and d.old==baseline
+        assert len(stats)==4 and len(added)==1
+        assert len(album_replay.compare(d,full,m,added)['scores'])==2
+
+
+def test_duplicate_views_never_cross_album_or_lock():
+    d=angles(sample(),[0]*8)
+    d.old.update({'2':None,'3':None,'4':None})
+    members={}
+    inc.duplicates(d,{'a','b'},members,{'base'},{})
+    assert set(members)=={'3','4'} and members['3']==members['4']!='base'
+    inc.duplicates(d,{'a'},members,set(),{})
+    assert members['2']=='base'
+
+
+def test_strong_signed_neighbor_beats_unsigned_lookalike():
+    d=fixture()
+    d.old.update({'3':None,'4':None,'5':'other','6':'other'})
+    d.albums.pop('d')
+    del d.credits['c']
+    groups,_,_=cache.summaries(d,{})
+    result,review=inc.assign(d,groups,{('a','b'):(.78,.70,.6),('b','c'):(.82,.7,.6)})
+    assert result['3']=='base' and not review

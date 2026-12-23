@@ -83,7 +83,8 @@ def grouped(db, mode, visible=None):
     if visible is None or auto:
         visible, edges = browse_scope(db, mode, ('eagle',))
     # While scanning, only the album worker may claim new single-subject pages.
-    reserved = {p for a,p in edges if a in visible and visible[a]['item_type']=='album'} if auto else set()
+    reserved = {p for a,p in edges if a in visible and visible[a]['item_type']=='album'
+                and p in visible and visible[p]['item_type']=='image'} if auto else set()
     # A long first pass must not block catalog writes. Face IDs are immutable.
     # Recheck the projection before publishing so concurrent edits always win.
     for _ in range(3):

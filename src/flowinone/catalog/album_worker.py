@@ -48,6 +48,7 @@ def update(db,mode,library):
             return dict(changed=0,assigned=0)
     links = album_linkage.evidence(d,groups,8,changed=changed)
     members,review = album_incremental.assign(d,groups,links,blocked=blocked,confirmed=confirmed,rejected=rejected)
+    album_incremental.duplicates(local,changed,members,blocked,confirmed)
     if members.keys()-pending or set(members.values()) & blocked:
         raise RuntimeError('既有分群受到保護')
     # Never fall back to single-anchor matching for an ambiguous album.

@@ -31,8 +31,13 @@ def assign(d,groups,edges,*,blocked=(),confirmed=None,rejected=()):
                 members.update((f,key) for f in g.faces if not d.old[f])
             else:
                 review.append(a)
-    local = {pair:e for pair,e in edges.items() if all(a in fresh for a in pair)}
-    parts,_ = album_policy.components(d,fresh,local)
+    # Resolve signed batches before unsigned ones, so a new unsigned neighbor
+    # cannot veto an otherwise unambiguous match to a signed existing group.
+    parts = []
+    for signed in (True,False):
+        eligible = {a:g for a,g in fresh.items() if bool(d.credits.get(a))==signed}
+        local = {pair:e for pair,e in edges.items() if all(a in eligible for a in pair)}
+        parts.extend(album_policy.components(d,eligible,local)[0])
     candidates = defaultdict(set)
     keys = {a:k for k,albums in old.items() for a in albums}
     for a,b in edges:
@@ -40,6 +45,10 @@ def assign(d,groups,edges,*,blocked=(),confirmed=None,rejected=()):
             candidates[b].add(keys[a])
         if b in keys:
             candidates[a].add(keys[b])
+    neighbors = defaultdict(set)
+    for a,b in edges:
+        neighbors[a].add(b)
+        neighbors[b].add(a)
     for part in parts:
         ranked = []
         conflict = False
@@ -64,14 +73,43 @@ def assign(d,groups,edges,*,blocked=(),confirmed=None,rejected=()):
                     break
                 scores.append(center + (.05 if x and x==y else 0))
             else:
-                ranked.append((min(scores),key))
+                preferred = any(d.credits.get(a) and d.credits[a]==d.credits.get(b)
+                                for a,b in product(part,old[key]))
+                # Every link already passed. Rank by three independent album
+                # neighbors per query, not the weakest outlier of a large group.
+                width = len(old[key])
+                strongest = [sorted(scores[i:i+width],reverse=True)[:3]
+                             for i in range(0,len(scores),width)]
+                strength = min(sum(vals)/len(vals) for vals in strongest)
+                ranked.append((preferred,strength,key))
         ranked.sort(reverse=True)
-        ambiguous = len(ranked)>1 and ranked[0][0]-ranked[1][0]<.05
+        ambiguous = len(ranked)>1 and ranked[0][0]==ranked[1][0] and ranked[0][1]-ranked[1][1]<.05
         if ambiguous or (not ranked and conflict):
             review.extend(part)
-        dest = ranked[0][1] if ranked and not ambiguous else new_id()
+        dest = ranked[0][2] if ranked and not ambiguous else new_id()
         for a in part:
             members.update((f,dest) for f in groups[a].faces)
             # Do not let two incompatible batches enter via the same anchor.
             old[dest].append(a)
+            for b in neighbors[a]:
+                candidates[b].add(dest)
     return members,review
+
+
+def duplicates(local,changed,members,blocked,confirmed):
+    """A repeated page can share its local group but cannot vote twice across albums."""
+    for a in sorted(changed & local.albums.keys()):
+        buckets = defaultdict(list)
+        for p in sorted(local.albums[a]):
+            f = local.faces[p]
+            buckets[local.vectors[f].tobytes()].append(f)
+        for faces in buckets.values():
+            if len(faces)<2:
+                continue
+            assigned = {local.old[f] or members.get(f) for f in faces}-{None}
+            if len(assigned)>1 or assigned & (set(blocked)|set(confirmed)):
+                continue
+            key = next(iter(assigned),None) or new_id()
+            for f in faces:
+                if not local.old[f]:
+                    members.setdefault(f,key)

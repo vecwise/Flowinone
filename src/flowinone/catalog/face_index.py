@@ -89,6 +89,24 @@ def observe(model, row, frames, library):
     return result
 
 
+def archive_decisions(conn,item):
+    """Keep an audit copy before a different source revision cascades old IDs."""
+    from .album_rollout import save
+    from src.flowinone.identifiers import new_id
+    fields = {}
+    for name,query in (
+        ('members','SELECT mode,face,cluster,excluded,pinned FROM face_members WHERE face'),
+        ('references','SELECT * FROM person_face_references WHERE face_id'),
+        ('portraits','SELECT * FROM person_face_covers WHERE face_id'),
+        ('covers','SELECT mode,id,cover FROM face_clusters WHERE cover')):
+        fields[name] = [dict(row._mapping) for row in conn.exec_driver_sql(
+            query+' IN (SELECT id FROM face_observations WHERE item_id=?)',(item,))]
+    if any(fields.values()):
+        fields['input'] = dict(conn.exec_driver_sql(
+            'SELECT * FROM face_scan_inputs WHERE item_id=?',(item,)).one()._mapping)
+        save(conn,'retired-face-input:'+new_id(),fields)
+
+
 def publish(db, signature, root, batch):
     from .video_face_scan import indexed_root
     with user_state_transaction(db) as conn:
@@ -99,9 +117,11 @@ def publish(db, signature, root, batch):
         for row, samples, faces in batch:
             # Retain manual references when sampling density changes, but never
             # attach old observations to a new file or a different model.
-            conn.exec_driver_sql("""DELETE FROM face_scan_inputs WHERE item_id=? AND
+            if conn.exec_driver_sql("""SELECT 1 FROM face_scan_inputs WHERE item_id=? AND
                 (library<>? OR source_key<>? OR source_revision<>? OR model_version<>?)""",
-                (row.id, signature, row.source_key, str(row.revision), MODEL))
+                (row.id, signature, row.source_key, str(row.revision), MODEL)).first():
+                archive_decisions(conn,row.id)
+                conn.exec_driver_sql('DELETE FROM face_scan_inputs WHERE item_id=?',(row.id,))
             conn.exec_driver_sql("""INSERT INTO face_scan_inputs VALUES(?,?,?,?,?,?)
                 ON CONFLICT(item_id) DO UPDATE SET library=excluded.library, source_key=excluded.source_key,
                 source_revision=excluded.source_revision,model_version=excluded.model_version,samples=excluded.samples""",

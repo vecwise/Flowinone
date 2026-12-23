@@ -248,6 +248,9 @@ def test_face_index_incremental_and_pinned_frames(review_library, tmp_path, monk
     assert face_index.refresh(*args,force=True)['checked']==0
     with db.engine.connect() as c:
         assert not c.exec_driver_sql('SELECT 1 FROM person_face_references').first()
+        history=c.exec_driver_sql("""SELECT metadata_json FROM runtime_state
+            WHERE component LIKE 'retired-face-input:%'""").scalar_one()
+        assert ident in history and cover in history and key in history
         assert not c.exec_driver_sql('PRAGMA foreign_key_check').all()
 
 

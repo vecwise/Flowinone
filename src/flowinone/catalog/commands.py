@@ -40,6 +40,16 @@ def register_catalog_commands(app: Flask) -> None:
             count = refresh(conn,mode)
         click.echo(f'registered={count}')
 
+    @app.cli.command('catalog-replay-albums')
+    @click.option('--mode',required=True,type=click.Choice(['general','nsfw','music']))
+    @click.option('--seed',type=int,default=101)
+    @click.option('--runs',type=click.IntRange(1,25),default=5)
+    def replay_albums(mode,seed,runs):
+        """Read-only comparison of full and staged album grouping."""
+        import json
+        from .album_replay import report
+        click.echo(json.dumps(report(_database(),mode,seed,runs)))
+
     @app.cli.command('catalog-tune-albums')
     @click.option('--mode', required=True, type=click.Choice(['general','nsfw','music']))
     @click.option('--apply', is_flag=True)
@@ -90,6 +100,12 @@ def register_catalog_commands(app: Flask) -> None:
             with FileLock(str(db.path) + '.faces.lock', timeout=0):
                 stats = refresh(db, mode, model_dir, workers, ffmpeg, progress,
                                 photos=photos, frames=frames, force=force, retry_missing_videos=retry_missing_videos)
+                from .face_jobs import enabled
+                from .album_worker import update
+                with db.engine.connect() as conn:
+                    library = enabled(conn).get(mode)
+                if library and not stats['errors']:
+                    stats['albums'] = update(db,mode,library)
         except Timeout as exc:
             raise click.ClickException('已有另一個人臉索引作業。') from exc
         except (ImportError, ValueError, RuntimeError, OSError) as exc:
