@@ -63,3 +63,24 @@ def test_equal_costars_are_not_forced_together():
     d=angles(sample(),[0,.2,.4,.6,2.6,2.8,3.,3.2])
     d.albums={'all':set(d.faces)}
     assert ac.core(d,'all') is None
+
+
+from src.flowinone.catalog import album_linkage as al
+
+
+def test_linkage_rejects_bridges_and_one_matching_view():
+    groups = dict.fromkeys('abc')
+    edges = {('a','b'):(.9,.7,.6),('b','c'):(.87,.8,.7),('a','c'):(.8,.2,.1)}
+    assert al.partition(groups,edges)==[['a','b'],['c']]
+    assert al.partition(groups,edges,threshold=.75,support=3)==[['a'],['b','c']]
+
+
+def test_masked_scores_ignore_names_and_shared_photos():
+    d=angles(sample(),[0,.2,.05,.25,2.,2.2,2.05,2.25])
+    cores=ac.cores(d)
+    evidence=al.evidence(d,cores)
+    assert al.masked_retrieval(d,cores,evidence)==dict(same=1,hits=1,different=5,cross=1)
+    d.credits.clear()
+    assert evidence==al.evidence(d,ac.cores(d))
+    d.albums['b'].add('1')
+    assert ('a','b') not in al.evidence(d,cores)
