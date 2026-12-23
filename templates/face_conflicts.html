@@ -8,6 +8,21 @@
 <nav class="directory-bar" aria-label="衝突分類">{% for k,title in tabs.items() %}
 <a href="{{ link('face_conflicts',tab=k) }}" {% if k==tab %}aria-current="page"{% endif %}>{{ title }} {{ sections[k]|length }}</a>
 {% endfor %}</nav>
+{% if tab in ('similar','fragmented') %}
+{% if tab=='fragmented' %}
+<p>兩本相簿署名相同，主群不同。點臉檢查來源，確認主角一致後再到群組管理合併。</p>
+{% else %}
+<p>兩本相簿的代表臉相似，署名不同。點臉查看原圖，再核對別名、共同出演或署名。這些配對尚未認定為同一人。</p>
+{% endif %}
+{% for pair in similar %}
+<article class="identity-conflict"><div class="directory-bar">
+{% for key,f,name in pair %}
+<a href="{{ links[f] }}"><img width="90" height="90" src="{{ images[f] }}" alt="查看來源 {{ loop.index }}"></a>
+<a href="{{ link('faces',key=key) }}">{{ name }} · 查看群組</a>
+{% endfor %}
+</div></article>
+{% else %}<p>沒有相似配對。</p>{% endfor %}
+{% else %}
 {% for card in cards %}
 <article class="identity-conflict">
   {% if card.audit %}<p>跨署名主群 · {{ card.audit.names }} 個姓名 · {{ card.audit.albums }} 本相簿 · {{ card.audit.pairs }} 對。請先核對別名及共同出演者。</p>{% endif %}
@@ -45,6 +60,7 @@
   {% endif %}
 </article>
 {% else %}<p>此分類沒有需要核對的群組。</p>{% endfor %}
+{% endif %}
 <nav class="directory-bar">{% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('face_conflicts',tab=tab,page=n) }}">{{ label }}</a>{% endif %}{% endfor %}</nav>
 </main>
 {% endblock %}

@@ -115,3 +115,5 @@ def test_matching_names_still_require_two_visual_links():
     groups,edges = policy.prepare(d,set())
     result,_ = policy.project(d,groups,edges)
     assert result['1']!=result['3']
+    d.old = result
+    assert len(t.fragmented(d))==1

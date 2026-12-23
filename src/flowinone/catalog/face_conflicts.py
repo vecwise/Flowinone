@@ -128,6 +128,8 @@ def face_conflicts():
         from .face_tuning import read_sample, audit
         sample = read_sample(conn,mode,visible,edges,vectors=False)
         mixed = audit(sample,sample.old)
+        from .album_rollout import head
+        pairs = head(conn,mode).get('pairs',[])
         for row in rows:
             row['audit'] = mixed.get(row['group']['id'])
     if request.method=='POST':
@@ -140,7 +142,7 @@ def face_conflicts():
                 abort(409)
             decide(conn,mode,row,people,request.form.get('action'),request.form.get('target',''))
         return redirect(_url('face_conflicts'),303)
-    tabs = dict(all='待處理',albums='跨署名主群',manual='人工判定',credit='署名或標籤',mixed='多個姓名',done='已核對')
+    tabs = dict(all='待處理',albums='跨署名主群',similar='跨署名相似相簿',fragmented='同署名異群',manual='人工判定',credit='署名或標籤',mixed='多個姓名',done='已核對')
     tab = request.args.get('tab','all')
     if tab not in tabs:
         abort(404)
@@ -148,12 +150,25 @@ def face_conflicts():
                 not r['done'] and k in ('all',r['kind']))] for k in tabs}
     sections['albums'] = sorted([r for r in rows if r['audit'] and not r['done']],
                                 key=lambda r:-r['audit']['pairs'])
+    sections['similar'] = [pair for pair in pairs if all(
+        len(sample.credits.get(a,()))==1 and any(sample.faces.get(p)==f for p in sample.albums.get(a,()))
+        for a,f in pair) and sample.credits[pair[0][0]]!=sample.credits[pair[1][0]]]
+    from .face_tuning import fragmented
+    sections['fragmented'] = fragmented(sample)
     cards,page,pages = _page(sections[tab])
+    similar = []
+    if tab in ('similar','fragmented'):
+        for pair in cards:
+            similar.append([(sample.old[f], f, people['dir-people-'+mode+'-'+next(iter(sample.credits[a]))])
+                            for a,f in pair])
+        cards = []
     ids = {f.id for r in cards for f in r['samples']}
+    ids.update(f for pair in similar for _,f,_ in pair)
     ids.update(i for r in cards for i in r['portraits'].values())
     with db.engine.connect() as conn:
         images = face_images(conn,ids,visible)
     back = _url('face_conflicts',tab=tab,page=page)
     links = {f.id:_source(mode,f.item_id,f.seconds,back) for r in cards for f in r['samples']}
-    return render_template('face_conflicts.html',title='身分衝突',link=_url,people=people,
+    links.update({f:_source(mode,p,None,back) for p,f in sample.faces.items() if f in ids})
+    return render_template('face_conflicts.html',similar=similar,title='身分衝突',link=_url,people=people,
         cards=cards,page=page,pages=pages,sections=sections,tabs=tabs,tab=tab,images=images,links=links)

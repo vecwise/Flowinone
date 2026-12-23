@@ -75,6 +75,21 @@ def primary(counts):
     return top[0][0]
 
 
+def fragmented(d):
+    """Same credit, distinct primary groups. Offer one face per album for review."""
+    by_name = defaultdict(list)
+    for a,counts in votes(d,d.old).items():
+        group = primary(counts)
+        names = d.credits.get(a,())
+        if group and len(names)==1:
+            face = max((d.faces[p] for p in d.albums[a] if p in d.faces and d.old[d.faces[p]]==group),
+                       key=lambda f:(d.quality[f],f))
+            by_name[next(iter(names))].append((a,face))
+    return [(left,right) for name in sorted(by_name)
+            for left,right in combinations(sorted(by_name[name]),2)
+            if d.old[left[1]]!=d.old[right[1]] and d.albums[left[0]].isdisjoint(d.albums[right[0]])]
+
+
 def audit(d,assignment):
     """Rank mixed primary clusters. Repeated pages and ties cannot vote twice."""
     grouped = defaultdict(dict)

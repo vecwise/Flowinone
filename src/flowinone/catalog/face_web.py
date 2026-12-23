@@ -232,6 +232,11 @@ def faces(key=None):
                 any(r.item_id == work for r in g['faces'])}
     group = data.get(key)
     if key and not group:
+        from .album_rollout import head
+        with db.engine.connect() as conn:
+            dest = head(conn,mode).get('redirects',{}).get(key)
+        if dest in data:
+            return redirect(_url('faces',key=dest))
         abort(404)
     filters = _filters()
     if work:

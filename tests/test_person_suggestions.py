@@ -924,3 +924,54 @@ def test_dispute_never_overwrites_a_pinned_face(review_library):
         assert conn.exec_driver_sql('SELECT target FROM face_clusters').scalar()==key
         assert conn.exec_driver_sql('SELECT target FROM person_face_references').scalar()==key
         assert conn.exec_driver_sql('SELECT face_id FROM person_face_covers').scalar()=='face-0'
+
+
+def test_album_rollout_preserves_manual_groups_and_reverses(review_library):
+    from src.flowinone.catalog import album_rollout as rollout
+    app,db,ids,_ = review_library
+    seed_faces(db,ids)
+    client = app.test_client()
+    assert client.get('/faces/'+SCOPE).status_code==200
+    with db.engine.connect() as conn:
+        old = conn.exec_driver_sql("SELECT cluster FROM face_members WHERE face='face-1'").scalar_one()
+        signature = rollout.signature(conn,'general')
+    score = dict(decided=1,within=1,macro=1)
+    plan = dict(mode='general',revision=CatalogService(db).catalog_revision(),before=signature,
+        moves=[('face-1',old,'created')],created=['created'],pairs=[],report=dict(old=score,new=score))
+    rollout.publish(db,plan)
+    with pytest.raises(ValueError):
+        rollout.publish(db,plan)
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE face_clusters SET label='Manual' WHERE id='created'")
+    with pytest.raises(ValueError,match='manual'):
+        rollout.rollback(db,'general')
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE face_clusters SET label='' WHERE id='created'")
+    rollout.rollback(db,'general')
+    with db.engine.connect() as conn:
+        assert signature==rollout.signature(conn,'general')
+        assert not rollout.head(conn,'general')
+    assert client.get('/faces/conflicts/'+SCOPE+'&tab=similar').status_code==200
+
+
+def test_album_review_pairs_and_old_group_link_are_scoped(review_library):
+    from src.flowinone.catalog import album_rollout as rollout
+    app,db,ids,_ = review_library
+    seed_faces(db,ids)
+    client=app.test_client()
+    client.get('/faces/'+SCOPE)
+    with db.write_transaction() as conn:
+        key = conn.exec_driver_sql("SELECT cluster FROM face_members WHERE face='face-1'").scalar_one()
+        pair = []
+        for item in (ids['album'],ids['eagle-general-album']):
+            conn.exec_driver_sql('INSERT INTO catalog_album_members VALUES (?,?)',(item,ids['eagle-general-image']))
+            pair.append((item,'face-1'))
+        rollout.save(conn,'album-grouping:general',dict(redirects={'old':key},pairs=[pair]))
+        CatalogService.mark_browse_data_changed(db,connection=conn)
+    old = client.get('/faces/old/'+SCOPE)
+    assert old.status_code==302 and key in old.location
+    assert client.get('/faces/old/?mode=nsfw&source=eagle').status_code==404
+    url='/faces/conflicts/'+SCOPE+'&tab=similar'
+    assert len(BeautifulSoup(client.get(url).data,'html.parser').select('article img'))==2
+    CatalogService(db).record_event(ids['album'],'hide')
+    assert not BeautifulSoup(client.get(url).data,'html.parser').select('article img')

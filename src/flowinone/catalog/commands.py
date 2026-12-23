@@ -40,6 +40,19 @@ def register_catalog_commands(app: Flask) -> None:
             count = refresh(conn,mode)
         click.echo(f'registered={count}')
 
+    @app.cli.command('catalog-tune-albums')
+    @click.option('--mode', required=True, type=click.Choice(['general','nsfw','music']))
+    @click.option('--apply', is_flag=True)
+    @click.option('--rollback', is_flag=True)
+    def tune_albums(mode,apply,rollback):
+        """Preview album groups. Both write options create a dated backup first."""
+        import json
+        from .album_rollout import execute
+        try:
+            click.echo(json.dumps(execute(_database(),mode,apply,rollback)))
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+
     @app.cli.command('catalog-face-coverage')
     @click.option('--mode', required=True, type=click.Choice(['general','nsfw','music']))
     def face_coverage(mode):
