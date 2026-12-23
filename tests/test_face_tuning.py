@@ -39,3 +39,27 @@ def test_grid_never_rewards_abstention_or_false_links():
                     different=5,macro=float(x),within=0,moved=x)
     (params,_),runs=bench.search([dict(x=i) for i in range(3)],trial)
     assert params['x']==0 and len(runs)==3
+
+
+from src.flowinone.catalog import album_consensus as ac
+
+
+def angles(d,values):
+    import numpy as np
+    for i,x in enumerate(values,1):
+        d.vectors[str(i)]=np.array([np.cos(x),np.sin(x)],dtype=np.float32)
+    return d
+
+
+def test_local_core_excludes_other_and_duplicate_only():
+    d=angles(sample(),[0,.25,.5,.8,3.,3.,3.,3.])
+    d.albums={'all':set(d.faces),'copies':{'5','6','7'}}
+    assert set(ac.core(d,'all').faces)=={'1','2','3','4'}
+    assert ac.core(d,'copies') is None
+    assert len(ac.core(d,'all',limit=3).representatives)==3
+
+
+def test_equal_costars_are_not_forced_together():
+    d=angles(sample(),[0,.2,.4,.6,2.6,2.8,3.,3.2])
+    d.albums={'all':set(d.faces)}
+    assert ac.core(d,'all') is None
