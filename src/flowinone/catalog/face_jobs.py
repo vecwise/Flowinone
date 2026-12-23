@@ -64,4 +64,6 @@ def run(db, mode, library):
         stats = refresh(db, mode, directory, 2, ffmpeg, lambda *_: None, photos=None, expected_library=library)
         if stats['errors']:
             raise RuntimeError(f"有 {stats['errors']} 件作品無法分析。")
+        from .album_worker import update
+        stats['albums'] = update(db,mode,library)
         return stats

@@ -11,7 +11,7 @@ from .home_scope import browse_scope
 
 
 def observations(conn, mode, visible, clusters=None):
-    sql = """SELECT f.id, f.item_id, f.seconds, m.cluster, m.excluded, c.label, c.target, c.cover
+    sql = """SELECT f.id, f.item_id, f.seconds, f.single_subject, m.cluster, m.excluded, c.label, c.target, c.cover
         FROM face_observations f
         LEFT JOIN face_members m ON m.face=f.id AND m.mode=:mode
         LEFT JOIN face_clusters c ON c.mode=m.mode AND c.id=m.cluster
@@ -77,8 +77,13 @@ def _assign(db, rows, mode, blocked=()):
 
 
 def grouped(db, mode, visible=None):
-    if visible is None:
-        visible, _ = browse_scope(db, mode, ('eagle',))
+    from .face_jobs import enabled
+    with db.engine.connect() as conn:
+        auto = bool(enabled(conn).get(mode))
+    if visible is None or auto:
+        visible, edges = browse_scope(db, mode, ('eagle',))
+    # While scanning, only the album worker may claim new single-subject pages.
+    reserved = {p for a,p in edges if a in visible and visible[a]['item_type']=='album'} if auto else set()
     # A long first pass must not block catalog writes. Face IDs are immutable.
     # Recheck the projection before publishing so concurrent edits always win.
     for _ in range(3):
@@ -89,7 +94,10 @@ def grouped(db, mode, visible=None):
         from .album_policy import locks
         with db.engine.connect() as conn:
             blocked = locks(conn,mode)
-        plan = _assign(db, rows, mode, blocked)
+        assignable = [r for r in rows if r.cluster or not (r.single_subject and r.item_id in reserved)]
+        if not any(not r.cluster for r in assignable):
+            return [r for r in rows if r.cluster]
+        plan = _assign(db, assignable, mode, blocked)
         if not plan:
             continue
         created, members = plan
@@ -102,7 +110,7 @@ def grouped(db, mode, visible=None):
             conn.exec_driver_sql('INSERT INTO face_members(mode,face,cluster) VALUES(?,?,?)', members)
             from .browse import CatalogService
             CatalogService.mark_browse_data_changed(db,connection=conn)
-            return observations(conn, mode, visible)
+            return [r for r in observations(conn, mode, visible) if r.cluster]
     # An active scan may publish batches faster than the initial match pass.
     # Its final refresh will pick up the remaining faces.
     with db.engine.connect() as conn:

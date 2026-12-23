@@ -978,3 +978,53 @@ def test_album_review_pairs_and_old_group_link_are_scoped(review_library):
     assert len(BeautifulSoup(client.get(url).data,'html.parser').select('article img'))==2
     CatalogService(db).record_event(ids['album'],'hide')
     assert not BeautifulSoup(client.get(url).data,'html.parser').select('article img')
+
+
+def test_auto_album_new_edit_delete_and_lock(review_library,monkeypatch):
+    import numpy as np
+    from src.flowinone.catalog import face_jobs,face_index,face_clusters
+    from src.flowinone.catalog.video_face_candidates import SOURCE_REVISION
+    from src.flowinone.catalog.face_rules import record
+    app,db,ids,key=review_library
+    seed_faces(db,ids)
+    library='a'*64
+    monkeypatch.setattr(face_jobs.shutil,'which',lambda _: 'ffmpeg')
+    monkeypatch.setattr(face_index,'refresh',lambda *args,**kw: dict(checked=0,errors=0))
+    def run():
+        return face_jobs.run(db,'general',library)['albums']
+
+    def add(n,album):
+        with db.write_transaction() as conn:
+            item=CatalogSyncService(db)._upsert(conn,identity_key=f'page{n}',source_kind='eagle',
+                source_key=f'page{n}',item_type='image',title='Page',detail_uri='/image/',
+                thumbnail_ref='',metadata={'folders':['watch'],'source_fingerprint':'rev'})
+            conn.exec_driver_sql('INSERT INTO catalog_album_members VALUES (?,?)',(album,item))
+            conn.exec_driver_sql(f"""INSERT INTO face_scan_inputs SELECT i.id,?,o.source_key,
+                {SOURCE_REVISION},?,1 FROM catalog_items i JOIN catalog_origins o ON o.catalog_item_id=i.id
+                WHERE i.id=?""",(library,face_index.MODEL,item))
+            v=np.zeros(512,dtype='<f4')
+            v[:2]=[np.cos(n*.23),np.sin(n*.23)]
+            conn.exec_driver_sql("""INSERT INTO face_observations SELECT ?,?,?,quality,1,NULL,bbox,jpeg
+                FROM face_observations WHERE id='face-1'""",(f'new{n}',item,v.tobytes()))
+            CatalogService.mark_browse_data_changed(db,connection=conn)
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO face_auto_index VALUES (?,'general')",(library,))
+    def groups():
+        return {r.id:r.cluster for r in face_clusters.grouped(db,'general') if r.id.startswith('new')}
+    add(0,ids['album'])
+    add(1,ids['album'])
+    assert not groups()
+    assert run()['assigned']==2
+    original=groups()
+    assert len(set(original.values()))==1
+    assert run()['changed']==0
+    add(2,ids['album'])
+    assert run()['changed']==1 and groups()['new2']==original['new0']
+    with db.write_transaction() as conn:
+        record(conn,'general','lock',cluster=original['new0'])
+    add(3,ids['album'])
+    assert run()['assigned']==1 and groups()['new3']!=original['new0']
+    assert groups()['new1']==original['new0']
+    CatalogService(db).record_event(ids['album'],'hide')
+    assert run()['removed']==1
+    assert run()['assigned']==0

@@ -28,7 +28,7 @@ def snapshot(db, mode):
         return read_sample(conn,mode,visible,edges)
 
 
-def read_sample(conn,mode,visible,edges,*,vectors=True):
+def read_sample(conn,mode,visible,edges,*,vectors=True,pending=False):
     albums = {i:set() for i,v in visible.items() if v['item_type']=='album'}
     for a,p in edges:
         if a in albums and p in visible and visible[p]['item_type']=='image':
@@ -38,13 +38,15 @@ def read_sample(conn,mode,visible,edges,*,vectors=True):
     for ref,_,item in _links(conn,'people',mode,AliasMap(conn)):
         if item in visible:
             names[item].add(ref)
-    return collect(conn,mode,albums,pages,dict(names),vectors)
+    return collect(conn,mode,albums,pages,dict(names),vectors,pending)
 
 
-def collect(conn,mode,albums,pages,names,vectors):
+def collect(conn,mode,albums,pages,names,vectors,pending=False):
     sql = 'SELECT f.id,f.item_id,m.cluster,f.quality' + (',f.embedding' if vectors else '')
     sql += LIVE.replace(' JOIN face_scan_inputs',' JOIN face_members m ON m.face=f.id AND m.mode=:mode JOIN face_scan_inputs')
-    sql += ' AND f.single_subject AND NOT m.excluded AND i.item_type=:image ORDER BY f.quality DESC,f.id'
+    if pending:
+        sql = sql.replace(' JOIN face_members m',' LEFT JOIN face_members m')
+    sql += ' AND f.single_subject AND NOT coalesce(m.excluded,0) AND i.item_type=:image ORDER BY f.quality DESC,f.id'
     photos, old, features, quality = {}, {}, {}, {}
     for row in conn.execute(text(sql),dict(mode=mode,model=MODEL,image="image")):
         if row.item_id not in pages or row.item_id in photos:
