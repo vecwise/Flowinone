@@ -854,3 +854,73 @@ def test_cover_is_a_live_face_pointer(review_library):
         forget_choice(conn,key)
         assert not conn.exec_driver_sql('SELECT 1 FROM person_face_covers').first()
         assert conn.exec_driver_sql('SELECT 1 FROM person_face_references').first()
+
+
+@pytest.mark.parametrize('width',[1280,1440])
+def test_conflict_desktop(review_library,width):
+    from playwright.sync_api import sync_playwright,expect
+    app,db,ids,key=review_library
+    seed_faces(db,ids)
+    ClassificationService(db).update(ids['video'],{'people':['Morgan']})
+    client=app.test_client()
+    soup=BeautifulSoup(client.get('/faces/'+SCOPE).data,'html.parser')
+    group=soup.select_one('.face-people a')['href']
+    token=soup.select_one('input[name=csrf_token]')['value']
+    assert client.post(group,data=dict(csrf_token=token,action='identity',target=key)).status_code==303
+    server=make_server('127.0.0.1',0,app,threaded=True)
+    thread=Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(channel='chrome')
+            page=browser.new_page(viewport=dict(width=width,height=900))
+            page.set_default_timeout(5000)
+            page.goto(f'http://127.0.0.1:{server.server_port}/directory/people/{SCOPE}')
+            page.get_by_text('身分衝突',exact=True).click()
+            card=page.locator('.identity-conflict')
+            expect(card).to_have_count(1)
+            expect(card).to_contain_text('Morgan')
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            stale=card.locator('input[name=token]').first.get_attribute('value')
+            page.get_by_text('多人同作，保留署名').click()
+            expect(card).to_have_count(0)
+            assert client.post('/faces/conflicts/'+SCOPE,data=dict(csrf_token=token,token=stale,action='keep')).status_code==409
+            page.get_by_text('已核對 1').click()
+            page.get_by_text('重新核對').press('Enter')
+            page.get_by_text('確認群組為 Morgan').click()
+            expect(card).to_have_count(0)
+            assert 'Morgan' in client.get(group).get_data(as_text=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT target FROM face_clusters').scalar()!=key
+        assert not conn.exec_driver_sql('SELECT 1 FROM item_people').first()
+
+
+def test_dispute_never_overwrites_a_pinned_face(review_library):
+    from src.flowinone.catalog.face_matching import set_reference
+    app,db,ids,key=review_library
+    seed_faces(db,ids)
+    client=app.test_client()
+    page=BeautifulSoup(client.get('/faces/'+SCOPE).data,'html.parser')
+    csrf=page.select_one('input[name=csrf_token]')['value']
+    people=directory(db,'people','general',('eagle',))
+    other=next(k for k in people if k!=key)
+    set_reference(db,people[key],'face-0',False,True,CatalogService(db).catalog_revision())
+    blocked=client.post(page.select_one('.face-people a')['href'],
+        data=dict(csrf_token=csrf,action='identity',target=other))
+    assert blocked.status_code==409 and '查看身分衝突' in blocked.get_data(as_text=True)
+    url='/faces/conflicts/'+SCOPE
+    page=BeautifulSoup(client.get(url).data,'html.parser')
+    assert page.select_one('img[alt=指定參考臉]')
+    token=page.select_one('input[name=token]')['value']
+    data=dict(csrf_token=csrf,action='resolve',target=other,token=token)
+    assert client.post(url,data=data).status_code==409
+    assert client.post(url.replace('general','nsfw'),data=data).status_code==409
+    assert client.post(url,data=dict(data,target=key)).status_code==303
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT target FROM face_clusters').scalar()==key
+        assert conn.exec_driver_sql('SELECT target FROM person_face_references').scalar()==key
+        assert conn.exec_driver_sql('SELECT face_id FROM person_face_covers').scalar()=='face-0'

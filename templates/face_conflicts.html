@@ -1,0 +1,49 @@
+{% extends 'base_template.html' %}
+{% block surface_style %}<link rel="stylesheet" href="{{ url_for('static',filename='css/directory.css') }}">{% endblock %}
+{% block page_content %}
+<main id="main-content" class="container directory">
+<nav class="directory-bar"><a href="{{ link('faces') }}">人臉探索</a><a href="{{ link('directory_page',kind='people') }}">人物目錄</a></nav>
+<h1>身分衝突</h1>
+<p>同一作品可能有多人。先點臉查看來源，再決定群組身分。這裡不會更改作品署名或 Eagle 標籤。</p>
+<nav class="directory-bar" aria-label="衝突分類">{% for k,title in tabs.items() %}
+<a href="{{ link('face_conflicts',tab=k) }}" {% if k==tab %}aria-current="page"{% endif %}>{{ title }} {{ sections[k]|length }}</a>
+{% endfor %}</nav>
+{% for card in cards %}
+<article class="identity-conflict">
+  <h2>{{ tabs[card.kind] }} · <a href="{{ link('faces',key=card.group.id) }}">{{ card.group.name }}</a> · {{ card.group.count }} 件作品</h2>
+  <div class="directory-bar">
+  {% for f in card.samples %}<a href="{{ links[f.id] }}"><img width="90" height="90" src="{{ images[f.id] }}" alt="查看來源 {{ loop.index }}"></a>{% endfor %}
+  <a href="{{ link('faces',key=card.group.id,tab='manage') }}">拆分或管理群組</a>
+  </div>
+  {% for reason,target in card.reasons %}<p>{{ reason }} · {{ people[target] }}</p>{% endfor %}
+  {% for k in card.options %}
+  <p>{% if k in card.portraits %}<img width="48" height="48" src="{{ images[card.portraits[k]] }}" alt="指定參考臉">{% endif %}
+  <a href="{{ link('collection_entry',collection_key=k) }}">{{ people[k] }}</a>
+  {% if k==card.current %} · 群組身分{% endif %}
+  {% if k in card.refs %} · <a href="{{ link('directory_edit',key=k) }}#references">人工參考臉</a>{% endif %}
+  {% if k in card.signed %} · 作品署名{% endif %}{% if k in card.tags %} · 同名標籤{% endif %}</p>
+  {% endfor %}
+  <form method="post" class="directory-bar">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ card.token }}">
+    {% if card.done %}<button class="action-button" name="action" value="reopen">重新核對</button>
+    {% else %}
+    <button name="action" value="keep" class="action-button">保留現況</button>
+    {% if card.kind!='manual' %}<button class="action-button" name="action" value="coexist">多人同作，保留署名</button>{% endif %}
+    {% endif %}
+  </form>
+  {% if not card.done %}
+  {% if card.refs %}<p>要改成其他人物，請先拆群或移除不相符的參考臉。</p>{% endif %}
+  <div class="directory-bar">
+  {% for k in card.options if not card.refs or (card.refs|length==1 and k in card.refs) %}
+  <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ card.token }}"><input type="hidden" name="target" value="{{ k }}">
+    <button class="action-button" name="action" value="resolve">確認群組為 {{ people[k] }}</button>
+  </form>
+  {% endfor %}</div>
+  {% endif %}
+</article>
+{% else %}<p>此分類沒有需要核對的群組。</p>{% endfor %}
+<nav class="directory-bar">{% for n,label in [(page-1,'上一頁'),(page+1,'下一頁')] %}{% if 1<=n<=pages %}<a href="{{ link('face_conflicts',tab=tab,page=n) }}">{{ label }}</a>{% endif %}{% endfor %}</nav>
+</main>
+{% endblock %}

@@ -2,5 +2,6 @@
 {% block page_content %}
 <main class="container" id="main-content"><h1>身分判定衝突</h1>
 <p>{{ reason }}。已保留原本的設定，請先核對身分。</p>
+<a class="action-button" href="{{ link('face_conflicts') }}">查看身分衝突</a>
 <a href="{{ link('faces',minimum=1) }}">人臉探索</a></main>
 {% endblock %}

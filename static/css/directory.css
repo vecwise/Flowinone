@@ -55,3 +55,8 @@
 .face-audit form { flex-shrink:0; }
 .face-audit p { margin:6px 0; }
 .face-choices article small { display:block; margin-top:6px; text-align:center; }
+
+.identity-conflict {border-top:1px solid var(--fo-border); padding:20px 0; overflow-wrap:anywhere}
+.identity-conflict h2 {font-size:1.1rem}
+.identity-conflict img {border-radius:50%; object-fit:cover}
+.identity-conflict .directory-bar {margin-block:12px}

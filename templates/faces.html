@@ -6,6 +6,7 @@
 <main id="main-content" class="container directory face-library">
 {% if missing_numpy %}<p role="status">缺少 NumPy，請安裝 face-groups 選用套件以進行分群及一致性分析。</p>{% endif %}
 {% if not group %}
+  {% if 'eagle' in browse_explicit_sources or not browse_explicit_sources %}<a class="action-button" href="{{ link('face_conflicts') }}">身分衝突</a>{% endif %}
   <nav class="directory-bar" aria-label="人物瀏覽">
     <a href="{{ link('faces') }}" {% if filters.review!='pending' %}aria-current="page"{% endif %}>人臉探索</a>
     <a href="{{ link('directory_page',kind='people') }}">人物目錄</a>

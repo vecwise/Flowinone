@@ -26,6 +26,7 @@ from . import mode_web as _mode_web
 from . import collection_web as _collection_web
 from . import directory_web as _directory_web
 from . import face_web as _face_web  # noqa: F401
+from . import face_conflicts as _face_conflicts  # noqa: F401
 from . import home_web as _home_web
 from . import home_preferences_web as _home_preferences_web
 from . import reading_web as _reading_web
