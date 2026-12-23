@@ -1025,6 +1025,13 @@ def test_auto_album_new_edit_delete_and_lock(review_library,monkeypatch):
     add(3,ids['album'])
     assert run()['assigned']==1 and groups()['new3']!=original['new0']
     assert groups()['new1']==original['new0']
+    add(-1,ids['eagle-general-album'])
+    add(-2,ids['eagle-general-album'])
+    assert run()['assigned']==2
+    client=app.test_client()
+    page=client.get('/faces/conflicts/'+SCOPE+'&tab=similar')
+    assert len(BeautifulSoup(page.data,'html.parser').select('article img'))==2
+    assert groups()['new-1']!=original['new0']
     CatalogService(db).record_event(ids['album'],'hide')
     assert run()['removed']==1
     assert run()['assigned']==0

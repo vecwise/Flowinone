@@ -57,3 +57,13 @@ def test_lock_and_confirmed_require_independent_strong_support():
                                     (.85,set(),'c',False),(.85,set(),'a',True)]:
         m,_ = inc.assign(d,g,{('a','b'):(cut,cut-.05,.3)},blocked=blocked,confirmed={'base':target})
         assert (m['3']=='base')==joins
+
+
+def test_person_rejection_overrides_visual_match():
+    d=fixture()
+    del d.credits['b']
+    d.albums={a:d.albums[a] for a in 'ab'}
+    d.old.update({'3':None,'4':None})
+    groups,_,_=cache.summaries(d,{})
+    result,review=inc.assign(d,groups,linkage.evidence(d,groups),rejected={('b','a')})
+    assert result['3']!='base' and review==['b']

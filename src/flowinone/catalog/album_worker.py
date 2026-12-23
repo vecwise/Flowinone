@@ -32,6 +32,10 @@ def update(db,mode,library):
         state = album_rollout.read(conn,component)
         blocked,confirmed = album_policy.constraints(conn,mode)
         d = read_sample(conn,mode,visible,edges,vectors=False,pending=True)
+        prefix = 'dir-people-'+mode+'-'
+        rejected = {(a,t[len(prefix):]) for a,t in conn.exec_driver_sql(
+            "SELECT item_id,target FROM person_work_suggestions WHERE status='rejected'")
+            if t.startswith(prefix)}
         pending = {f for f,key in d.old.items() if key is None}
         previous = state.get('albums',{})
         local = album_cache.eligible(d,set())
@@ -43,13 +47,24 @@ def update(db,mode,library):
         if not changed and not pending:
             return dict(changed=0,assigned=0)
     links = album_linkage.evidence(d,groups,8,changed=changed)
-    members,review = album_incremental.assign(d,groups,links,blocked=blocked,confirmed=confirmed)
+    members,review = album_incremental.assign(d,groups,links,blocked=blocked,confirmed=confirmed,rejected=rejected)
     if members.keys()-pending or set(members.values()) & blocked:
         raise RuntimeError('既有分群受到保護')
     # Never fall back to single-anchor matching for an ambiguous album.
     for f in pending-members.keys():
         members[f] = new_id()
     active = {a for a in changed if a in d.albums}
+    pairs = [pair for pair in state.get('pairs',[]) if all(a not in changed for a,_ in pair)]
+    uncertain = [pair for pair in state.get('uncertain',[]) if all(a not in changed for a,_ in pair)]
+    for (a,b),(center,two,_) in sorted(links.items()):
+        pair = [(k,groups[k].representatives[0]) for k in (a,b)]
+        if center>=.60 and two>=.50 and d.credits.get(a) and d.credits.get(b) and d.credits[a]!=d.credits[b]:
+            pairs.append(pair)
+        elif (a in review or b in review) and center>=.55 and two>=.45:
+            uncertain.append(pair)
+    for a in changed & groups.keys():
+        cache[a]['decision'] = ('review' if a in review else 'incremental'
+                                if pending.intersection(groups[a].faces) else 'existing')
     stats = dict(changed=len(active),removed=len(changed-active),assigned=len(members),
                  review=len(review),reused=len(cache)-len(active))
     with db.write_transaction() as conn:
@@ -67,6 +82,6 @@ def update(db,mode,library):
             conn.exec_driver_sql('INSERT INTO face_members(mode,face,cluster) VALUES(?,?,?)',
                                  [(mode,f,k) for f,k in members.items()])
         album_rollout.save(conn,component,dict(version=album_cache.VERSION,albums=cache,
-            stats=stats,review=review))
+            stats=stats,pairs=pairs,uncertain=uncertain))
         CatalogService.mark_browse_data_changed(db,connection=conn)
     return stats

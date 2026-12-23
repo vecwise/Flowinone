@@ -8,8 +8,10 @@
 <nav class="directory-bar" aria-label="衝突分類">{% for k,title in tabs.items() %}
 <a href="{{ link('face_conflicts',tab=k) }}" {% if k==tab %}aria-current="page"{% endif %}>{{ title }} {{ sections[k]|length }}</a>
 {% endfor %}</nav>
-{% if tab in ('similar','fragmented') %}
-{% if tab=='fragmented' %}
+{% if tab in ('similar','fragmented','uncertain') %}
+{% if tab=='uncertain' %}
+<p>新增相簿有多個相似群組或受到人工限制。請查看原圖及群組後再決定是否合併。</p>
+{% elif tab=='fragmented' %}
 <p>兩本相簿署名相同，主群不同。點臉檢查來源，確認主角一致後再到群組管理合併。</p>
 {% else %}
 <p>兩本相簿的代表臉相似，署名不同。點臉查看原圖，再核對別名、共同出演或署名。這些配對尚未認定為同一人。</p>

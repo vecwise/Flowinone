@@ -14,7 +14,7 @@ def anchor(d,group):
     return key if n*2>sum(counts.values()) else None
 
 
-def assign(d,groups,edges,*,blocked=(),confirmed=None):
+def assign(d,groups,edges,*,blocked=(),confirmed=None,rejected=()):
     confirmed = confirmed or {}
     old = defaultdict(list)
     fresh = {}
@@ -53,10 +53,13 @@ def assign(d,groups,edges,*,blocked=(),confirmed=None):
                     conflict |= center>=.60 and two>=.50
                     break
                 if key in confirmed:
-                    if x and x!={confirmed[key]}:
+                    if (a,confirmed[key]) in rejected or (x and x!={confirmed[key]}):
                         conflict = True
                         break
                     cut = .72
+                if any((a,t) in rejected for t in y):
+                    conflict = True
+                    break
                 if center<cut or two<cut-.10:
                     break
                 scores.append(center + (.05 if x and x==y else 0))
