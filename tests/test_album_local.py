@@ -51,3 +51,32 @@ def test_distinct_secondary_is_not_used_to_match_primary():
     groups,entries,_=cache.summaries(d,{},split=True)
     assert set(entries['a']['secondary'])=={'7','8'}
     assert not set(groups['a'].faces).intersection(entries['a']['secondary'])
+
+
+from dataclasses import replace
+from src.flowinone.catalog import album_local as local
+
+
+def test_old_split_neighbors_reunite_without_moving_outsiders():
+    d=angles(fixture(),[0,.25,0,.25,.1,.35,3.,3.3])
+    d.credits.clear()
+    d.old={str(i):str((i+1)//2) for i in range(1,9)}
+    base=replace(d,albums={a:d.albums[a] for a in 'abd'})
+    state=local.plan(base,Guards()).state
+    # Simulate a previously fragmented automatic assignment.
+    d.old['5']=d.old['6']=None
+    p=local.plan(d,Guards(),state)
+    assert p.affected==set('abc')
+    assert p.result['1']==p.result['3']==p.result['5']
+    assert p.result['7']==d.old['7']
+    repeat=local.plan(replace(d,old=p.result),Guards(),p.state)
+    assert not repeat.moves and not repeat.added and not repeat.affected
+
+
+def test_incremental_and_full_respect_locked_and_rejected():
+    d=fixture()
+    d.old={str(i):str((i+1)//2) for i in range(1,9)}
+    policy=Guards(frozenset({'4'}),frozenset({('b','a')}))
+    p=local.plan(d,policy)
+    assert p.result['1']!=p.result['3']
+    assert p.result['8']=='4' and 'd' not in p.affected
