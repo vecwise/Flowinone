@@ -21,6 +21,8 @@ def guide(tmp_path, monkeypatch):
     monkeypatch.setattr("src.flowinone.web.common.compute_feature_flags", lambda: flags)
     monkeypatch.setattr(config, "DB_route_external", str(tmp_path / "external"))
     monkeypatch.setattr(config, "DB_route_internal", str(tmp_path / "internal"))
+    monkeypatch.setattr("src.file_handler.fs_media.DB_route_internal", str(tmp_path / "internal"))
+    monkeypatch.setattr("src.file_handler.fs_media.DB_route_external", str(tmp_path / "external"))
     app = create_app({
         "TESTING": True, "FLOWINONE_RESOURCE_DB_PATH": str(tmp_path / "guide.db"),
         "FLOWINONE_RESOURCE_LINK_THUMBNAILS": False, "FLOWINONE_CATALOG_SYNC_INLINE": False,
@@ -73,6 +75,9 @@ def test_home_exposes_guide_and_empty_guide_never_writes_or_contacts_eagle(guide
     assert page.select_one('main form[method="post"]') is None
     assert "缺少樣本" in page.select_one('[data-route-endpoint="media.view_image"]').get_text()
     assert "來源未就緒" in page.select_one('[data-route-endpoint="eagle.eagle_stream"]').get_text()
+    for endpoint in ("eagle.eagle_stream", "catalog.face_conflicts"):
+        fallback = page.select_one(f'[data-route-endpoint="{endpoint}"] a')["href"]
+        assert client.get(fallback, follow_redirects=True).status_code == 200
     assert page.select_one('[data-route-endpoint="debug.debug_print"] a')["href"] == "/debug/"
     assert client.get("/debug/").status_code == 404
     represented = {row["data-route-endpoint"] for row in page.select("[data-route-endpoint]")}
@@ -118,6 +123,10 @@ def test_examples_preserve_local_source_and_encoded_paths_and_existing_resource(
         url = target(f"media.view_{kind}")
         assert unquote(url.path) == f"/{kind}/#中文 folder/{name}"
         assert parse_qs(url.query) == {"src": ["internal"], "mode": ["nsfw"]}
+    image = target("catalog.image_reader")
+    assert parse_qs(image.query)['source'] == ['local']
+    assert client.get(image.geturl()).status_code == 200
+    assert client.get(target("catalog.reading_resume").geturl(), follow_redirects=True).status_code == 200
     folder_url = target("local.view_both")
     assert unquote(folder_url.path) == "/both/#中文 folder/"
     assert parse_qs(folder_url.query) == {"src": ["internal"], "mode": ["nsfw"]}

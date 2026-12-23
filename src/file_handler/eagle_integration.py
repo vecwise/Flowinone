@@ -385,6 +385,12 @@ def get_eagle_catalog_folders(*, detailed=False):
     return hashlib.sha256(str(identity).encode()).hexdigest(), folders
 
 
+def _eagle_extension(item):
+    """Use the same type for indexing, live cards and the original file reader."""
+    ext = str(item.get("ext") or "").strip().lstrip(".")
+    return (ext or os.path.splitext(item.get("fileName") or "")[1].lstrip(".")).lower()
+
+
 def get_eagle_catalog_page(offset=0, limit=1000):
     """Load one lightweight, ordered Eagle page for Catalog synchronization."""
     try:
@@ -430,7 +436,7 @@ def get_eagle_catalog_page(offset=0, limit=1000):
         item = dict(raw)
         item_id = str(item.get("id") or "")
         name = str(item.get("name") or "Untitled")
-        ext = str(item.get("ext") or "jpg").lower()
+        ext = _eagle_extension(item) or "jpg"
         if not item_id:
             # Retain malformed records in the page length so offset pagination
             # never skips a following valid record.  The Catalog layer will
@@ -589,13 +595,10 @@ def _get_eagle_media_details(item_id, kind):
     if not item or isinstance(item, list):
         raise MediaNotFound(f"{kind.capitalize()} item not found.")
 
-    ext = (item.get("ext") or "").lower().lstrip(".")
+    ext = _eagle_extension(item)
     file_name = item.get("fileName")
-    if kind == "video":
-        if not ext and file_name:
-            ext = os.path.splitext(file_name)[1].lstrip(".").lower()
-        if ext not in VIDEO_EXTENSIONS:
-            raise MediaNotFound("Requested Eagle item is not a video.")
+    if kind == "video" and ext not in VIDEO_EXTENSIONS:
+        raise MediaNotFound("Requested Eagle item is not a video.")
 
     library_path = _get_eagle_library_path()
     item_dir = os.path.join(library_path, "images", f"{item_id}.info")
@@ -684,7 +687,7 @@ def _eagle_item_path(item, library_path):
     item_id = item.get("id")
     item_name = item.get("name") or "unknown"
     file_name = item.get("fileName")
-    item_ext = (item.get("ext") or os.path.splitext(file_name or '')[1] or 'jpg').lower().lstrip('.')
+    item_ext = _eagle_extension(item) or "jpg"
     item_dir = os.path.join(library_path, "images", f"{item_id}.info")
     display_name = f"{item_name}.{item_ext}"
     kind = 'video' if item_ext in VIDEO_EXTENSIONS else 'image'

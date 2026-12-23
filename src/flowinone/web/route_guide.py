@@ -33,7 +33,8 @@ def _examples(database, flags):
         ), {'mode': mode}).scalar()
         if manual:
             examples['manual_collection'] = {'key': f'dir-manual-{mode}-{manual}', 'mode': mode, 'source': sources}
-        if flags.get('eagle') and 'eagle' in sources:
+        if 'eagle' in sources and catalog._eagle_allowed():
+            examples['face_scope'] = {'source': 'eagle', 'mode': mode}
             from ..catalog.aliases import AliasMap
             from ..catalog.directories import _links
             sql, params = catalog.membership_query(CatalogQuery.create(mode=mode, sources=('eagle',)))
@@ -73,13 +74,17 @@ def _examples(database, flags):
                     "SELECT i.id,o.source_key,o.source_path,o.detail_uri,i.browse_mode FROM catalog_origins o "
                     "JOIN catalog_items i ON i.id=o.catalog_item_id "
                     "WHERE o.source_kind=:source AND i.item_type=:kind "
-                    "AND o.stale=0 AND i.is_deleted=0 ORDER BY o.last_seen_at DESC LIMIT 20"
+                    "AND o.stale=0 AND i.is_deleted=0 "
+                    "AND NOT EXISTS (SELECT 1 FROM item_user_state us WHERE us.catalog_item_id=i.id AND us.hidden=1) "
+                    "ORDER BY o.last_seen_at DESC LIMIT 20"
                 ), {"source": source, "kind": kind}).mappings()
                 for row in rows:
                     context = {"mode": row["browse_mode"]} if row["browse_mode"] == "nsfw" else {}
-                    if kind == "image" and source in sources:
-                        examples.setdefault("image", {"item_id": row["id"], "source": source, **context})
                     if source == "eagle":
+                        if source not in sources or not catalog._eagle_allowed():
+                            break
+                        if kind == "image":
+                            examples.setdefault("image", {"item_id": row["id"], "source": source, **context})
                         examples[f"eagle_{kind}"] = {"item_id": row["source_key"], **context}
                         break
                     target = urlsplit(row["detail_uri"] or "")
@@ -92,6 +97,8 @@ def _examples(database, flags):
                     candidate = (base / relative).resolve()
                     if not candidate.is_relative_to(base) or not candidate.is_file():
                         continue
+                    if kind == "image" and source in sources and row["source_path"]:
+                        examples.setdefault("image", {"item_id": row["id"], "source": source, **context})
                     relative = candidate.relative_to(base).as_posix()
                     examples[f"local_{kind}"] = {f"{kind}_path": relative, "src": src, **context}
                     if candidate.parent != base:
@@ -104,6 +111,12 @@ def _examples(database, flags):
         )).scalar()
         if resource_id:
             examples["resource"] = {"resource_id": resource_id}
+
+    # Inventory also contains removed records and non-media entries.
+    for kind in ("video", "image", "album"):
+        if kind in examples:
+            examples["resume"] = examples[kind]
+            break
 
     if "local_folder" not in examples:
         for src, root in (("external", config.DB_route_external), ("internal", config.DB_route_internal)):
@@ -153,7 +166,7 @@ def build_route_guide(database):
         if params is None:
             status = "缺少樣本" if available else status
             note = note or "目前沒有可用樣本，請先到來源頁新增或選取項目。"
-        link = url_for(endpoint, **params) if params is not None else None
+        link = url_for(endpoint, **params) if available and params is not None else None
         links = [{"label": "開啟測試", "url": link}] if link else []
         if not link:
             links.append({"label": "前往準備資料", "url": url_for(fallback, **(fallback_values or {}))})
@@ -196,10 +209,14 @@ def build_route_guide(database):
         entry('catalog.collection_entry', '履歷與求職 Collection', '→ browse.html', values={'collection_key': 'career'}),
     ])
     detail = [
-        entry('catalog.reading_resume', '從作品進度續看', '→ album_detail.html / detail.html', sample='inventory_item'),
+        entry('catalog.reading_resume', '從作品進度續看', '→ album_detail.html / detail.html / video_watch.html',
+              sample='resume', fallback='catalog.navigator_page'),
         entry("catalog.video_watch", "影片播放", "video_watch.html", sample="video",
               fallback="catalog.navigator_page", fallback_values={"channel": "video"}),
         entry('catalog.album_page', '圖集詳情與閱讀', 'album_detail.html', sample='album', fallback='catalog.navigator_page'),
+        entry("catalog.identities", "確認人物", "identities.html", sample="person",
+              feature="eagle", fallback="catalog.directory_page", fallback_values={"kind": "people"}),
+        entry("catalog.face_conflicts", "身分衝突", "face_conflicts.html", feature="eagle", sample="face_scope"),
         entry("catalog.faces", "人臉分群", "faces.html", feature="eagle"),
         entry("catalog.image_reader", "圖片閱讀", "detail.html", sample="image", fallback="catalog.navigator_page"),
         entry("media.view_image", "本機圖片詳情", "detail.html", sample="local_image"),

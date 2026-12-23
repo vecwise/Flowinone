@@ -584,7 +584,8 @@
           const bounds = destination.getBoundingClientRect();
           if (url.hash.startsWith('#album-')) destination.scrollIntoView({block: 'start'});
           else if (bounds.bottom <= 0 || bounds.top >= global.innerHeight) destination.scrollIntoView({block: 'nearest'});
-          if (returningToCover) {
+          // Restoring batches can take several frames. Keep focus if the user already moved on.
+          if (returningToCover && root.activeElement === root.body) {
             destination.querySelector('.gallery-card-media')?.focus({preventScroll: true});
           }
         }

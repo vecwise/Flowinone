@@ -118,6 +118,14 @@ def list_all_eagle_folder():
     return render_source_browse(metadata=metadata_dict, data=data_list)
 
 
+@bp.app_template_global()
+def eagle_tag_url(tag):
+    # Browsers normalize dot segments, and a slash is not part of a single path segment.
+    if "/" in tag or tag in {".", ".."}:
+        return url_for("eagle.view_images_by_tag", tag=tag)
+    return url_for("eagle.view_images_by_tag", target_tag=tag)
+
+
 @bp.get("/EAGLE_tags/")
 @require_feature("eagle")
 def list_eagle_tags():
@@ -128,7 +136,7 @@ def list_eagle_tags():
     data = [
         {"id": tag["name"], "name": tag["name"], "media_type": "tag",
          "description": f"{tag.get('count') or 0} 個項目",
-         "url": url_for("eagle.view_images_by_tag", target_tag=tag["name"])}
+         "url": eagle_tag_url(tag["name"])}
         for tag in tags
     ]
     return render_source_browse(metadata=to_dict(metadata), data=data)
@@ -173,9 +181,13 @@ def view_eagle_folder(eagle_folder_id: str):
     return render_source_browse(metadata=metadata_dict, data=data_list)
 
 
-@bp.get("/EAGLE_tag/<target_tag>/")
+@bp.get("/EAGLE_tag/")
+@bp.get("/EAGLE_tag/<path:target_tag>/")
 @require_feature("eagle")
-def view_images_by_tag(target_tag: str):
+def view_images_by_tag(target_tag: str | None = None):
+    target_tag = target_tag or request.args.get("tag")
+    if not target_tag:
+        return redirect(url_for("eagle.list_eagle_tags"))
     metadata, data = _render_paginated(get_eagle_images_by_tag, target_tag)
     return render_source_browse(metadata=metadata, data=data)
 

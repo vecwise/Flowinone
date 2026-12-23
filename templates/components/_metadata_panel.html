@@ -92,7 +92,7 @@
       {% if compact_metadata %}
       <span class="tag-chip">#{{ tag }}</span>
       {% else %}
-      <a href="{{ url_for('eagle.view_images_by_tag', target_tag=tag) if request.blueprint == 'eagle' else url_for('catalog.navigator_page', scope='all', source='local', tags=tag) }}" class="tag-chip">#{{ tag }}</a>
+      <a href="{{ eagle_tag_url(tag) if request.blueprint == 'eagle' else url_for('catalog.navigator_page', scope='all', source='local', tags=tag) }}" class="tag-chip">#{{ tag }}</a>
       {% endif %}
       {% endfor %}
     </div>

@@ -4,6 +4,14 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## Eagle 搜尋、推薦與站內連結
+
+- [搜尋結果與閱讀器](../tests/test_eagle_navigation.py) 的 `test_eagle_search_destinations` 從來源搜尋、動態牆、收藏關鍵字、標籤與影片頻道點開結果。合成影片分別省略 `ext` 或提供 `.MP4`，測試會檢查閱讀器類型及原始媒體回應。
+- `test_eagle_navigation_desktop` 在兩種桌面尺寸從含斜線、中文、井號、加號和百分號的標籤及收藏搜尋開啟影片和圖片。確認瀏覽器能解碼、返回時保留查詢、非同步還原不會搶走下一張卡片的鍵盤焦點，並檢查 HTTP 與 JavaScript 錯誤。
+- `test_follow_internal_links` 逐一請求各模式首頁、目錄、搜尋、閱讀器、相關推薦與導覽頁產生的站內連結，跟隨重新導向並檢查最終狀態。導覽頁只取可測試的 GET 連結。[導覽測試](../tests/test_route_guide.py) 另驗證本機圖片與續看範例可實際開啟，Eagle 離線時會改連到準備資料的頁面。
+
+CI 使用隔離的模擬 Eagle API 和臨時媒體，無法驗證私人素材庫的檔案是否仍在原處。若曾遇到分類錯誤，在原素材庫重新同步後，以檔名搜尋該影片，確認可從影片頻道播放並返回原結果。
+
 ## 圖集圖片選單與 Eagle 跨頁導覽
 
 以下案例使用合成 Eagle 資料，在 1280×900 和 1440×900 以滑鼠及鍵盤操作。push 和 pull request 的 Linux 工作流程分別收集下列測試。
