@@ -180,17 +180,18 @@ def reference_options(conn, row, page):
     return [dict(id=r.id,image=images[r.id],pinned=r.pinned) for r in choices[:24] if r.id in images], len(choices)>24
 
 
-def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
+def set_reference(db, row, face, remove, cover, revision, *, cluster=None, cover_only=False):
     now = utc_now_text()
     with user_state_transaction(db) as conn:
         conn.exec_driver_sql('BEGIN IMMEDIATE')
         if CatalogService(db).catalog_revision() != revision:
             raise ValueError('作品已變更，請重新整理。')
-        sql = 'SELECT f.item_id,f.jpeg,s.library,s.source_key,s.source_revision' + LIVE + ' AND f.id=:id'
+        sql = 'SELECT f.item_id,s.library,s.source_key,s.source_revision' + LIVE + ' AND f.id=:id'
         selected = conn.execute(text(sql), dict(model=MODEL,id=face)).first()
         if not selected or selected.item_id not in row['face_items']:
             raise ValueError('請重新選擇人物參考臉。')
-        record(conn,row['mode'],'unreference' if remove else 'reference',target=row['key'],
+        action = 'portrait' if cover_only else 'unreference' if remove else 'reference'
+        record(conn,row['mode'],action,target=row['key'],
                face=face,cluster=cluster,cover=cover)
         if remove:
             conn.exec_driver_sql('DELETE FROM person_face_references WHERE target=? AND face_id=?',
@@ -211,13 +212,16 @@ def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
             conn.exec_driver_sql('UPDATE face_members SET pinned=1 WHERE mode=? AND cluster=?',(mode,cluster))
             conn.exec_driver_sql('DELETE FROM face_identity_decisions WHERE mode=? AND cluster=? AND target=?',
                                  (mode,cluster,key))
-        person = register(conn,row['mode'],row['key'],row['label'])
-        conn.exec_driver_sql('INSERT OR IGNORE INTO person_face_references VALUES(?,?,?,?)',
-                             (row['key'],person,face,now))
-        if cover:
-            data = json.dumps(base64.b64encode(selected.jpeg).decode('ascii'))
+        if not cover_only:
+            person = register(conn,row['mode'],row['key'],row['label'])
+            conn.exec_driver_sql('INSERT OR IGNORE INTO person_face_references VALUES(?,?,?,?)',
+                                 (row['key'],person,face,now))
+        if cover or cover_only:
+            data = json.dumps(dict(face_id=face))
             conn.exec_driver_sql("""INSERT OR REPLACE INTO catalog_artifacts
                 (id,catalog_item_id,artifact_type,content_json,content_text,provider,version,input_fingerprint,created_at)
                 VALUES(?,?,'person_pick',?,?,?,?,?,?)""", (_pick_id(row['key']),selected.item_id,data,
                 selected.source_key,selected.library,MODEL,selected.source_revision,now))
+            conn.exec_driver_sql('INSERT OR REPLACE INTO person_face_covers VALUES(?,?,?)',
+                                 (row['key'],face,_pick_id(row['key'])))
             conn.exec_driver_sql('UPDATE directory_preferences SET cover_id=NULL WHERE target=?',(row['key'],))

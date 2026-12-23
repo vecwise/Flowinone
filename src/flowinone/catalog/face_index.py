@@ -107,6 +107,7 @@ def publish(db, signature, root, batch):
                 source_revision=excluded.source_revision,model_version=excluded.model_version,samples=excluded.samples""",
                 (row.id, signature, row.source_key, str(row.revision), MODEL, samples))
             conn.exec_driver_sql("""DELETE FROM face_observations WHERE item_id=?
+                AND NOT EXISTS(SELECT 1 FROM person_face_covers c WHERE c.face_id=face_observations.id)
                 AND NOT EXISTS(SELECT 1 FROM person_face_references r WHERE r.face_id=face_observations.id)
                 AND NOT EXISTS(SELECT 1 FROM face_members m WHERE m.face=face_observations.id AND m.pinned)
                 AND id NOT IN (SELECT value FROM json_each(?))""", (row.id,json.dumps([f[0] for f in faces])))

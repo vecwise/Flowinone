@@ -246,12 +246,12 @@ def directory_edit(key):
     from .face_rules import Dispute
     revision = CatalogService(_database()).catalog_revision()
     row, sources = _row(key), _sources()
-    if request.method == 'POST' and request.form.get('action') in ('reference','unreference'):
+    if request.method == 'POST' and request.form.get('action') in ('reference','unreference','portrait'):
         if not row.get('face_items') or 'eagle' not in sources:
             abort(404)
         try:
             set_reference(_database(), row, request.form.get('observation'), request.form['action']=='unreference',
-                          bool(request.form.get('cover')), revision)
+                          bool(request.form.get('cover')), revision, cover_only=request.form['action']=='portrait')
         except Dispute as exc:
             from .face_web import disputed
             return disputed(exc)
@@ -374,7 +374,8 @@ def person_suggestions(key):
                s['evidence']['conflict'] == (scope == 'shared')]
     counts = Counter(s['status'] for _, s in entries)
     entries = [(i, s) for i, s in entries if s['status'] == status]
-    entries.sort(key=lambda pair: (pair[1]['evidence']['conflict'], pair[1]['evidence']['tier'] != 'strong',
+    entries.sort(key=lambda pair: (pair[1]['evidence'].get('legacy',False),
+                                   pair[1]['evidence']['conflict'], pair[1]['evidence']['tier'] != 'strong',
                                    -pair[1]['evidence'].get('score', 0), pair[0]))
     pages = max(1, (len(entries) + 23) // 24)
     page = min(page, pages)

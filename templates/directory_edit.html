@@ -26,6 +26,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="observation" value="{{ face.id }}">
         <span class="directory-cover portrait"><img loading="lazy" src="{{ face.image }}" alt=""></span>
+        <button class="action-button" name="action" value="portrait">只設為封面</button>
         {% if face.pinned %}
         <button class="action-button" name="action" value="unreference">移除參考臉</button>
         {% else %}

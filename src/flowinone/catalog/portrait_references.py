@@ -44,6 +44,8 @@ def _sources(conn, items):
     sql = """SELECT a.catalog_item_id,a.artifact_type,a.content_json,a.content_text,
                   a.provider,a.input_fingerprint""" + _ELIGIBLE + """
         AND a.artifact_type IN (:kind,'person_pick')
+        AND NOT EXISTS (SELECT 1 FROM person_face_covers c WHERE c.artifact_id=a.id)
+        AND json_type(a.content_json)<>'object'
         AND i.id IN (SELECT value FROM json_each(:ids))"""
     for item, kind, data, origin, library, revision in conn.execute(
             text(sql), {'kind': ARTIFACT, 'ids': json.dumps(sorted(items))}):
@@ -109,7 +111,7 @@ def fallbacks(conn, rows, parents, decisions):
     cards = [row for row in rows.values() if manual.get(row['key']) not in row['members']]
     candidates = {}
     for key, (item, image, source) in selected_portraits(conn,cards).items():
-        if source == 'display-only':
+        if source in ('display-only','indexed_cover'):
             continue
         if source == 'auto_cover' and any(decisions.get((key,i)) == 'accepted'
                                           for i in [item,*parents.get(item,())]):

@@ -830,3 +830,27 @@ def test_conflicting_manual_identity_and_split(review_library):
         assert conn.exec_driver_sql('SELECT count(*) FROM face_decision_log').scalar()>=4
         assert not conn.exec_driver_sql('SELECT 1 FROM face_separations WHERE mode=?',('nsfw',)).first()
     assert not directory(db,'people','general',('eagle',))[key]['suggestions'].get(ids['video'])
+
+
+def test_cover_is_a_live_face_pointer(review_library):
+    from src.flowinone.catalog.face_matching import set_reference
+    from src.flowinone.catalog.person_portraits import selected_portraits,forget_choice
+    from src.flowinone.catalog.portrait_references import _sources
+    import json,base64
+    app,db,ids,key=review_library
+    seed_faces(db,ids)
+    row=directory(db,'people','general',('eagle',))[key]
+    set_reference(db,row,'face-0',False,False,CatalogService(db).catalog_revision(),cover_only=True)
+    with db.engine.connect() as conn:
+        assert not conn.exec_driver_sql('SELECT 1 FROM person_face_references').first()
+    set_reference(db,row,'face-0',False,True,CatalogService(db).catalog_revision())
+    with db.write_transaction() as conn:
+        assert json.loads(conn.exec_driver_sql("SELECT content_json FROM catalog_artifacts WHERE artifact_type='person_pick'").scalar())=={'face_id':'face-0'}
+        assert conn.exec_driver_sql('SELECT face_id FROM person_face_covers WHERE target=?',(key,)).scalar()=='face-0'
+        assert not list(_sources(conn,row['face_items']))
+        _,image,source=selected_portraits(conn,[row])[key]
+        assert source=='indexed_cover'
+        assert base64.b64decode(image)==conn.exec_driver_sql("SELECT jpeg FROM face_observations WHERE id='face-0'").scalar()
+        forget_choice(conn,key)
+        assert not conn.exec_driver_sql('SELECT 1 FROM person_face_covers').first()
+        assert conn.exec_driver_sql('SELECT 1 FROM person_face_references').first()

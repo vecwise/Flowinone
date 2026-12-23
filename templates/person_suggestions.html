@@ -51,6 +51,7 @@
           {% if card.cover %}<span class="directory-cover"><img loading="lazy" src="{{ card.cover }}" alt=""></span>{% endif %}
           查看作品 ↗
         </a>
+        {% if card.evidence.legacy %}<small>補充證據 · 請核對原作</small>{% endif %}
         {% if card.evidence.conflict %}<strong>已有其他署名</strong>{% endif %}
         <small>{{ '依人物封面比對' if card.evidence.cover_source else {'album':'同群相簿（舊版主角配對）','video':'同群影片（舊版片段配對）','face':'人臉比對','cluster':'已關聯人臉群組'}[card.evidence.kind] }} · {{ '強候選' if card.evidence.tier=='strong' else '待複核' }}</small>
         {% if card.photo %}<a target="_blank" rel="noopener" href="{{ card.photo }}">查看配對照片 ↗</a>{% endif %}

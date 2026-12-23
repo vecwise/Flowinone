@@ -319,10 +319,18 @@ def selected_portraits(conn, cards):
         AND ((a.artifact_type=:kind AND i.id IN (SELECT value FROM json_each(:ids)))
           OR (a.artifact_type='person_pick' AND a.id IN (SELECT value FROM json_each(:keys))))"""
     automatic, chosen = {}, {}
+    from .face_index import LIVE, MODEL
+    linked = dict(conn.execute(text("""SELECT c.artifact_id,f.jpeg FROM person_face_covers c
+        JOIN face_observations f ON f.id=c.face_id WHERE c.artifact_id IN (SELECT value FROM json_each(:keys))
+        AND f.id IN (SELECT f.id""" + LIVE + " AND f.id=c.face_id)"),
+        dict(model=MODEL,keys=json.dumps(list(people)))).all())
     for key, item, data, policy in conn.execute(text(sql), dict(kind=ARTIFACT, ids=json.dumps(ids), keys=json.dumps(list(people)))):
         if key in people:
             if item in people[key]['face_items']:
-                chosen[key] = (item, json.loads(data), 'display-only' if policy == 'display-only' else 'manual_cover')
+                if key in linked:
+                    chosen[key] = (item,base64.b64encode(linked[key]).decode('ascii'),'indexed_cover')
+                elif isinstance(image := json.loads(data),str):
+                    chosen[key] = (item,image,'display-only' if policy == 'display-only' else 'manual_cover')
         elif faces := json.loads(data):
             automatic[item] = (item, faces[0]['image'], 'auto_cover')
     selected = {}

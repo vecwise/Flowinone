@@ -61,7 +61,7 @@ def add_suggestions(conn, rows, owners, visible, edges):
         conflict = bool(owners.get(item))
         evidence = dict(evidence, seed=seed, conflict=conflict, library=library)
         candidates = row['suggestions']
-        rank = (evidence['kind']=='cluster', evidence['tier'] == 'strong', evidence.get('score', 0), seed)
+        rank = (evidence['kind']=='cluster', evidence['kind']=='face', evidence['tier'] == 'strong', evidence.get('score', 0), seed)
         if item not in candidates or rank > candidates[item]['rank']:
             candidates[item] = dict(status=status, evidence=evidence, rank=rank)
 
@@ -70,7 +70,8 @@ def add_suggestions(conn, rows, owners, visible, edges):
         if len(keys) == 1:
             key = next(iter(keys))
             if decisions.get((key, seed)) != 'accepted':
-                offer(key, seed, item, evidence)
+                # Legacy matches are evidence for review only. They never create references.
+                offer(key, seed, item, dict(evidence,legacy=True))
     from .face_matching import match
     match(conn, rows, owners, visible, edges, decisions, offer)
     for row in rows.values():
