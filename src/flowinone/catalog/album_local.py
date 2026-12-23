@@ -1,6 +1,6 @@
 """Repartition only connected automatic album evidence, never manual groups."""
 from collections import defaultdict,Counter
-from dataclasses import dataclass,replace
+from dataclasses import dataclass
 from itertools import chain
 
 from src.flowinone.identifiers import new_id
@@ -57,14 +57,23 @@ def plan(d,guards,previous=None,load=None):
     local,aliases = album_cache.canonical(d,guards)
     previous = previous or {}
     token = guards.token()
-    if previous.get('guard')!=token:
+    if previous.get('version')!='local-v2':
         previous = {}
     pending = {f for f,k in d.old.items() if not k}
     cached = previous.get('albums',{})
-    if pending:
-        cached = {a:v for a,v in cached.items() if not any(
-            d.faces[p] in pending for p in local.albums.get(a,()))}
+    # Invalidate only the titles whose decisions changed. A lock on a remote
+    # group cannot cause unrelated automatic memberships to be rewritten.
+    denied = defaultdict(list)
+    for a,t in sorted(guards.rejected):
+        denied[a].append(t)
+    masks = {a:[sorted(f for p in pages if (f:=d.faces.get(p)) and d.old[f] in guards.frozen),
+                sorted(t for title in aliases.get(a,()) for t in denied[title])]
+             for a,pages in d.albums.items()}
+    cached = {a:v for a,v in cached.items() if a not in masks or
+              (v.get('mask')==masks[a] and not any(d.faces[p] in pending for p in local.albums[a]))}
     groups,cache,changed = album_cache.summaries(local,cached,load,split=True)
+    for a in changed & cache.keys():
+        cache[a]['mask'] = masks[a]
     if not changed and not pending and previous:
         return Plan(d.old,previous,[],{},set())
     old = {(a,b):tuple(scores) for a,b,scores in previous.get('links',())}
@@ -73,7 +82,8 @@ def plan(d,guards,previous=None,load=None):
     affected = closure(changed,chain(old.items(),links.items()),groups,d)
     subset = {a:groups[a] for a in sorted(affected)}
     allowed = {k:s for k,s in links.items() if set(k)<=affected and
-               all(guards.permits(local,a,b) for a in aliases[k[0]] for b in aliases[k[1]])}
+               not any(t in local.credits.get(other,set()) for owner,other in (k,k[::-1])
+                       for t in masks[owner][1])}
     parts,_ = album_policy.components(local,subset,allowed)
     result = assign_parts(d.old,groups,parts)
     touched = {f for a in affected for f in groups[a].faces}
@@ -90,7 +100,7 @@ def plan(d,guards,previous=None,load=None):
     moves,added = guards.changes(d,result,touched)
     for a in affected:
         cache[a]['decision'] = 'local'
-    state = dict(guard=token,albums=cache,links=[[a,b,v] for (a,b),v in sorted(links.items())],
+    state = dict(version='local-v2',guard=token,albums=cache,links=[[a,b,v] for (a,b),v in sorted(links.items())],
                  changed=len(changed),affected=len(affected))
     state.update(review(d,local,groups,links,cache,result,guards,load))
     return Plan(result,state,moves,added,affected)

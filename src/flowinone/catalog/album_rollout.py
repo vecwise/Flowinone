@@ -36,11 +36,15 @@ def signature(conn,mode):
 def preview(db,mode):
     revision = CatalogService(db).catalog_revision()
     with db.engine.connect() as conn:
-        locked = album_policy.protected(conn,mode)
+        from .album_guards import Guards
+        guards = Guards.read(conn,mode)
+        locked = guards.frozen
+        library = conn.exec_driver_sql("SELECT source_signature FROM catalog_sync_state WHERE source_kind='eagle'").scalar()
         before = signature(conn,mode)
     d = face_tuning.snapshot(db,mode)
-    groups,edges = album_policy.prepare(d,locked)
-    dest,pairs = album_policy.project(d,groups,edges)
+    from .album_local import plan
+    proposal = plan(d,guards)
+    dest,pairs = proposal.result,proposal.state['pairs']
     moves = sorted((f,c,dest[f]) for f,c in d.old.items() if dest[f]!=c)
     old,new = (face_benchmark.evaluate(d,x,bootstrap=True) for x in (d.old,dest))
     common = set.intersection(*[{a for a,v in face_tuning.votes(d,x).items() if face_tuning.primary(v)}
@@ -62,7 +66,8 @@ def preview(db,mode):
         joins=sum(len(v)>1 for v in sources.values()),locked=len(locked),
         masked=album_linkage.masked_retrieval(d,blind,album_linkage.evidence(d,blind,8)))
     return dict(mode=mode,revision=revision,before=before,moves=moves,report=report,
-                pairs=[[(a,groups[a].representatives[0]),(b,groups[b].representatives[0])] for a,b in pairs],created=sorted(set(dest.values())-set(d.old.values())))
+                pairs=pairs,cache=proposal.state,component='album-cache:'+mode+':'+str(library),
+                created=sorted(set(dest.values())-set(d.old.values())))
 
 
 def validate(report):
@@ -92,22 +97,43 @@ def publish(db,plan):
         conn.exec_driver_sql('BEGIN IMMEDIATE')
         if CatalogService(db).catalog_revision()!=plan['revision'] or signature(conn,mode)!=plan['before']:
             raise ValueError('catalog changed, rerun preview')
-        previous = head(conn,mode)
-        if plan['created']:
-            conn.exec_driver_sql('INSERT INTO face_clusters(mode,id) VALUES(?,?)',
-                                 [(mode,k) for k in plan['created']])
+        install(conn,plan)
+
+
+def install(conn,plan):
+    mode,moves = plan['mode'],plan['moves']
+    plan = plan.copy()
+    if 'cache' in plan:
+        from .album_guards import Guards
+        if plan['cache']['guard']!=Guards.read(conn,mode).token():
+            raise ValueError('manual decisions changed')
+    if 'cache' in plan:
+        cache = plan.pop('cache')
+        save(conn,plan['component'],cache)
+    if not moves and not plan.get('added'):
+        return
+    previous = head(conn,mode)
+    if plan['created']:
+        conn.exec_driver_sql('INSERT INTO face_clusters(mode,id) VALUES(?,?)',
+                             [(mode,k) for k in plan['created']])
+    if moves:
         change(conn,mode,moves)
-        live = set(conn.exec_driver_sql('SELECT DISTINCT cluster FROM face_members WHERE mode=?',(mode,)).scalars())
-        targets = defaultdict(Counter)
-        for _,a,b in moves:
-            if a not in live:
-                targets[a][b]+=1
-        redirects = {a:c.most_common(1)[0][0] for a,c in targets.items()}
-        for a,b in previous.get('redirects',{}).items():
-            redirects.setdefault(a,redirects.get(b,b))
-        key = 'album-v1:'+mode+':'+new_id()
-        save(conn,key,dict(**plan,previous=previous,after=signature(conn,mode)))
-        save(conn,'album-grouping:'+mode,dict(version=key,redirects=redirects,pairs=plan['pairs']))
+    added = plan.get('added',{})
+    if added:
+        conn.exec_driver_sql('INSERT INTO face_members(mode,face,cluster) VALUES(?,?,?)',
+                             [(mode,f,k) for f,k in added.items()])
+    live = set(conn.exec_driver_sql('SELECT DISTINCT cluster FROM face_members WHERE mode=?',(mode,)).scalars())
+    targets = defaultdict(Counter)
+    for _,a,b in moves:
+        if a not in live:
+            targets[a][b]+=1
+    redirects = {a:c.most_common(1)[0][0] for a,c in targets.items()}
+    for a,b in previous.get('redirects',{}).items():
+        redirects.setdefault(a,redirects.get(b,b))
+    key = 'album-v2:'+mode+':'+new_id()
+    save(conn,key,dict(**plan,previous=previous,after=signature(conn,mode)))
+    save(conn,'album-grouping:'+mode,dict(version=key,redirects=redirects,pairs=plan['pairs']))
+
 
 
 def rollback(db,mode):
@@ -117,7 +143,16 @@ def rollback(db,mode):
         run = read(conn,state['version']) if state else None
         if not run or run['mode']!=mode or signature(conn,mode)!=run['after']:
             raise ValueError('no matching version')
-        change(conn,mode,[(f,b,a) for f,a,b in run['moves']])
+        if run.get('added'):
+            frozen = album_policy.protected(conn,mode)
+            if set(run['added'].values()) & frozen:
+                raise ValueError('manual group protected')
+            conn.exec_driver_sql('DELETE FROM face_members WHERE mode=? AND face=? AND NOT pinned AND NOT excluded',
+                                 [(mode,f) for f in run['added']])
+        if run['moves']:
+            change(conn,mode,[(f,b,a) for f,a,b in run['moves']])
+        if run.get('component'):
+            conn.exec_driver_sql('DELETE FROM runtime_state WHERE component=?',(run['component'],))
         if run['created']:
             conn.exec_driver_sql('DELETE FROM face_clusters WHERE mode=? AND id=?',
                                  [(mode,k) for k in run['created']])

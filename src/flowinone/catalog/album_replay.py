@@ -54,7 +54,7 @@ def compare(d,full,incremental,added):
                 scores=[face_benchmark.evaluate(d,x) for x in (full,incremental)])
 
 
-def report(db,mode,seed,runs):
+def benchmark_input(db,mode):
     from .album_rollout import head, read
     from .browse import CatalogService
     revision = CatalogService(db).catalog_revision()
@@ -68,17 +68,34 @@ def report(db,mode,seed,runs):
             if t.startswith(prefix)}
         # Reconstruct the pre-rollout baseline in memory, never overwrite later edits.
         version = head(conn,mode).get('version')
-        if version:
-            for f,old,new in read(conn,version)['moves']:
+        visited = set()
+        while version and version not in visited:
+            visited.add(version)
+            record = read(conn,version)
+            version = record.get('previous',{}).get('version')
+            for f,old,new in record.get('moves',()):
                 if d.old.get(f)==new and not {old,new} & locks:
                     d.old[f]=old
     if CatalogService(db).catalog_revision()!=revision:
         raise ValueError('catalog changed during replay snapshot')
+    return d,locks,blocked,confirmed,rejected
+
+
+def report(db,mode,seed,runs):
+    from .album_guards import Guards
+    from .album_local import plan
+    d,locks,blocked,confirmed,rejected = benchmark_input(db,mode)
+    guards = Guards(frozenset(locks),frozenset(rejected))
     full,_ = album_policy.project(d,*album_policy.prepare(d,locks))
+    target = plan(d,guards).result
     results = []
     for i in range(seed,seed+runs):
         m,stats,added = replay(d,locks,blocked,confirmed,seed=i,rejected=rejected)
-        results.append(dict(seed=i,added=len(added),batches=stats,fixed=fixed_pairs(d,full,m,m,added),**compare(d,full,m,added)))
+        trial = staged(d,guards,i)
+        results.append(dict(seed=i,added=len(added),batches=stats,
+            fixed=fixed_pairs(d,full,m,trial,added),
+            revised=fixed_pairs(d,target,m,trial,added),
+            tuned=compare(d,target,trial,added),**compare(d,full,m,added)))
     return results
 
 
@@ -108,3 +125,21 @@ def fixed_pairs(d,reference,baseline,trial,added):
                 lost=int(positive and before and not after),extra=int(not positive and after),
                 abstained=int(positive and not (new[a] and new[b])))
     return dict(**counts,miss_fingerprint=digest.hexdigest())
+
+
+def staged(d,guards,seed,steps=4):
+    """Replay the worker's actual planner with held-out automatic assignments removed."""
+    from .album_local import plan
+    order = sorted(d.albums)
+    random.Random(seed).shuffle(order)
+    start = int(len(order)*.8)
+    current = {}
+    state = {}
+    for i in range(steps+1):
+        end = start+(len(order)-start)*i//steps
+        albums = {a:d.albums[a] for a in order[:end]}
+        ids = {d.faces[p] for pages in albums.values() for p in pages if p in d.faces}
+        old = {f:d.old[f] if not i or d.old[f] in guards.frozen else current.get(f) for f in ids}
+        trial = plan(replace(d,albums=albums,old=old),guards,state)
+        current,state = trial.result,trial.state
+    return current

@@ -109,3 +109,23 @@ def test_second_subject_routes_to_review_and_never_votes_as_primary():
     p=local.plan(d,Guards())
     assert p.result['1']!=p.result['7']==p.result['8']
     assert len(p.state['secondary'])==1
+
+
+def test_manual_lock_refreshes_only_affected_cache():
+    d=angles(fixture(),[0,.25,.1,.35,.1,.35,3.,3.3])
+    d.old={f:'old-'+f for f in d.faces}
+    base=local.plan(d,Guards())
+    revised=replace(d,old=base.result)
+    locked=Guards(frozenset({base.result['7']}))
+    delta=local.plan(revised,locked,base.state)
+    assert delta.state['changed']==1 and 'a' not in delta.affected
+    assert delta.result==base.result
+
+
+def test_rejected_target_applies_to_all_identical_copies():
+    d=fixture()
+    d.albums['b']=d.albums['a']
+    d.credits['c']={'a'}
+    d.old={f:'group-'+f for f in d.faces}
+    p=local.plan(d,Guards(rejected=frozenset({('b','a')})))
+    assert p.result['1']!=p.result['5']
