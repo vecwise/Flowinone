@@ -10,6 +10,7 @@ from .browse import CatalogService
 from .face_index import LIVE, MODEL
 from .person_portraits import _pick_id
 from .person_registry import register
+from .face_rules import guard, record, separations
 from .portrait_references import fallbacks
 from .user_state import user_state_transaction
 
@@ -27,10 +28,12 @@ def _parents(edges, visible):
     return parents
 
 
-def _automatic(indices, matrix):
+def _automatic(indices, matrix, assignments, separate):
     """A provisional reference must agree with another independent frame."""
     for pos, i in enumerate(indices):
         for j in indices[pos+1:]:
+            if frozenset((assignments[i],assignments[j])) in separate:
+                continue
             if matrix[i] @ matrix[j] >= STRONG:
                 return [i,j]
     return []
@@ -50,6 +53,7 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
     rejected = rejected_pairs(conn,mode,visible,edges,rows)
     parents = _parents(edges, visible)
     blocked = set()
+    separate = separations(conn,mode)
     # Legacy pair evidence has no observation ID. It cannot overrule a
     # correction on either work. Live face-specific evidence may still win.
     corrected = set()
@@ -103,10 +107,11 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
     if not faces:
         return
     matrix = np.stack(vectors)
+    assignments_by_index = [members[f].cluster if f in members else None for f,_,_ in faces]
     references = []
     remaining = {}
     for key, row in rows.items():
-        refs = pinned[key] or _automatic(provisional[key],matrix)
+        refs = pinned[key] or _automatic(provisional[key],matrix,assignments_by_index,separate)
         row['reference_count'] = len(pinned[key])
         row['auto_reference'] = bool(refs and not pinned[key])
         if refs:
@@ -135,6 +140,8 @@ def match(conn, rows, owners, visible, edges, decisions, offer):
                 anchor = members.get(face)
                 if member and ((key,member.cluster) in rejected or
                                (member.target in rows and member.target != key)):
+                    continue
+                if member and anchor and frozenset((member.cluster,anchor.cluster)) in separate:
                     continue
                 if member and anchor and member.cluster != anchor.cluster and member.pinned and not member.target:
                     continue
@@ -183,6 +190,8 @@ def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
         selected = conn.execute(text(sql), dict(model=MODEL,id=face)).first()
         if not selected or selected.item_id not in row['face_items']:
             raise ValueError('請重新選擇人物參考臉。')
+        record(conn,row['mode'],'unreference' if remove else 'reference',target=row['key'],
+               face=face,cluster=cluster,cover=cover)
         if remove:
             conn.exec_driver_sql('DELETE FROM person_face_references WHERE target=? AND face_id=?',
                                  (row['key'],face))
@@ -190,6 +199,7 @@ def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
         if conn.exec_driver_sql('SELECT 1 FROM face_members WHERE mode=? AND face=? AND excluded',
                                 (row['mode'],face)).first():
             raise ValueError('請先復原已排除的人臉。')
+        guard(conn,row['mode'],cluster,row['key'],face)
         if cluster:
             mode, key = row['mode'], row['key']
             changed = conn.exec_driver_sql("""UPDATE face_clusters SET target=?,cover=?

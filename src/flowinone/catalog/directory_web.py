@@ -243,6 +243,7 @@ def _change(row, sources):
 @bp.route('/directory/<key>/edit/', methods=['GET', 'POST'])
 def directory_edit(key):
     from .face_matching import reference_options, set_reference
+    from .face_rules import Dispute
     revision = CatalogService(_database()).catalog_revision()
     row, sources = _row(key), _sources()
     if request.method == 'POST' and request.form.get('action') in ('reference','unreference'):
@@ -251,6 +252,9 @@ def directory_edit(key):
         try:
             set_reference(_database(), row, request.form.get('observation'), request.form['action']=='unreference',
                           bool(request.form.get('cover')), revision)
+        except Dispute as exc:
+            from .face_web import disputed
+            return disputed(exc)
         except ValueError as exc:
             abort(409, description=str(exc))
         return redirect(_url('directory_edit',key=key,refs=1) + '#references',303)

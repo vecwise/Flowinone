@@ -802,3 +802,31 @@ def test_stable_person_registry(review_library):
     assert people()[key]['label']=='New Name'
     ClassificationService(db).update(ids['video'],{'people':['Another']})
     assert all(r['person_id'] for r in people().values())
+
+
+def test_conflicting_manual_identity_and_split(review_library):
+    from src.flowinone.catalog.face_matching import set_reference
+    from src.flowinone.catalog.face_rules import separations
+    app,db,ids,key=review_library
+    seed_faces(db,ids)
+    client=app.test_client()
+    page=BeautifulSoup(client.get('/faces/'+SCOPE).data,'html.parser')
+    url=page.select_one('.face-people a')['href']
+    csrf=page.select_one('input[name=csrf_token]')['value']
+    rows=directory(db,'people','general',('eagle',))
+    other=next(k for k in rows if k!=key)
+    set_reference(db,rows[key],'face-0',False,True,CatalogService(db).catalog_revision())
+    def edit(action,**kwargs):
+        return client.post(url,data=dict(csrf_token=csrf,action=action,**kwargs))
+    assert edit('identity',target=other).status_code==409
+    assert edit('exclude',face='face-0').status_code==409
+    with db.engine.connect() as conn:
+        assert conn.exec_driver_sql('SELECT target FROM person_face_references').scalar()==key
+        assert conn.exec_driver_sql('SELECT COUNT(*) FROM face_disputes').scalar()==2
+        assert not conn.exec_driver_sql('SELECT target FROM face_clusters').scalar()
+    assert edit('split',face='face-2').status_code==303
+    with db.engine.connect() as conn:
+        assert len(separations(conn,'general'))==1 and not separations(conn,'nsfw')
+        assert conn.exec_driver_sql('SELECT count(*) FROM face_decision_log').scalar()>=4
+        assert not conn.exec_driver_sql('SELECT 1 FROM face_separations WHERE mode=?',('nsfw',)).first()
+    assert not directory(db,'people','general',('eagle',))[key]['suggestions'].get(ids['video'])

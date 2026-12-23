@@ -109,6 +109,8 @@ def review(db, row, tokens, action, revision):
             item = selected[value]
             suggestion = row['suggestions'][item]
             evidence = suggestion['evidence']
+            from .face_rules import record
+            record(conn,row['mode'],action,target=row['key'],item=item,previous=suggestion['status'])
             person = None
             if suggestion['status'] == 'accepted':
                 if action != 'pending':

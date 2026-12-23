@@ -8,6 +8,7 @@ from src.flowinone.web.browse_modes import current_mode
 from . import face_jobs, face_review
 from .face_identity import clues
 from .person_registry import register
+from .face_rules import Dispute, record
 from .user_state import user_state_transaction
 from src.flowinone.identifiers import utc_now_text
 from .aliases import AliasMap
@@ -119,6 +120,18 @@ def faces_auto():
 
 @bp.post('/faces/<key>/')
 def faces_edit(key):
+    try:
+        return _edit(key)
+    except Dispute as exc:
+        return disputed(exc)
+
+
+def disputed(exc):
+    exc.save(_database())
+    return render_template('face_dispute.html',reason=str(exc),link=_url),409
+
+
+def _edit(key):
     db, mode = _database(), current_mode()
     if 'eagle' not in _sources():
         abort(404)
@@ -140,12 +153,15 @@ def faces_edit(key):
         if action in ('pending', 'reviewed'):
             try:
                 face_review.decide(conn, mode, data[key], request.form.get('signature'), action)
+                record(conn,mode,action,cluster=key,signature=request.form.get('signature'))
             except ValueError as exc:
                 abort(409, description=str(exc))
         else:
             try:
                 key = edit(conn, mode, data[key], action, set(request.form.getlist('face')),
                            label, target, data.get(request.form.get('other')))
+            except Dispute:
+                raise
             except ValueError as exc:
                 abort(400, description=str(exc))
     return redirect(_url('faces', key=key, tab=request.args.get('tab'),
@@ -300,6 +316,8 @@ def identities(key):
                 abort(400)
             try:
                 set_reference(db,row,face,False,True,revision,cluster=choice['id'])
+            except Dispute as exc:
+                return disputed(exc)
             except ValueError as exc:
                 abort(409, description=str(exc))
             status = 'linked'
@@ -309,6 +327,7 @@ def identities(key):
                 if CatalogService(db).catalog_revision()!=revision:
                     abort(409)
                 args = (mode,choice['id'],key)
+                record(conn,mode,action,cluster=choice['id'],target=key)
                 if action=='pending':
                     conn.exec_driver_sql('DELETE FROM face_identity_decisions WHERE mode=? AND cluster=? AND target=?',args)
                 else:

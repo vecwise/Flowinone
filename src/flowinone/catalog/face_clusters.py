@@ -135,9 +135,14 @@ def groups(rows, visible, edges, people):
 
 
 def edit(conn, mode, group, action, selected, label, target, destination):
+    from .face_rules import guard, inherit, record, Dispute
     key = group['id']
+    record(conn,mode,action,cluster=key,previous=group['target'],target=target,
+           faces=sorted(selected),other=destination['id'] if destination else None,
+           previous_label=group['label'],label=label,previous_cover=group['cover'])
     members = group['excluded'] if action == 'restore' else group['faces']
     if action == 'identity':
+        guard(conn,mode,key,target)
         conn.exec_driver_sql('UPDATE face_clusters SET label=?,target=? WHERE mode=? AND id=?',
                              (label, target, mode, key))
         conn.exec_driver_sql('UPDATE face_members SET pinned=1 WHERE mode=? AND cluster=?', (mode,key))
@@ -145,6 +150,18 @@ def edit(conn, mode, group, action, selected, label, target, destination):
     if action == 'merge':
         if not destination or destination['id'] == key or not destination['faces']:
             raise ValueError('請選擇另一個群組。')
+        other = destination['id']
+        if destination['target'] and not group['target']:
+            raise ValueError('請從已關聯人物的群組發起合併。')
+        target = group['target']
+        if target:
+            guard(conn,mode,other,target)
+        refs = {r[0] for r in conn.exec_driver_sql('''SELECT DISTINCT r.target FROM person_face_references r
+             JOIN face_members m ON m.face=r.face_id WHERE m.mode=? AND m.cluster IN (?,?)
+             AND r.target LIKE ?''',(mode,key,other,f'dir-people-{mode}-%'))}
+        if len(refs)>1:
+            raise Dispute(mode,key,sorted(refs)[0],'','兩群已有不同參考臉')
+        inherit(conn,mode,other,key,False)
         # Keep the current group and its display settings.
         conn.exec_driver_sql('UPDATE face_members SET cluster=?, pinned=1 WHERE mode=? AND cluster IN (?,?)',
                              (key, mode, key, destination['id']))
@@ -152,6 +169,12 @@ def edit(conn, mode, group, action, selected, label, target, destination):
         return key
     if not selected or not selected <= {r.id for r in members}:
         raise ValueError('請選擇目前群組中的人臉。')
+    if action=='exclude':
+        ref = conn.exec_driver_sql("""SELECT face_id,target FROM person_face_references
+            WHERE face_id IN (SELECT value FROM json_each(?)) AND target LIKE ?""",
+            (json.dumps(sorted(selected)),f'dir-people-{mode}-%')).first()
+        if ref:
+            raise Dispute(mode,key,ref.target,ref.face_id,'要排除的臉已是人工參考臉')
     if action == 'cover' and len(selected) == 1:
         conn.exec_driver_sql('UPDATE face_clusters SET cover=? WHERE mode=? AND id=?',
                              (next(iter(selected)),mode,key))
@@ -160,6 +183,9 @@ def edit(conn, mode, group, action, selected, label, target, destination):
         conn.exec_driver_sql('INSERT INTO face_clusters(mode,id) VALUES(?,?)', (mode,key))
     elif action not in ('exclude','restore'):
         raise ValueError('封面限一張。拆分時請至少留一張在原群組。')
+    if action=='split':
+        inherit(conn,mode,group['id'],key,True)
+        record(conn,mode,'separate',cluster=group['id'],other=key)
     ids = json.dumps(sorted(selected))
     if action in ('split','exclude'):
         conn.exec_driver_sql("""UPDATE face_clusters SET cover=NULL WHERE mode=? AND id=?
