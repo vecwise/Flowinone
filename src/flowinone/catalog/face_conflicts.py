@@ -145,7 +145,7 @@ def face_conflicts():
                 abort(409)
             decide(conn,mode,row,people,request.form.get('action'),request.form.get('target',''))
         return redirect(_url('face_conflicts'),303)
-    tabs = dict(all='待處理',albums='跨署名主群',similar='跨署名相似相簿',fragmented='同署名異群',uncertain='增量待核對',manual='人工判定',credit='署名或標籤',mixed='多個姓名',done='已核對')
+    tabs = dict(all='待處理',albums='跨署名主群',similar='跨署名相似相簿',fragmented='同署名異群',uncertain='增量待核對',secondary='相簿次群',manual='人工判定',credit='署名或標籤',mixed='多個姓名',done='已核對')
     tab = request.args.get('tab','all')
     if tab not in tabs:
         abort(404)
@@ -156,14 +156,15 @@ def face_conflicts():
     sections['similar'] = [pair for pair in pairs if all(
         len(sample.credits.get(a,()))==1 and any(sample.faces.get(p)==f for p in sample.albums.get(a,()))
         for a,f in pair) and sample.credits[pair[0][0]]!=sample.credits[pair[1][0]]]
-    sections['uncertain'] = [pair for pair in cache.get('uncertain',[]) if all(
-        any(sample.faces.get(p)==f for p in sample.albums.get(a,())) for a,f in pair)
-        and sample.old[pair[0][1]]!=sample.old[pair[1][1]]]
+    for section in ('uncertain','secondary'):
+        sections[section] = [pair for pair in cache.get(section,[]) if all(
+            any(sample.faces.get(p)==f for p in sample.albums.get(a,())) for a,f in pair)
+            and sample.old[pair[0][1]]!=sample.old[pair[1][1]]]
     from .face_tuning import fragmented
     sections['fragmented'] = fragmented(sample)
     cards,page,pages = _page(sections[tab])
     similar = []
-    if tab in ('similar','fragmented','uncertain'):
+    if tab in ('similar','fragmented','uncertain','secondary'):
         for pair in cards:
             similar.append([(sample.old[f], f, people.get('dir-people-'+mode+'-'+next(iter(sample.credits.get(a,())),''),'未署名'))
                             for a,f in pair])

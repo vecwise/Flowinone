@@ -69,7 +69,7 @@ def plan(d,guards,previous=None,load=None):
         return Plan(d.old,previous,[],{},set())
     old = {(a,b):tuple(scores) for a,b,scores in previous.get('links',())}
     links = {k:v for k,v in old.items() if changed.isdisjoint(k)}
-    links.update(album_linkage.evidence(d,groups,8,changed=changed))
+    links.update(album_linkage.evidence(local,groups,8,changed=changed))
     affected = closure(changed,chain(old.items(),links.items()),groups,d)
     subset = {a:groups[a] for a in sorted(affected)}
     allowed = {k:s for k,s in links.items() if set(k)<=affected and
@@ -92,4 +92,37 @@ def plan(d,guards,previous=None,load=None):
         cache[a]['decision'] = 'local'
     state = dict(guard=token,albums=cache,links=[[a,b,v] for (a,b),v in sorted(links.items())],
                  changed=len(changed),affected=len(affected))
+    state.update(review(d,local,groups,links,cache,result,guards,load))
     return Plan(result,state,moves,added,affected)
+
+
+def review(d,local,groups,links,cache,result,guards,load):
+    """Reconstruct missing representatives for review only, never as merge votes."""
+    from .album_consensus import core
+    views = groups.copy()
+    missing = {a for a in d.albums.keys()-groups.keys() if len(d.credits.get(a,()))<=1
+               and any(p in d.faces and d.old[d.faces[p]] in guards.frozen for p in d.albums[a])}
+    if load and missing:
+        needed = {d.faces[p] for a in missing for p in d.albums[a] if p in d.faces}
+        needed.update(f for g in groups.values() for f in g.representatives)
+        load(needed-d.vectors.keys())
+    for a in missing:
+        if g:=core(d,a,.40,8):
+            views[a] = g
+    candidates = links.copy()
+    if missing:
+        candidates.update(album_linkage.evidence(d,views,8,changed=missing))
+    pairs,uncertain = [],[]
+    for (a,b),(center,two,_) in sorted(candidates.items(),key=lambda kv:(-kv[1][0],kv[0])):
+        if center<.60 or two<.50:
+            continue
+        pair = [(i,views[i].representatives[0]) for i in (a,b)]
+        x,y = (d.credits.get(i,set()) for i in (a,b))
+        if x and y and x!=y:
+            pairs.append(pair)
+        elif (center>=.80 and two>=.70 and guards.permits(local,a,b)
+              and result[pair[0][1]]!=result[pair[1][1]]):
+            uncertain.append(pair)
+    secondary = [[(a,groups[a].representatives[0]),(a,v['secondary'][0])]
+                 for a,v in sorted(cache.items()) if v.get('secondary')]
+    return dict(pairs=pairs,uncertain=uncertain,secondary=secondary)

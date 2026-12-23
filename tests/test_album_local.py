@@ -80,3 +80,32 @@ def test_incremental_and_full_respect_locked_and_rejected():
     p=local.plan(d,policy)
     assert p.result['1']!=p.result['3']
     assert p.result['8']=='4' and 'd' not in p.affected
+
+
+def test_independent_views_still_count_when_one_page_is_shared():
+    d=fixture()
+    d.albums['a'].add('5')
+    d.albums['b'].add('5')
+    d.old={f:'previous-'+f for f in d.faces}
+    p=local.plan(d,Guards())
+    assert p.result['1']==p.result['3']!=p.result['5']
+    assert p.result['1']!=p.result['7']
+    assert p.state['pairs']
+
+
+def test_competing_credits_cannot_join_via_unsigned_or_frozen_views():
+    d=fixture()
+    d.credits.pop('b')
+    d.old={f:'previous-'+f for f in d.faces}
+    p=local.plan(d,Guards(frozenset({'previous-7','previous-8'})))
+    assert p.result['1']!=p.result['5'] and p.result['7']=='previous-7'
+    assert any('d' in {a for a,f in pair} for pair in p.state['pairs'])
+
+
+def test_second_subject_routes_to_review_and_never_votes_as_primary():
+    d=angles(fixture(),[0,.22,.44,.66,.88,1.1,3.,3.3])
+    d.albums={'a':set(d.faces)}
+    d.old=dict.fromkeys(d.faces)
+    p=local.plan(d,Guards())
+    assert p.result['1']!=p.result['7']==p.result['8']
+    assert len(p.state['secondary'])==1
