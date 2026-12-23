@@ -3,7 +3,18 @@ import os
 from pathlib import Path
 import shutil
 
+from src.flowinone.identifiers import utc_now_text
 from src.flowinone.resource_library.jobs import JobQueue
+
+
+def model_directory():
+    """Resolve local weights for both the worker and on-demand analysis."""
+    configured = os.environ.get('FLOWINONE_FACE_MODEL_DIR')
+    if configured:
+        return Path(configured).expanduser()
+    default = Path.home() / '.insightface/models/buffalo_l'
+    companion = Path(__file__).resolve().parents[4] / 'EAGLE資料處理/work/face_models/buffalo_l'
+    return companion if not default.exists() and companion.is_dir() else default
 
 
 def enabled(conn):
@@ -22,6 +33,13 @@ def enqueue(db, only=None):
         if only is None or mode == only:
             payload = dict(mode=mode, library=library)
             jobs = [j for j in active if j['payload'] == payload]
+            # Only manual refreshes bring a delayed retry forward.
+            if only and any(j['status']=='retry' for j in jobs):
+                now = utc_now_text()
+                with db.write_transaction() as conn:
+                    for job in jobs:
+                        conn.exec_driver_sql("""UPDATE processing_jobs SET run_after=?,updated_at=?
+                            WHERE id=? AND status='retry' AND run_after>?""", (now,now,job['id'],now))
             if any(j['status'] in ('pending', 'retry') for j in jobs):
                 continue
             # A sync during a long scan needs a second pass over the new inputs.
@@ -39,10 +57,11 @@ def run(db, mode, library):
         with db.engine.connect() as conn:
             if enabled(conn).get(mode) != library:
                 return
-        directory = os.environ.get('FLOWINONE_FACE_MODEL_DIR') or Path.home() / '.insightface/models/buffalo_l'
+        directory = model_directory()
         ffmpeg = shutil.which('ffmpeg')
         if not ffmpeg:
             raise RuntimeError('請先安裝 FFmpeg。')
         stats = refresh(db, mode, directory, 2, ffmpeg, lambda *_: None, photos=None, expected_library=library)
         if stats['errors']:
             raise RuntimeError(f"有 {stats['errors']} 件作品無法分析。")
+        return stats

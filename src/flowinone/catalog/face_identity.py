@@ -86,3 +86,23 @@ def rejected_pairs(conn, mode, visible, edges, rows):
     clues(conn,mode,visible,data.values(),people)
     return {(key,r['id']) for key in keys for r in candidates(conn,mode,data.values(),key)
             if r['status']=='rejected'}
+
+
+def identity_queue(db, mode, keys):
+    """Project the same review evidence for one person or a directory filter."""
+    from .face_clusters import groups, observations
+    from .home_scope import browse_scope
+
+    visible, edges = browse_scope(db,mode,('eagle',))
+    by_person = defaultdict(list)
+    with db.engine.connect() as conn:
+        people = {f'dir-people-{mode}-{ref}': label for ref,label,item in
+                  _links(conn,'people',mode,AliasMap(conn)) if item in visible}
+        faces = [r for r in observations(conn,mode,visible) if r.cluster and not r.excluded]
+        data = groups(faces,visible,edges,people)
+        clues(conn,mode,visible,data.values(),people)
+        for group in data.values():
+            for key in {group['target'], *(h['key'] for h in group['clues'])}:
+                if key in keys:
+                    by_person[key].append(group)
+        return {key:candidates(conn,mode,by_person[key],key) for key in keys}

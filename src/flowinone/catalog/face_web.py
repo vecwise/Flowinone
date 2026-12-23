@@ -275,7 +275,7 @@ def identities(key):
     from collections import Counter
     from .browse import CatalogService
     from .directory_web import _row
-    from .face_identity import candidates
+    from .face_identity import identity_queue
     from .face_matching import set_reference
 
     db, mode = _database(), current_mode()
@@ -283,13 +283,8 @@ def identities(key):
     row = _row(key, refresh=request.method=='POST')
     if row['kind'] != 'people' or 'eagle' not in _sources():
         abort(404)
-    visible, edges = browse_scope(db, mode, ('eagle',))
-    with db.engine.connect() as conn:
-        people = _people(conn, mode, visible)
-        faces = [r for r in observations(conn,mode,visible) if r.cluster and not r.excluded]
-        data = groups(faces,visible,edges,people)
-        clues(conn,mode,visible,data.values(),people)
-        choices = candidates(conn,mode,data.values(),key)
+    visible, _ = browse_scope(db, mode, ('eagle',))
+    choices = identity_queue(db,mode,{key})[key]
     statuses = dict(pending='待確認',linked='已關聯',later='稍後確認',rejected='已排除')
     status = request.args.get('status','pending')
     if status not in statuses:

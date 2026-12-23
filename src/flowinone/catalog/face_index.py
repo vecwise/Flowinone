@@ -155,12 +155,17 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
     def scan(pair):
         row, count = pair
         try:
-            return observe(model, row, timed_frames(root, row, ffmpeg, samples=count), signature)
+            faces = observe(model, row, timed_frames(root, row, ffmpeg, samples=count), signature)
+            # Only retry newly scanned videos, never the entire historical library.
+            if expected_library and row.item_type == 'video' and not faces and count < 24:
+                count = 24
+                faces = observe(model, row, timed_frames(root, row, ffmpeg, samples=count), signature)
+            return row, count, faces
         except (OSError, RuntimeError, ValueError, model.cv.error):
             return None
 
     errors = total = 0
-    batch_size = 24 if retry_missing_videos else 128
+    batch_size = 24 if retry_missing_videos or expected_library else 128
     with ThreadPoolExecutor(workers) as pool:
         for start in range(0, len(work), batch_size):
             if expected_library:
@@ -169,7 +174,11 @@ def refresh(db, mode, model_dir, workers, ffmpeg, progress, *, photos=4, frames=
                     if enabled(conn).get(mode) != expected_library:
                         return dict(checked=start, observations=total, errors=errors)
             batch = work[start:start+batch_size]
-            results = [(r,n,f) for (r,n),f in zip(batch,pool.map(scan,batch)) if f is not None]
+            results = [result for result in pool.map(scan,batch) if result is not None]
+            if expected_library:
+                with db.engine.connect() as conn:
+                    if enabled(conn).get(mode) != expected_library:
+                        return dict(checked=start, observations=total, errors=errors)
             errors += len(batch) - len(results)
             total += sum(len(f) for _,_,f in results)
             if results:

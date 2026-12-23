@@ -63,7 +63,13 @@ def timed_frames(root, row, ffmpeg, retry_missing=False, samples=None):
         raise ValueError('無效的 Eagle 作品識別。')
     if row.item_type == 'image':
         path = _original(root, row.source_key, row.ext)
-        frame = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        raw = path.read_bytes()
+        if not raw:
+            raise ValueError('圖片內容為空。')
+        frame = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None and raw.startswith(b'\xff\xd8') and not raw.endswith(b'\xff\xd9'):
+            # Recover JPEG scanlines in memory without changing global Pillow settings.
+            frame = cv2.imdecode(np.frombuffer(raw + b'\xff\xd9', np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             # Some OpenCV builds have no GIF decoder. Read only the first frame.
             from PIL import Image, ImageOps

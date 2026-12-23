@@ -213,3 +213,8 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 原本相簿只開啟舊主角配對。現在以同一個持久群組為準。CI 的
 `test_sync_indexes_new_face_pages_and_opens_reader` 從群組開啟相簿並核對回鏈，
 `test_face_library_desktop` 在 1280×900 和 1440×900 核對圖集、圖片、影片的群組連結及管理流程。
+
+### 人臉增量工作遇到未完整寫入的 JPEG
+
+CI 的 `test_truncated_jpeg_is_read_in_memory` 使用合成 JPEG，驗證解碼成功並逐位元組核對原檔。
+`test_manual_update_retries_one_delayed_job` 驗證一般同步遵守重試延遲，手動立即更新會提前同一筆重試，沒有新增工作。

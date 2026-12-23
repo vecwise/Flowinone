@@ -111,6 +111,11 @@ def directory_page(kind):
             and (not request.args.get('favorite') or r['key'] in favorites)]
     if kind == 'people' and request.args.get('missing'):
         rows = [r for r in rows if not r.get('reference_source')]
+    if kind == 'people' and request.args.get('recurring'):
+        from .face_identity import identity_queue
+        queue = identity_queue(db,mode,{r['key'] for r in rows}) if rows and 'eagle' in sources else {}
+        rows = [r for r in rows if any(c['status']=='pending' and c['signed']>=2
+                                      for c in queue.get(r['key'],()))]
     rows.sort(key=lambda r: (r['label'].casefold(), r['key']))
     if order in ('count', 'recent'):
         rows.sort(key=lambda r: r[order], reverse=True)

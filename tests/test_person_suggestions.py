@@ -650,7 +650,12 @@ def test_identity_confirmation_desktop(review_library, width):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel='chrome')
             page = browser.new_page(viewport=dict(width=width,height=900))
-            page.goto(f'http://127.0.0.1:{server.server_port}'+url)
+            page.goto(f'http://127.0.0.1:{server.server_port}/directory/people/{SCOPE}')
+            page.get_by_label('缺少參考臉').check()
+            page.get_by_label('跨作品待確認').check()
+            page.get_by_role('search',name='篩選目錄').get_by_role('button',name='搜尋').click()
+            expect(page.locator('.directory-grid article')).to_have_count(1)
+            page.get_by_text('確認人臉',exact=True).click()
             expect(page.locator('[data-identity]')).to_contain_text('署名 2 / 3 件')
             expect(page.locator('[data-identity] img')).to_have_count(2)
             page.get_by_text('不是本人', exact=True).click()
@@ -723,3 +728,58 @@ def test_coverage_and_legacy_corrections(review_library,monkeypatch):
         inputs = person_portraits._origins(conn,{ids['eagle-general-video']})
     monkeypatch.setattr(person_portraits,'_inputs',lambda *_: ('a'*64,None,inputs))
     assert person_portraits.refresh(db,'general',None,1,None,None)=={'checked':0}
+
+
+def test_worker_dense_retry_and_disable(review_library,tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from src.flowinone.catalog import face_index, face_jobs, album_face_model, video_face_scan
+    app,db,ids,_ = review_library
+    target,library = ids['video'],'a'*64
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO face_auto_index VALUES (?,'general')",(library,))
+    seen = []
+    monkeypatch.setenv('FLOWINONE_FACE_MODEL_DIR',str(tmp_path))
+    assert face_jobs.model_directory()==tmp_path
+    monkeypatch.setattr(face_jobs.shutil,'which',lambda _: 'ffmpeg')
+    monkeypatch.setattr(face_index,'inputs',lambda *_:{target})
+    monkeypatch.setattr(video_face_scan,'indexed_root',lambda *_:(library,tmp_path))
+    monkeypatch.setattr(album_face_model,'BuffaloFaceModels',lambda *a,**kw:SimpleNamespace())
+    monkeypatch.setattr(face_index,'timed_frames',lambda root,row,ffmpeg,samples: seen.append(samples))
+    monkeypatch.setattr(face_index,'observe',lambda *_:[])
+    assert face_jobs.run(db,'general',library)['checked']==1
+    assert seen==[3,24]
+    assert face_jobs.run(db,'general',library)['checked']==0
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE catalog_origins SET metadata_json=json_set(metadata_json,'$.source_fingerprint','next') WHERE catalog_item_id=?",(target,))
+    assert face_jobs.run(db,'general',library)['checked']==1
+    assert seen==[3,24,3,24]
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("DELETE FROM face_scan_inputs WHERE item_id=?",(target,))
+    def cancel(*_):
+        with db.write_transaction() as conn:
+            conn.exec_driver_sql("DELETE FROM face_auto_index")
+        return []
+    monkeypatch.setattr(face_index,'observe',cancel)
+    assert face_jobs.run(db,'general',library)['checked']==0
+    with db.engine.connect() as conn:
+        assert not conn.exec_driver_sql('SELECT 1 FROM face_scan_inputs WHERE item_id=?',(target,)).first()
+
+
+def test_manual_update_retries_one_delayed_job(review_library):
+    from src.flowinone.catalog import face_jobs
+    from src.flowinone.resource_library.jobs import JobQueue
+
+    _,db,_,_ = review_library
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("INSERT INTO face_auto_index VALUES (?,'general')",('a'*64,))
+    face_jobs.enqueue(db)
+    queue = JobQueue(db)
+    job, = queue.list_active('catalog_face_index')
+    future = '2099-01-01T00:00:00+00:00'
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql("UPDATE processing_jobs SET status='retry',run_after=? WHERE id=?",(future,job['id']))
+    face_jobs.enqueue(db)
+    assert queue.get(job['id'])['run_after']==future
+    face_jobs.enqueue(db,'general')
+    active, = queue.list_active('catalog_face_index')
+    assert active['id']==job['id'] and active['run_after']<future

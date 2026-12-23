@@ -187,12 +187,11 @@ def analyze(db, mode, source, item_id, kind):
     # Revalidate visibility after the queue wait, before reading any source files.
     analysis_target(db, mode, (source,), item_id, kind)
     if kind == 'faces':
-        import os
         import shutil
-        from pathlib import Path
+        from .face_jobs import model_directory
         from filelock import FileLock
         from .face_index import refresh
-        directory = os.environ.get('FLOWINONE_FACE_MODEL_DIR') or Path.home() / '.insightface/models/buffalo_l'
+        directory = model_directory()
         with FileLock(str(db.path) + '.faces.lock', timeout=0):
             stats = refresh(db, mode, directory, 1, shutil.which('ffmpeg'), lambda *_: None, item_id=item_id)
         if stats.get('errors') and not stats.get('observations'):

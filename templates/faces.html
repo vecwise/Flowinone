@@ -17,7 +17,7 @@
     <details class="face-settings">
       <summary>自動更新 · {{ '已開啟' if auto else '未開啟' }}</summary>
       <form method="post" action="{{ link('faces_auto') }}">{{ token() }}
-        <p>開啟後會立即在本機分析此模式的 Eagle 作品。之後每次同步會補掃新增或變更的作品，並保存人臉縮圖和特徵。</p>
+        <p>開啟後會立即在本機分析此模式的 Eagle 作品。同步後補掃新增或變更的圖片與影片。影片先取 3 個時間點，未偵測到臉時再取 24 點。縮圖與特徵保存在本機。</p>
         <button name="enable" value="{{ 0 if auto else 1 }}" class="action-button">{{ '關閉自動更新' if auto else '開啟自動更新' }}</button>
         {% if auto %}<button name="enable" value="1" class="action-button">立即更新</button>{% endif %}
       </form>

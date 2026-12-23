@@ -63,3 +63,18 @@ def test_24_samples_use_available_video_when_container_has_a_long_tail(monkeypat
     assert len(output)==len({s for s,_ in output})==24
     assert all(0 < s < 20 for s,_ in output)
     assert len(seeks)==len(set(seeks))==28
+
+
+def test_truncated_jpeg_is_read_in_memory(monkeypatch,tmp_path):
+    from src.flowinone.catalog import person_portraits,album_face_scan
+    import cv2
+    import numpy as np
+
+    raw = cv2.imencode('.jpg',np.random.default_rng(9).integers(0,255,(256,256,3),dtype=np.uint8))[1].tobytes()[:-100]
+    path = tmp_path/'truncated.jpg'
+    path.write_bytes(raw)
+    monkeypatch.setattr(album_face_scan,'_original',lambda *_:path)
+    row = SimpleNamespace(item_type='image',source_key='Sample',ext='jpg')
+    [(time,frame)] = person_portraits.timed_frames(tmp_path,row,None)
+    assert time is None and frame.shape==(256,256,3)
+    assert path.read_bytes()==raw
