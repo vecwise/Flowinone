@@ -10,6 +10,7 @@
 {% endfor %}</nav>
 {% for card in cards %}
 <article class="identity-conflict">
+  {% if card.audit %}<p>跨署名主群 · {{ card.audit.names }} 個姓名 · {{ card.audit.albums }} 本相簿 · {{ card.audit.pairs }} 對。請先核對別名及共同出演者。</p>{% endif %}
   <h2>{{ tabs[card.kind] }} · <a href="{{ link('faces',key=card.group.id) }}">{{ card.group.name }}</a> · {{ card.group.count }} 件作品</h2>
   <div class="directory-bar">
   {% for f in card.samples %}<a href="{{ links[f.id] }}"><img width="90" height="90" src="{{ images[f.id] }}" alt="查看來源 {{ loop.index }}"></a>{% endfor %}

@@ -125,6 +125,11 @@ def face_conflicts():
     visible,edges = browse_scope(db,mode,('eagle',))
     with db.engine.connect() as conn:
         rows,people = conflicts(conn,mode,visible,edges)
+        from .face_tuning import read_sample, audit
+        sample = read_sample(conn,mode,visible,edges,vectors=False)
+        mixed = audit(sample,sample.old)
+        for row in rows:
+            row['audit'] = mixed.get(row['group']['id'])
     if request.method=='POST':
         row = next((r for r in rows if r['token']==request.form.get('token')),None)
         if not row:
@@ -135,12 +140,14 @@ def face_conflicts():
                 abort(409)
             decide(conn,mode,row,people,request.form.get('action'),request.form.get('target',''))
         return redirect(_url('face_conflicts'),303)
-    tabs = dict(all='待處理',manual='人工判定',credit='署名或標籤',mixed='多個姓名',done='已核對')
+    tabs = dict(all='待處理',albums='跨署名主群',manual='人工判定',credit='署名或標籤',mixed='多個姓名',done='已核對')
     tab = request.args.get('tab','all')
     if tab not in tabs:
         abort(404)
     sections = {k:[r for r in rows if (r['done'] if k=='done' else
                 not r['done'] and k in ('all',r['kind']))] for k in tabs}
+    sections['albums'] = sorted([r for r in rows if r['audit'] and not r['done']],
+                                key=lambda r:-r['audit']['pairs'])
     cards,page,pages = _page(sections[tab])
     ids = {f.id for r in cards for f in r['samples']}
     ids.update(i for r in cards for i in r['portraits'].values())
