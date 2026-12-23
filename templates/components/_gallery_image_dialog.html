@@ -11,6 +11,14 @@
       <button type="button" class="action-button" data-gallery-image-related hidden>看相關圖集</button>
       {% if album_detail.topic_collections %}<button type="button" class="action-button" data-gallery-image-collections>查看主題 Collection</button>{% endif %}
     </div>{% endif %}
+    {% if cover_album %}
+    <details class="gallery-card-more reader-item-menu" name="gallery-card-more" data-viewer-cover="{{ cover_album.metadata.manual_cover_item_id|default('') }}" hidden>
+      <summary class="gallery-icon-button" aria-label="本張圖片更多操作" title="本張圖片更多操作">⋯</summary>
+      <div class="gallery-card-more-actions" role="group" aria-label="圖片操作">
+        {% with cover_member='' %}{% include 'components/_album_cover_form.html' %}{% endwith %}
+      </div>
+    </details>
+    {% endif %}
     <button type="button" class="action-button" data-gallery-image-close autofocus>關閉</button>
   </div>
   <div class="gallery-image-stage">

@@ -46,7 +46,9 @@ html[data-ui] .media-gallery .gallery-results-heading { align-items: center; fle
 .gallery-image-toolbar { display: flex; align-items: center; gap: 12px; }
 .gallery-image-toolbar > [data-gallery-image-position] { flex: none; font-variant-numeric: tabular-nums; }
 .gallery-image-continuation { display: flex; justify-content: flex-end; gap: 8px; min-width: 0; }
-.gallery-image-toolbar [data-gallery-image-close] { margin-inline-start: auto; }
+.gallery-image-toolbar [data-viewer-cover],
+.gallery-image-toolbar:not(:has([data-viewer-cover])) [data-gallery-image-close] { margin-inline-start: auto; }
+.gallery-image-toolbar [data-viewer-cover] > .gallery-card-more-actions { top: calc(100% + 6px); }
 .gallery-image-continuation [hidden] { display: none; }
 .gallery-image-continuation a { min-width: 0; }
 .gallery-image-continuation a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

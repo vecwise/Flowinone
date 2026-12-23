@@ -173,6 +173,8 @@
 .navigator-folder-crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 .eagle-folder-paths { display: grid; flex-basis: 100%; min-width: 0; gap: 4px; font-size: .875rem; }
 .media-reading-info > .eagle-folder-paths { margin-top: 10px; }
+.eagle-folder-path { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.eagle-folder-path [data-open-album] { font-weight: 650; white-space: nowrap; }
 .eagle-folder-paths ol {
     display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px;
     margin: 0; padding: 0; list-style: none;

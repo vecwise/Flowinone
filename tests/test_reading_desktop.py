@@ -116,11 +116,27 @@ def test_single_page_reader_saves_loaded_pages_and_returns_to_appended_cover(alb
             bounds = image.bounding_box()
             assert bounds['width'] / bounds['height'] == pytest.approx(2 / 3, abs=.01)
             assert reading.get(book)['position'] == 2
+            menu = stage.locator('[data-reader-menu]')
+            trigger = menu.locator('summary')
+            expect(trigger).to_be_in_viewport()
+            rect = trigger.bounding_box()
+            assert bounds['x'] <= rect['x'] <= bounds['x'] + bounds['width'] - rect['width']
+            trigger.click()
+            expect(menu.locator('[data-card-related] svg')).to_have_css('width', '17px')
+            menu.get_by_role('button', name='設為圖集封面').click()
+            expect(menu.get_by_role('button', name='目前封面')).to_be_disabled()
+            expect(counter).to_have_text('第 2／100 頁')
+            assert reading.get(book)['position'] == 2
 
             page.reload()
             expect(counter).to_have_text('第 2／100 頁')
+            trigger.press('Enter')
+            expect(menu.get_by_role('button', name='目前封面')).to_be_disabled()
             page.keyboard.press('ArrowRight')
             expect(counter).to_have_text('第 3／100 頁')
+            trigger.click()
+            expect(menu.get_by_role('button', name='設為圖集封面')).to_be_enabled()
+            page.keyboard.press('Escape')
             expect(status).to_have_text('進度已保存')
             stage.get_by_role('button', name='縮圖總覽').press('Enter')
             overview = page.get_by_role('dialog', name='縮圖總覽')
@@ -766,7 +782,7 @@ def test_resume_later_album_page_next_book_and_video_time(albums,tmp_path,monkey
 
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
 def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
-    app, _, _, _, _, _, folders, items, *_ = albums
+    app, _, _, sync, _, _, folders, items, *_ = albums
     _, _, _, _, _, book, _ = book_data(albums)
     app.config['FLOWINONE_MEDIA_ROOTS'] = [str(tmp_path)]
     poster = tmp_path / 'portrait.jpg'
@@ -788,6 +804,8 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
         files = [dict(item, thumbnail_route=cover) for item in items if item['id'] in ('page-1', 'video')]
         return {'name': folders[key]['name'], 'folders': chain, 'category': 'folder'}, files
 
+    next(item for item in items if item['id'] == 'loose')['folders'] = ['parent']
+    assert sync.sync(['eagle'])['eagle']['status'] == 'complete'
     folders['nsfw-root'] = {'name': 'NSFW', 'parent_id': None, 'description': ''}
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_folders', lambda: ({'name': 'Root'}, children(None)))
     monkeypatch.setattr('src.flowinone.web.eagle.get_eagle_images_by_folderid', folder)
@@ -826,6 +844,16 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
             assert img.evaluate('i => [i.naturalWidth,i.naturalHeight]') == [320, 480]
             assert img.evaluate('i => getComputedStyle(i).objectFit') == 'contain'
             expect(page.locator('#item-empty [data-open-album]')).to_have_count(0)
+            assert page.goto(f'{base}/EAGLE_folders/?{args}&names=hide').ok
+            parent_link = page.locator('#item-parent [data-open-album]')
+            expect(parent_link).to_be_visible()
+            parent_link.press('Enter')
+            page.wait_for_url('**/albums/**')
+            expect(page.locator('#album-title')).to_have_text(folders['parent']['name'])
+            page.locator('[data-album-return]').first.click()
+            page.wait_for_url('**/EAGLE_folders/**')
+            assert urlsplit(page.url).fragment == 'item-parent'
+            assert page.goto(f'{base}/EAGLE_folders/?{args}').ok
             check_card_menu(page, page.locator('#item-parent'))
             page.locator('#item-parent .gallery-card-media').click()
             crumbs = page.get_by_role('navigation', name='管理路徑')
@@ -839,7 +867,18 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
             check_card_menu(page, page.locator('[data-gallery-view] [data-card-type=image]').first)
             check_card_menu(page, page.locator('[data-gallery-view] [data-card-type=video]').first)
             expect(page.locator('#navigator-results-heading')).to_contain_text('2 個項目')
-            expect(page.locator('#item-child [data-open-album]')).to_be_visible()
+            child_link = page.locator('#item-child [data-open-album]')
+            expect(child_link).to_be_visible()
+            folder_url = page.url
+            page.goto(folder_url + '&names=hide')
+            expect(child_link).to_be_visible()
+            child_link.click()
+            page.wait_for_url('**/albums/**')
+            expect(page.locator('#album-title')).to_have_text(folders['child']['name'])
+            page.locator('[data-album-return]').first.click()
+            page.wait_for_url('**/EAGLE_folder/work/**')
+            assert urlsplit(page.url).fragment == 'item-child'
+            page.goto(folder_url)
             if review := os.environ.get('FLOWINONE_REVIEW_DIR'):
                 page.screenshot(path=str(Path(review) / f'eagle-management-{width}.png'))
             page.context.grant_permissions(['clipboard-read', 'clipboard-write'])
@@ -859,7 +898,7 @@ def test_eagle_management_desktop(albums, tmp_path, monkeypatch, width, ui):
             expect(page.locator('[data-eagle-children]')).to_be_hidden()
             page.locator('[data-browse-filter]').clear()
             expect(grid.locator('[data-card-type=image]')).to_be_hidden()
-            page.get_by_role('link', name='開啟圖集').click()
+            page.locator('.eagle-title').get_by_role('link', name='開啟圖集').click()
             page.wait_for_url(f'**/albums/{book}/**')
             back = urlsplit(page.locator('[data-album-return]').first.get_attribute('href'))
             assert back.path == '/EAGLE_folder/work/' and parse_qs(back.query)['offset'] == ['1']

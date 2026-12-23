@@ -1,13 +1,16 @@
 {% if eagle_paths %}
 <nav class="eagle-folder-paths" aria-label="Eagle 資料夾路徑">
   {% for path in eagle_paths %}
-  <ol role="list">
-    {% for crumb in path %}
-    <li>{% if not loop.first %}<span class="folder-path-separator" aria-hidden="true"></span>{% endif %}
-      <a href="{{ crumb.url|ui_href }}">{{ crumb.name }}</a>
-    </li>
-    {% endfor %}
-  </ol>
+  <div class="eagle-folder-path">
+    <ol role="list">
+      {% for crumb in path %}
+      <li>{% if not loop.first %}<span class="folder-path-separator" aria-hidden="true"></span>{% endif %}
+        <a href="{{ crumb.url|ui_href }}">{{ crumb.name }}</a>
+      </li>
+      {% endfor %}
+    </ol>
+    {% if path[-1].album_url %}<a data-open-album data-video-leave href="{{ path[-1].album_url|ui_href }}">開啟圖集 ↗</a>{% endif %}
+  </div>
   {% endfor %}
 </nav>
 {% endif %}

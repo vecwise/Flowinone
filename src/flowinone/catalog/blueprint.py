@@ -118,7 +118,7 @@ def _navigator_query_pairs(query: CatalogQuery, *, cursor: str | None = None) ->
 def _album_return_url():
     value = safe_browse_return(request.args.get("return_to"))
     path = urlsplit(value).path if value else ''
-    if path in {'/navigator/', '/EAGLE_folders/'} or path.startswith(('/EAGLE_folder/', '/collections/', '/home/', '/faces/', '/albums/')):
+    if path in {'/navigator/', '/EAGLE_folders/'} or path.startswith(('/EAGLE_folder/', '/EAGLE_video/', '/watch/', '/collections/', '/home/', '/faces/', '/albums/')):
         return value
     return None
 

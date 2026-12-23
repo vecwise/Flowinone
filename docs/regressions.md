@@ -4,6 +4,17 @@
 
 [GitHub Actions](../.github/workflows/thumbnail-regression.yml) 在 push 和 pull request 自動收集 `tests/test_*.py` 與 `tests/browser/*.mjs`。Linux 的兩組 pytest 以 `-k desktop` 和 `-k "not desktop"` 互補，兩組都安裝 Chrome 與 FFmpeg。桌面操作使用滑鼠和鍵盤，視窗為 1280×900、1440×900。macOS 和 Windows 另跑原生路徑與平台相關案例。
 
+## 圖集圖片選單與 Eagle 跨頁導覽
+
+以下案例使用合成 Eagle 資料，在 1280×900 和 1440×900 以滑鼠及鍵盤操作。push 和 pull request 的 Linux 工作流程分別收集下列測試。
+
+| CI | 測試 | 驗證內容 |
+| --- | --- | --- |
+| core | [test_album_cover_menu_preserves_reading_position](../tests/test_album_covers.py) | 網格與連續閱讀的圖片選單常駐。開啟大圖、翻頁、指定封面後，核對目前頁碼、列表縮圖、Esc 關閉順序與恢復自動封面。 |
+| desktop | [test_single_page_reader_saves_loaded_pages_and_returns_to_appended_cover](../tests/test_reading_desktop.py) | 直式圖片的選單位於圖片內。指定封面後進度不變，重整仍顯示「目前封面」，換頁後可選另一張。 |
+| desktop | [test_eagle_management_desktop](../tests/test_reading_desktop.py) | 隱藏名稱時仍能從根目錄與子資料夾卡片開啟對應圖集。從頁首進入後保留分頁，返回卡片時保留位置，空資料夾無入口。 |
+| core | [test_eagle_folder_paths_always_open_source_folders](../tests/test_eagle_albums.py) | Eagle 影片與播放頁可互相切換。兩個同名資料夾的路徑各自通往來源，只有對應圖集的路徑提供圖集入口，返回時回到該影片。 |
+
 ## Eagle 每日探索
 
 收藏沒有新增時，開啟入口仍應每日輪替。[桌面測試](../tests/test_home_discovery_desktop.py) 的 `test_daily_eagle_desktop` 和 `test_home_layouts_persist_and_follow_sources` 使用合成 Eagle 資料，於 1280×900、1440×900 驗證每日探索預設值、重整、換一批及首頁主題輪替。[排序與快取測試](../tests/test_daily_discovery.py) 固定日期，驗證跨日、主題及人物數量失衡、置頂與重疊集合、游標及閱讀順序。push 與 pull request 分別由 desktop 和 core 收集。

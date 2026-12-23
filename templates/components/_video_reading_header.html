@@ -7,6 +7,7 @@
     {% endif %}
     {% if video_original %}<a class="action-button media-origin" data-original-video href="{{ video_original }}" target="_blank" rel="noopener noreferrer">{{ video_original_label }}<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></a>{% endif %}
     {% include 'components/_bookmark_media_links.html' %}
+    {% if video_switch %}<a class="action-button" data-video-leave href="{{ video_switch[1]|ui_href }}">{{ video_switch[0] }}</a>{% endif %}
     {% if video_resource %}<a class="action-button" href="{{ video_resource }}">收藏詳情</a>{% endif %}
     {% if video_download %}<a class="action-button" href="{{ video_download }}" download>下載影片</a>{% endif %}
   </div>

@@ -95,6 +95,9 @@
     {% endif %}
     {% if item.collection_label %}<p class="gallery-card-location" title="{{ item.collection_path }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h6l2 2h10v12H3Z"/></svg><span>{{ item.collection_label }}</span></p>{% endif %}
   </div>
+  {% if eagle_management and item.album_url %}
+  <a class="action-button eagle-open-album" aria-label="開啟圖集 {{ item.title }}" data-open-album href="{{ item.album_url|ui_href }}">開啟圖集 ↗</a>
+  {% endif %}
   <div class="gallery-card-actions">
     {% if collection and item.resource_detail_uri %}<a class="action-button" href="{{ item.resource_detail_uri }}">閱讀內容</a>{% endif %}
     {% if item.catalog_item %}

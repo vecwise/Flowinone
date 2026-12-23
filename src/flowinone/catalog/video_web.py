@@ -101,7 +101,7 @@ def render_source_video(source, key, metadata, media, *, local_source=None, fold
               'thumbnail_ref': raw['poster'], 'card_description': description},
         option=option, back_url=raw['back'], video_download=raw['download_url'],
         file_facts=raw['file_facts'], source_tag_links=tags,
-        eagle_paths=eagle_folder_paths(catalog, folder_ids),
+        eagle_paths=eagle_folder_paths(catalog, folder_ids, album_return=request.full_path.rstrip('?')),
     )
 
 
@@ -199,6 +199,12 @@ def _render_watch(catalog, item_id, query, *, raw=None):
         if start is not None and isfinite(start) and start >= 0:
             progress['start_time'] = start
     links = []
+    video_switch = None
+    if request.endpoint == 'eagle.view_eagle_video':
+        video_switch = ('前往影片播放頁', video_watch_url(item_id, query.mode, parent, sources=('eagle',)))
+    elif item.get('launch_source') == 'eagle' and not raw:
+        video_switch = ('EAGLE 影片', url_for('eagle.view_eagle_video', item_id=item['eagle_key'],
+                                              mode=query.mode, source='eagle', return_to=parent))
     if item.get('launch_source') in {'bookmarks', 'resources'}:
         links = bookmark_media_links(catalog, item_id, query.mode, return_to=origin)
     return render_template(
@@ -210,7 +216,8 @@ def _render_watch(catalog, item_id, query, *, raw=None):
         topic_collections=topic_cards(catalog, item_id, visibility),
         video_metadata=video_metadata_context(catalog, item, visibility, targets),
         video_face_groups=video_face_candidates(catalog, item_id, visibility, origin) if progress else [],
-        eagle_paths=eagle_folder_paths(catalog, folder_ids),
+        eagle_paths=eagle_folder_paths(catalog, folder_ids, album_return=request.full_path.rstrip('?')),
+        video_switch=video_switch,
         series=series,
         recommendation_visit=visit_context(item_id, query, 'video', observable=bool(option['source'])),
         video_download=raw['download_url'] if raw else option['source'],

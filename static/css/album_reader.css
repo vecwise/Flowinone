@@ -74,6 +74,14 @@ html[data-ui] .album-reader-page {
   height: var(--album-art-height);
   margin: 0;
 }
+.album-reader-art {
+  position: relative;
+  max-width: 100%;
+  min-width: 56px;
+  min-height: 56px;
+  display: grid;
+  place-items: center;
+}
 .album-reader-image img {
   display: block;
   width: auto;

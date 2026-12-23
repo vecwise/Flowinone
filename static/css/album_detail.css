@@ -188,6 +188,13 @@ html[data-ui] .album-page .media-gallery .gallery-grid:not([data-gallery-view="l
 [data-album-layout=compact] .album-metadata a:hover small { color: var(--fo-muted-text); }
 [data-album-layout=compact] header.album-heading { gap: 4px 12px; }
 
+html[data-ui] .album-page .media-gallery .gallery-grid .gallery-card-actions:has([data-album-cover-form]),
+html[data-ui] .album-page .media-gallery .gallery-grid .gallery-card-actions > .gallery-card-more:has([data-album-cover-form]) {
+  opacity: 1;
+}
+html[data-ui] .album-page .media-gallery .gallery-grid .gallery-card-actions > .gallery-card-more:has([data-album-cover-form]) {
+  pointer-events: auto;
+}
 [data-album-cover-form] [aria-disabled="true"] {
   cursor: default;
   color: var(--fo-muted-text);

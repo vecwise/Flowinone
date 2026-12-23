@@ -180,6 +180,9 @@ html[data-ui] .gallery-grid .gallery-card[data-media-category="image"] .gallery-
 .gallery-card-more-actions > :is(a,button):hover,
 .gallery-card-more-actions > form > button.action-button:hover { background: var(--fo-muted); }
 .gallery-card-more-actions > :is(a,button) svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;

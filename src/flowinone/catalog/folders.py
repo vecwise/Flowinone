@@ -39,7 +39,7 @@ def eagle_folders(database, *, allow_unindexed=False):
     return library, cache[key]
 
 
-def eagle_folder_paths(catalog, folder_ids):
+def eagle_folder_paths(catalog, folder_ids, *, album_return=None):
     """Build one root-to-folder path per direct membership."""
     if not folder_ids or not catalog._eagle_allowed():
         return []
@@ -53,6 +53,11 @@ def eagle_folder_paths(catalog, folder_ids):
             if snapshot.get('library') == library:
                 folders = snapshot.get('folders', {})
 
+    albums = {}
+    if album_return:
+        from .albums import folder_album_targets
+
+        albums = folder_album_targets(catalog.database, folder_ids)
     root = {'name': 'Eagle', 'url': url_for('eagle.list_all_eagle_folder')}
     result = []
     for leaf in dict.fromkeys(folder_ids):
@@ -65,6 +70,10 @@ def eagle_folder_paths(catalog, folder_ids):
                 'url': url_for('eagle.view_eagle_folder', eagle_folder_id=folder_id),
             }
             folder_id = folder.get('parent_id')
+        if leaf in albums:
+            album_id, mode = albums[leaf]
+            chain[leaf]['album_url'] = url_for('catalog.album_page', item_id=album_id, mode=mode,
+                                                source='eagle', return_to=album_return)
         result.append([root, *reversed(chain.values())])
     return result
 

@@ -7,5 +7,4 @@
   </svg>
   {{ '智慧資料夾' if metadata.category == 'smart-collections' else item_type_labels.get(item.item_type, item.item_type) }}
   {% if item.ext %} · {{ item.ext|upper }}{% endif %}
-  {% if item.album_url %}<a data-open-album href="{{ item.album_url|ui_href }}">圖集 ↗</a>{% endif %}
 </div>

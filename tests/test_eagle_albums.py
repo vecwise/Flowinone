@@ -549,6 +549,21 @@ def test_eagle_folder_paths_always_open_source_folders(albums, monkeypatch, widt
             base = f'http://127.0.0.1:{server.server_port}'
             watch = f'{base}/watch/{video_id}/?source=eagle&mode=general&ui={ui}'
             assert page.goto(watch).ok
+            source = page.get_by_role('link', name='EAGLE 影片', exact=True)
+            playwright.expect(source).to_be_visible()
+            source.click()
+            page.wait_for_url('**/EAGLE_video/video/**')
+            page.get_by_role('link', name='前往影片播放頁').press('Enter')
+            page.wait_for_url(f'**/watch/{video_id}/**')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.locator(".video-metadata > summary").click()
+            album_link = page.locator('.eagle-folder-paths [data-open-album]')
+            playwright.expect(album_link).to_have_count(1)
+            assert urlsplit(album_link.get_attribute('href')).path == child_album_path
+            album_link.click()
+            page.wait_for_url(f'**{child_album_path}**')
+            page.locator('[data-album-return]').first.click()
+            page.wait_for_url(f'**/watch/{video_id}/**')
             page.locator(".video-metadata > summary").click()
             paths = page.get_by_role('navigation', name='Eagle 資料夾路徑').locator('ol')
             assert paths.count() == 2
@@ -587,6 +602,7 @@ def test_eagle_folder_paths_always_open_source_folders(albums, monkeypatch, widt
             second.last.click()
             page.wait_for_url('**/EAGLE_folder/videos/**')
             playwright.expect(page.get_by_role('heading', name='另一章', exact=True)).to_be_visible()
+            playwright.expect(page.locator('.eagle-title [data-open-album]')).to_have_count(0)
             browser.close()
     finally:
         server.shutdown()
