@@ -771,6 +771,9 @@ class CatalogSyncService(EagleSyncMixin):
     def _schedule_face_index(self, result):
         if result.get("eagle", {}).get("status") == "complete":
             from .face_jobs import enqueue
+            from .person_registry import refresh
+            with self.database.write_transaction() as conn:
+                refresh(conn)
             try:
                 enqueue(self.database)
             except Exception:

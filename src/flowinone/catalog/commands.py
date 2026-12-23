@@ -30,6 +30,16 @@ def register_catalog_commands(app: Flask) -> None:
             raise click.ClickException(str(exc)) from exc
         click.echo(stats)
 
+    @app.cli.command('catalog-register-people')
+    @click.option('--mode', required=True, type=click.Choice(['general','nsfw','music']))
+    def register_people(mode):
+        from .person_registry import refresh
+        from .user_state import user_state_transaction
+        with user_state_transaction(_database()) as conn:
+            conn.exec_driver_sql('BEGIN IMMEDIATE')
+            count = refresh(conn,mode)
+        click.echo(f'registered={count}')
+
     @app.cli.command('catalog-face-coverage')
     @click.option('--mode', required=True, type=click.Choice(['general','nsfw','music']))
     def face_coverage(mode):

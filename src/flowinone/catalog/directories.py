@@ -135,6 +135,11 @@ def _build(database, kind, mode, sources):
             row.update(count=len(works), sample_ids=works[:6], works=works,
                        counts=Counter(visible[i]['category'] for i in works),
                        recent=max((visible[i]['added_at'] or '' for i in works), default=''))
+        if kind == 'people':
+            ids = dict(conn.exec_driver_sql('SELECT target,person_id FROM person_directory_keys WHERE mode=?',
+                                             (mode,)).all())
+            for key,row in rows.items():
+                row['person_id'] = ids.get(key)
         if kind == 'people' and 'eagle' in sources:
             owners = assign_candidates(conn, rows, visible, edges)
             _portraits(conn, rows, owners)

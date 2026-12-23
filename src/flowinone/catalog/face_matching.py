@@ -9,7 +9,7 @@ from src.flowinone.identifiers import utc_now_text
 from .browse import CatalogService
 from .face_index import LIVE, MODEL
 from .person_portraits import _pick_id
-from .person_suggestions import ensure_person
+from .person_registry import register
 from .portrait_references import fallbacks
 from .user_state import user_state_transaction
 
@@ -201,7 +201,7 @@ def set_reference(db, row, face, remove, cover, revision, *, cluster=None):
             conn.exec_driver_sql('UPDATE face_members SET pinned=1 WHERE mode=? AND cluster=?',(mode,cluster))
             conn.exec_driver_sql('DELETE FROM face_identity_decisions WHERE mode=? AND cluster=? AND target=?',
                                  (mode,cluster,key))
-        person = ensure_person(conn,row,now)
+        person = register(conn,row['mode'],row['key'],row['label'])
         conn.exec_driver_sql('INSERT OR IGNORE INTO person_face_references VALUES(?,?,?,?)',
                              (row['key'],person,face,now))
         if cover:

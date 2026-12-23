@@ -783,3 +783,22 @@ def test_manual_update_retries_one_delayed_job(review_library):
     face_jobs.enqueue(db,'general')
     active, = queue.list_active('catalog_face_index')
     assert active['id']==job['id'] and active['run_after']<future
+
+
+def test_stable_person_registry(review_library):
+    from src.flowinone.catalog.person_registry import refresh
+    from src.flowinone.catalog.aliases import AliasService
+    app,db,ids,key = review_library
+    with db.write_transaction() as c:
+        assert refresh(c,'general')==2
+        assert refresh(c,'general')==2
+        assert not c.exec_driver_sql('SELECT 1 FROM item_people').first()
+    def people():
+        return directory(db,'people','general',('eagle',),refresh=True)
+    original = people()[key]['person_id']
+    assert original
+    AliasService(db).save('people','Taylor','New Name')
+    assert people()[key]['person_id']==original
+    assert people()[key]['label']=='New Name'
+    ClassificationService(db).update(ids['video'],{'people':['Another']})
+    assert all(r['person_id'] for r in people().values())

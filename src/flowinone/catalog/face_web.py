@@ -7,7 +7,7 @@ from flask import abort, redirect, render_template, request, url_for
 from src.flowinone.web.browse_modes import current_mode
 from . import face_jobs, face_review
 from .face_identity import clues
-from .person_suggestions import ensure_person
+from .person_registry import register
 from .user_state import user_state_transaction
 from src.flowinone.identifiers import utc_now_text
 from .aliases import AliasMap
@@ -136,8 +136,7 @@ def faces_edit(key):
             abort(400)
         action = request.form.get('action')
         if action == 'identity' and target:
-            ref = target.removeprefix(f'dir-people-{mode}-')
-            ensure_person(conn, dict(ref=ref, label=people[target]), utc_now_text())
+            register(conn,mode,target,people[target])
         if action in ('pending', 'reviewed'):
             try:
                 face_review.decide(conn, mode, data[key], request.form.get('signature'), action)

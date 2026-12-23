@@ -118,7 +118,8 @@ def review(db, row, tokens, action, revision):
                 conn.exec_driver_sql("""DELETE FROM item_people WHERE catalog_item_id=? AND person_id=?
                     AND source='user' AND created_at=?""", (item, *previous))
             elif action == 'accepted':
-                person = ensure_person(conn, row, now)
+                from .person_registry import register
+                person = register(conn,row['mode'],row['key'],row['label'])
                 conn.exec_driver_sql("""INSERT INTO item_people(catalog_item_id,person_id,source,created_at)
                     VALUES(?,?,'user',?)""", (item, person, now))
             conn.exec_driver_sql("""INSERT OR REPLACE INTO person_work_suggestions
