@@ -78,5 +78,33 @@ def report(db,mode,seed,runs):
     results = []
     for i in range(seed,seed+runs):
         m,stats,added = replay(d,locks,blocked,confirmed,seed=i,rejected=rejected)
-        results.append(dict(seed=i,added=len(added),batches=stats,**compare(d,full,m,added)))
+        results.append(dict(seed=i,added=len(added),batches=stats,fixed=fixed_pairs(d,full,m,m,added),**compare(d,full,m,added)))
     return results
+
+
+def fixed_pairs(d,reference,baseline,trial,added):
+    """Keep the v1 denominator even if a later algorithm abstains."""
+    from collections import Counter
+    from hashlib import sha256
+    keys = [{a:face_tuning.primary(v) for a,v in face_tuning.votes(d,m).items()}
+            for m in (reference,baseline,trial)]
+    ref,old,new = keys
+    counts = {k:Counter() for k in ('all','unsigned','mixed','signed')}
+    digest = sha256()
+    for a,b in combinations(sorted(d.albums),2):
+        if not (a in added or b in added) or not d.albums[a].isdisjoint(d.albums[b]):
+            continue
+        if not (ref[a] and ref[b] and old[a] and old[b]):
+            continue
+        kind = ('unsigned','mixed','signed')[sum(bool(d.credits.get(i)) for i in (a,b))]
+        positive = ref[a]==ref[b]
+        before = old[a]==old[b]
+        after = bool(new[a] and new[a]==new[b])
+        if positive and not before:
+            digest.update(repr((a,b)).encode())
+        for k in ('all',kind):
+            counts[k].update(positive=int(positive),before=int(positive and before),
+                kept=int(positive and after),recovered=int(positive and not before and after),
+                lost=int(positive and before and not after),extra=int(not positive and after),
+                abstained=int(positive and not (new[a] and new[b])))
+    return dict(**counts,miss_fingerprint=digest.hexdigest())
