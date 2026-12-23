@@ -92,6 +92,10 @@
   {% endif %}
   {% if tab=='manage' %}
     <form class="directory-bar" method="post">{{ token() }}
+      <button name="action" value="{{ 'unlock' if group.locked else 'lock' }}" class="action-button">{{ '解除群組鎖定' if group.locked else '鎖定群組' }}</button>
+      {% if group.locked %}已鎖定，新增人臉不會自動加入。{% else %}鎖定後只允許手動加入人臉。{% endif %}
+    </form>
+    <form class="directory-bar" method="post">{{ token() }}
       <input name="label" aria-label="人物名稱" maxlength="80" placeholder="人物名稱" value="{{ group.label }}">
       <select name="target" aria-label="關聯人物"><option value="">不關聯人物目錄</option>
         {% for key,label in people|dictsort(by='value') %}<option value="{{ key }}" {% if key==group.target %}selected{% endif %}>{{ label }}</option>{% endfor %}

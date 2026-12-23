@@ -25,7 +25,7 @@ def observations(conn, mode, visible, clusters=None):
             if r.item_id in visible]
 
 
-def _assign(db, rows, mode):
+def _assign(db, rows, mode, blocked=()):
     import numpy as np
 
     # Keep one high-quality anchor per existing group. Score new faces against
@@ -35,7 +35,7 @@ def _assign(db, rows, mode):
     for row in rows:
         if not row.cluster:
             pending.append(row.id)
-        elif not row.excluded:
+        elif not row.excluded and row.cluster not in blocked:
             anchors.setdefault(row.cluster, row.id)
     if not pending:
         return
@@ -86,13 +86,16 @@ def grouped(db, mode, visible=None):
             rows = observations(conn, mode, visible)
         if not any(not r.cluster for r in rows):
             return rows
-        plan = _assign(db, rows, mode)
+        from .album_policy import locks
+        with db.engine.connect() as conn:
+            blocked = locks(conn,mode)
+        plan = _assign(db, rows, mode, blocked)
         if not plan:
             continue
         created, members = plan
         with db.write_transaction() as conn:
             conn.exec_driver_sql('BEGIN IMMEDIATE')
-            if observations(conn, mode, visible) != rows:
+            if locks(conn,mode)!=blocked or observations(conn, mode, visible) != rows:
                 continue
             if created:
                 conn.exec_driver_sql('INSERT INTO face_clusters(mode,id) VALUES(?,?)', created)

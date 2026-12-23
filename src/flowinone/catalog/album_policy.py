@@ -18,9 +18,9 @@ def protected(conn, mode):
         UNION SELECT cluster FROM face_reviews WHERE mode=:mode
         UNION SELECT cluster FROM face_identity_decisions WHERE mode=:mode
         UNION SELECT cluster FROM face_disputes WHERE mode=:mode
-        UNION SELECT json_extract(details,'$.cluster') FROM face_decision_log WHERE mode=:mode
+        UNION SELECT json_extract(details,'$.cluster') FROM face_decision_log WHERE mode=:mode AND action NOT IN ('lock','unlock')
     """
-    return set(conn.exec_driver_sql(sql,dict(mode=mode)).scalars()) - {None}
+    return locks(conn,mode) | (set(conn.exec_driver_sql(sql,dict(mode=mode)).scalars()) - {None})
 
 
 def prepare(d,locked,*,local=.40,limit=8,margin=.05):
@@ -67,3 +67,26 @@ def project(d,groups,edges,**options):
         for f in faces:
             result[f] = dest
     return result,pending
+
+
+def locks(conn,mode):
+    actions = dict(conn.exec_driver_sql("""SELECT json_extract(details,'$.cluster'),action
+        FROM face_decision_log WHERE mode=? AND action IN ('lock','unlock') ORDER BY id""",(mode,)).all())
+    return {k for k,v in actions.items() if v=='lock'}
+
+
+def constraints(conn,mode):
+    """Only explicitly linked identities may accept stricter multi-view matches."""
+    prefix = 'dir-people-'+mode+'-'
+    targets = {k:t[len(prefix):] for k,t in conn.exec_driver_sql(
+        'SELECT id,target FROM face_clusters WHERE mode=?',(mode,)) if t.startswith(prefix)}
+    hard = locks(conn,mode) | set(conn.exec_driver_sql("""
+        SELECT cluster FROM face_members WHERE mode=:mode AND excluded
+        UNION SELECT a FROM face_separations WHERE mode=:mode
+        UNION SELECT b FROM face_separations WHERE mode=:mode
+        UNION SELECT cluster FROM face_identity_decisions WHERE mode=:mode AND decision='rejected'
+        UNION SELECT cluster FROM face_disputes WHERE mode=:mode
+        UNION SELECT m.cluster FROM face_members m JOIN face_clusters c ON c.mode=m.mode AND c.id=m.cluster
+          JOIN person_face_references r ON r.face_id=m.face WHERE m.mode=:mode AND r.target<>c.target
+    """,dict(mode=mode)).scalars())
+    return (protected(conn,mode)-targets.keys()) | hard, {k:t for k,t in targets.items() if k not in hard}

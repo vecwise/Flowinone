@@ -46,3 +46,14 @@ def test_no_bridge_between_competing_anchors():
     groups,_,_=cache.summaries(d,{})
     result,review=inc.assign(d,groups,linkage.evidence(d,groups))
     assert result['5'] not in ('base','other') and review==['c']
+
+
+def test_lock_and_confirmed_require_independent_strong_support():
+    d = fixture()
+    d.old.update({'3':None,'4':None})
+    d.albums = {k:d.albums[k] for k in 'ab'}
+    g,_,_=cache.summaries(d,{})
+    for cut,blocked,target,joins in [(.70,set(),'a',False),(.85,{'base'},'a',False),
+                                    (.85,set(),'c',False),(.85,set(),'a',True)]:
+        m,_ = inc.assign(d,g,{('a','b'):(cut,cut-.05,.3)},blocked=blocked,confirmed={'base':target})
+        assert (m['3']=='base')==joins

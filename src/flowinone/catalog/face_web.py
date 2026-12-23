@@ -150,7 +150,9 @@ def _edit(key):
         action = request.form.get('action')
         if action == 'identity' and target:
             register(conn,mode,target,people[target])
-        if action in ('pending', 'reviewed'):
+        if action in ('lock','unlock'):
+            record(conn,mode,action,cluster=key)
+        elif action in ('pending', 'reviewed'):
             try:
                 face_review.decide(conn, mode, data[key], request.form.get('signature'), action)
                 record(conn,mode,action,cluster=key,signature=request.form.get('signature'))
@@ -248,6 +250,9 @@ def faces(key=None):
     origin = request.args.get('origin', 1, type=int)
     candidates = [group] if group else list(data.values())
     with db.engine.connect() as conn:
+        if group:
+            from .album_policy import locks
+            group['locked'] = key in locks(conn,mode)
         if candidates:
             clues(conn, mode, visible, candidates, people)
         missing_numpy |= face_review.annotate(conn, mode, candidates, detailed=tab=='review' and bool(group))
