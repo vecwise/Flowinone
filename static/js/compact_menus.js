@@ -13,7 +13,10 @@
       panel.style.bottom = 'calc(100% + 8px)';
       available = anchor.top - 20;
     }
-    panel.style.maxHeight = `${Math.max(80, available)}px`;
+    // Fitting can shrink a filter panel, but must not enlarge it after first paint.
+    const space = `${Math.max(80, available)}px`;
+    if (panel.matches('.catalog-filter-panel')) panel.style.setProperty('--filter-space', space);
+    else panel.style.maxHeight = space;
     panel.style.overflowY = 'auto';
   });
   menus.forEach((menu) => menu.addEventListener('toggle', () => {

@@ -87,6 +87,7 @@ html[data-ui] .navigator-page .catalog-media-select select { min-height: 40px; }
 html[data-ui] .catalog-quick-bar > .navigator-advanced { position: static; grid-column: auto; margin-inline-start: auto; padding: 0; border: 0; }
 html[data-ui] .catalog-quick-bar > .navigator-advanced > summary { min-height: 36px; }
 .navigator-advanced > .catalog-filter-panel {
+  max-height: min(calc(100vh - 180px), var(--filter-space, 100vh));
   box-sizing: border-box; width: 400px; padding: 0; gap: 0;
   grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
   font-size: .875rem;

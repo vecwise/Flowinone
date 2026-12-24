@@ -44,7 +44,7 @@ html[data-ui] .collection-browse .catalog-media-select select {
 }
 .collection-browse .navigator-advanced > summary { min-height: 36px; }
 .collection-browse .browse-display-controls > .navigator-advanced { position: static; }
-.collection-browse .navigator-advanced > .catalog-filter-panel { max-height: min(440px, calc(100vh - 480px)); }
+.collection-browse .navigator-advanced > .catalog-filter-panel { max-height: min(440px, calc(100vh - 480px), var(--filter-space, 100vh)); }
 .collection-sort-label { margin-inline-start: 6px; color: var(--fo-muted-text); font-size: .85rem; white-space: nowrap; }
 html[data-ui] .collection-browse .catalog-context { gap: 6px 8px; min-height: 32px; margin-bottom: 12px; }
 .collection-applied-label { font-size: .85rem; }

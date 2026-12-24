@@ -468,7 +468,7 @@
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       if (restoring && failed) retryRestore = true;
-      else if (pendingRestore) void restore();
+      else if (pendingRestore) void restore({retry: true});
       else void loadNext({keyboard: autoGrid() && event.detail === 0});
     });
   }
@@ -548,7 +548,7 @@
   setNames(initial || 'auto');
   bindCards();
 
-  async function restore() {
+  async function restore({retry = false} = {}) {
     if (restoring) return;
     const restoreGeneration = generation;
     const saved = pendingRestore;
@@ -584,8 +584,8 @@
           const bounds = destination.getBoundingClientRect();
           if (url.hash.startsWith('#album-')) destination.scrollIntoView({block: 'start'});
           else if (bounds.bottom <= 0 || bounds.top >= global.innerHeight) destination.scrollIntoView({block: 'nearest'});
-          // Restoring batches can take several frames. Keep focus if the user already moved on.
-          if (returningToCover && root.activeElement === root.body) {
+          // A keyboard retry leaves focus on the pager. Respect any subsequent focus change.
+          if (returningToCover && (root.activeElement === root.body || (retry && root.activeElement === next))) {
             destination.querySelector('.gallery-card-media')?.focus({preventScroll: true});
           }
         }
@@ -599,7 +599,7 @@
     if (retryRestore) {
       retryRestore = false;
       if (pendingRestore) {
-        void restore();
+        void restore({retry: true});
         return;
       }
     }

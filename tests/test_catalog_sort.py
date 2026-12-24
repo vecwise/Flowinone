@@ -224,6 +224,13 @@ def test_desktop_catalog_workspace(sort_library, width, action):
                     page.screenshot(path=Path(folder) / f'workspace-{action}-{width}.png')
 
             if action == 'view':
+                # Exercise overflowing content even when local fonts take less space.
+                page.add_style_tag(content=".filter-body::after { content: ''; display: block; height: 800px; }")
+                page.locator('.navigator-advanced').evaluate("""menu => {
+                    menu.addEventListener('toggle', () => {
+                        window.openingHeight = menu.querySelector('.catalog-filter-panel').getBoundingClientRect().height;
+                    }, {once: true});
+                }""")
                 page.locator('.navigator-advanced > summary').click()
                 filters = page.locator('.catalog-filter-panel')
                 position = filters.bounding_box()
@@ -234,6 +241,7 @@ def test_desktop_catalog_workspace(sort_library, width, action):
                 expect(grid.locator('[data-navigator-item]')).to_have_count(6)
                 expect(choice).to_have_attribute('aria-pressed', 'false')
                 assert filters.bounding_box() == position
+                assert position['height'] == page.evaluate('window.openingHeight')
                 choice.press('Enter')
                 expect(grid.locator('[data-navigator-item]')).to_have_count(8)
                 url = page.url

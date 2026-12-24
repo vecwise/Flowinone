@@ -33,7 +33,8 @@ def assert_equal_video_grid(cards):
 
 @pytest.mark.parametrize('channel_library', ['video'], indirect=True)
 @pytest.mark.parametrize(('width', 'ui'), [(1280, 'baseline'), (1440, 'workbench')])
-def test_video_grid_replays_loaded_batches(channel_library, width, ui):
+@pytest.mark.parametrize('retry', [False, True])
+def test_video_grid_replays_loaded_batches(channel_library, width, ui, retry):
     playwright = pytest.importorskip('playwright.sync_api')
     app, database, *_ = channel_library
     sync = CatalogSyncService(database)
@@ -207,7 +208,7 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
 
             # If a replay request fails, a single manual retry should finish
             # the saved chain and still return to the same card.
-            fail_next = width == 1280
+            fail_next = retry
             toggle = page.locator('#sidebar-toggle')
             toggle.click()
             expect(page.locator('#app-sidebar')).to_be_visible()
@@ -215,7 +216,7 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
             expect(toggle).to_have_attribute('aria-expanded', 'false')
             expect(back).to_be_visible()
             page.keyboard.press('Escape')
-            if width == 1280:
+            if retry:
                 expect(status).to_have_text('載入失敗，按「載入下一批」重試。')
                 next_link.press('Enter')
             expect(cards).to_have_count(48)
@@ -227,7 +228,7 @@ def test_video_grid_replays_loaded_batches(channel_library, width, ui):
                 "([id, y]) => Math.abs(document.getElementById(id).getBoundingClientRect().top - y) < 12",
                 arg=[expected[18], offset],
             )
-            assert len(attempts) == (6 if width == 1280 else 5)
+            assert len(attempts) == (6 if retry else 5)
             assert cards.evaluate_all('els => els.map(el => el.id)') == expected[:48]
             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
 

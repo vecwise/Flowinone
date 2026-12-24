@@ -243,3 +243,10 @@ CI 的 `test_truncated_jpeg_is_read_in_memory` 使用合成 JPEG，驗證解碼�
 push 和 pull request 的 desktop 工作執行 [test_album_rollout_collection_and_search_desktop](../tests/test_person_suggestions.py)。測試使用暫存資料庫、合成人臉與固定的分群提案，在 1280×900 和 1440×900 先開啟人物 Collection 的「人臉群組」並搜尋人物，再依序執行 `catalog-tune-albums --apply` 和 `--rollback`。每次都在下一次讀取前核對 Catalog 版本，並確認兩個入口的群組從一組拆為兩組再合回原組，包含原始群組 ID 和人臉成員。
 
 core 工作的 `test_album_rollout_preserves_manual_groups_and_reverses` 另核對無移動、提案過期或人工保護阻止還原時版本不變。手動操作由 `user_state_transaction` 在同一筆交易更新版本。
+
+### 篩選面板跳動與影片列表重試焦點
+
+push 和 pull request 的 desktop 工作在 1280×900 與 1440×900 執行以下案例。
+
+- [test_desktop_catalog_workspace](../tests/test_catalog_sort.py) 的 view 情境讓篩選內容超出面板，核對開啟當下、版面調整後及切換 Eagle 來源後的高度與位置，避免下一幀覆蓋原本的高度限制。
+- [test_video_grid_replays_loaded_batches](../tests/test_video_grid_desktop.py) 從第 19 張影片卡片返回，分別驗證直接載入與首次回傳 503 後按 Enter 重試。兩條路徑都必須還原三批卡片、原卡片焦點、觀看進度與捲動位置。
