@@ -1,5 +1,6 @@
 """Versioned, explicit Eagle album regrouping. Scans stay incremental."""
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from hashlib import sha256
 import json
 
@@ -88,13 +89,20 @@ def change(conn,mode,moves):
         raise ValueError('stale members')
 
 
+@contextmanager
+def _manual_grouping_transaction(db):
+    """Lock before validation and commit the grouping with one browse revision."""
+    with user_state_transaction(db) as conn:
+        conn.exec_driver_sql('BEGIN IMMEDIATE')
+        yield conn
+
+
 def publish(db,plan):
     validate(plan['report'])
     mode,moves = plan['mode'],plan['moves']
     if not moves:
         return
-    with user_state_transaction(db) as conn:
-        conn.exec_driver_sql('BEGIN IMMEDIATE')
+    with _manual_grouping_transaction(db) as conn:
         if CatalogService(db).catalog_revision()!=plan['revision'] or signature(conn,mode)!=plan['before']:
             raise ValueError('catalog changed, rerun preview')
         install(conn,plan)
@@ -137,8 +145,7 @@ def install(conn,plan):
 
 
 def rollback(db,mode):
-    with user_state_transaction(db) as conn:
-        conn.exec_driver_sql('BEGIN IMMEDIATE')
+    with _manual_grouping_transaction(db) as conn:
         state = head(conn,mode)
         run = read(conn,state['version']) if state else None
         if not run or run['mode']!=mode or signature(conn,mode)!=run['after']:

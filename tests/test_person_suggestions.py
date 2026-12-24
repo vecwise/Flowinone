@@ -932,6 +932,80 @@ def test_dispute_never_overwrites_a_pinned_face(review_library):
         assert conn.exec_driver_sql('SELECT face_id FROM person_face_covers').scalar()=='face-0'
 
 
+@pytest.mark.parametrize('width', [1280, 1440])
+def test_album_rollout_collection_and_search_desktop(review_library, width, monkeypatch, tmp_path):
+    from urllib.parse import urlsplit
+    from playwright.sync_api import sync_playwright, expect
+    from src.flowinone.catalog import album_rollout as rollout
+
+    app, db, ids, key = review_library
+    seed_faces(db, ids)
+    with db.write_transaction() as conn:
+        conn.exec_driver_sql('INSERT INTO catalog_album_members VALUES (?,?)',
+                             (ids['eagle-general-album'], ids['eagle-general-image']))
+        CatalogService.mark_browse_data_changed(db, connection=conn)
+    assert app.test_client().get('/faces/'+SCOPE).status_code == 200
+    with db.engine.connect() as conn:
+        original = conn.exec_driver_sql("SELECT cluster FROM face_members WHERE face='face-1'").scalar_one()
+        before = rollout.signature(conn, 'general')
+
+    # Fix the proposed split independently of the model and scoring thresholds.
+    catalog = CatalogService(db)
+    score = dict(decided=1, within=1, macro=1)
+    plan = dict(mode='general', revision=catalog.catalog_revision(), before=before,
+                moves=[('face-1', original, 'split')], created=['split'], pairs=[],
+                report=dict(old=score, new=score))
+    monkeypatch.setattr(rollout, 'preview', lambda db, mode: plan)
+    monkeypatch.setenv('FLOWINONE_DB_BACKUP_DIR', str(tmp_path/'backups'))
+
+    def run(flag):
+        revision = catalog.catalog_revision()
+        result = app.test_cli_runner().invoke(args=['catalog-tune-albums', '--mode', 'general', flag])
+        assert result.exit_code == 0, result.output
+        assert catalog.catalog_revision() != revision
+
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport=dict(width=width, height=900))
+            page.set_default_timeout(5000)
+            base = f'http://127.0.0.1:{server.server_port}'
+
+            def check(expected):
+                page.goto(base+'/collections/'+key+'/'+SCOPE)
+                page.get_by_role('link', name='人臉群組', exact=True).click()
+                cards = page.locator('[data-identity]')
+                expect(cards).to_have_count(len(expected))
+                groups = {card.locator('[name=cluster]').input_value():
+                          set(card.locator('[name=face]').evaluate_all('els => els.map(e => e.value)'))
+                          for card in cards.all()}
+                assert groups == expected
+
+                page.goto(base+'/faces/'+SCOPE+'&minimum=1')
+                search = page.get_by_role('searchbox', name='搜尋人物')
+                search.fill('Taylor')
+                with page.expect_navigation():
+                    search.press('Enter')
+                links = page.locator('.face-people a')
+                expect(links).to_have_count(len(expected))
+                assert {urlsplit(link.get_attribute('href')).path for link in links.all()} == {
+                    f'/faces/{group}/' for group in expected}
+
+            together = {original: {'face-0', 'face-1'}}
+            check(together)
+            run('--apply')
+            check({original: {'face-0'}, 'split': {'face-1'}})
+            run('--rollback')
+            check(together)
+            browser.close()
+    finally:
+        server.shutdown()
+        thread.join()
+
+
 def test_album_rollout_preserves_manual_groups_and_reverses(review_library):
     from src.flowinone.catalog import album_rollout as rollout
     app,db,ids,_ = review_library
@@ -944,16 +1018,24 @@ def test_album_rollout_preserves_manual_groups_and_reverses(review_library):
     score = dict(decided=1,within=1,macro=1)
     plan = dict(mode='general',revision=CatalogService(db).catalog_revision(),before=signature,
         moves=[('face-1',old,'created')],created=['created'],pairs=[],report=dict(old=score,new=score))
+    catalog = CatalogService(db)
+    rollout.publish(db, dict(plan, moves=[]))
+    assert catalog.catalog_revision() == plan['revision']
     rollout.publish(db,plan)
-    with pytest.raises(ValueError):
+    applied = catalog.catalog_revision()
+    assert applied != plan['revision']
+    with pytest.raises(ValueError, match='catalog changed'):
         rollout.publish(db,plan)
+    assert catalog.catalog_revision() == applied
     with db.write_transaction() as conn:
         conn.exec_driver_sql("UPDATE face_clusters SET label='Manual' WHERE id='created'")
     with pytest.raises(ValueError,match='manual'):
         rollout.rollback(db,'general')
+    assert catalog.catalog_revision() == applied
     with db.write_transaction() as conn:
         conn.exec_driver_sql("UPDATE face_clusters SET label='' WHERE id='created'")
     rollout.rollback(db,'general')
+    assert catalog.catalog_revision() != applied
     with db.engine.connect() as conn:
         assert signature==rollout.signature(conn,'general')
         assert not rollout.head(conn,'general')

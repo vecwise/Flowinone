@@ -237,3 +237,9 @@ Linux core 工作在 push 與 pull request 取得完整歷史，執行 `conda ru
 
 CI 的 `test_truncated_jpeg_is_read_in_memory` 使用合成 JPEG，驗證解碼成功並逐位元組核對原檔。
 `test_manual_update_retries_one_delayed_job` 驗證一般同步遵守重試延遲，手動立即更新會提前同一筆重試，沒有新增工作。
+
+### 手動套用與還原相簿分群
+
+push 和 pull request 的 desktop 工作執行 [test_album_rollout_collection_and_search_desktop](../tests/test_person_suggestions.py)。測試使用暫存資料庫、合成人臉與固定的分群提案，在 1280×900 和 1440×900 先開啟人物 Collection 的「人臉群組」並搜尋人物，再依序執行 `catalog-tune-albums --apply` 和 `--rollback`。每次都在下一次讀取前核對 Catalog 版本，並確認兩個入口的群組從一組拆為兩組再合回原組，包含原始群組 ID 和人臉成員。
+
+core 工作的 `test_album_rollout_preserves_manual_groups_and_reverses` 另核對無移動、提案過期或人工保護阻止還原時版本不變。手動操作由 `user_state_transaction` 在同一筆交易更新版本。
